@@ -464,13 +464,13 @@ void RunSettingsAction(const SettingsControl& control)
     if (text.empty())
       SetSettingsStatus("Erst einen Text eingeben");
     else {
-      settings_draft->reset();
+      settings_draft.reset();
       PostAnnouncement("!NGO " + text, "Gesendet: !NGO " + text);
     }
     break;
   }
   case SettingsAction::kEnd:
-    settings_draft->reset();
+    settings_draft.reset();
     PostAnnouncement("!NGO-ENDE", "Gesendet: !NGO-ENDE");
     break;
   }
@@ -616,7 +616,7 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
     b.Text(x, y, width, 26, "Aktuell: keine", kSettingsText, kSettingsWhite);
     y += 32;
   }
-  auto* field = b.Input(x, y, width - 230, 30, settings_draft->value_or(shown ? shown->text : std::string()), 200, may);
+  auto* field = b.Input(x, y, width - 230, 30, settings_draft.value_or(shown ? shown->text : std::string()), 200, may);
   settings_announce = il2cpp::GcHandle::Strong(field);
   b.Button(x + width - 216, y, 100, 30, "Senden", kSettingsButton, kSettingsWhite, SettingsAction::kSend, 0, 0, may);
   b.Button(x + width - 104, y, 104, 30, "Beenden", kSettingsRedBox, kSettingsRed, SettingsAction::kEnd, 0, 0, may);
@@ -673,7 +673,7 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
     auto draft = SettingsFieldText(field);
     const auto shown = ShownAnnouncement();
     if (draft != (shown ? shown->text : std::string()))
-      *settings_draft = std::move(draft);
+      settings_draft = std::move(draft);
   }
   if (auto* old = settings_content.Get<unity::RectTransform>(); unity::Alive(old))
     if (auto* object = old->gameObject())
@@ -872,7 +872,7 @@ void ResetSettingsPanel()
   settings_built_from = nullptr;
   settings_controls.clear();
   settings_names.clear();
-  settings_draft->reset();
+  settings_draft.reset();
 }
 } // namespace
 
