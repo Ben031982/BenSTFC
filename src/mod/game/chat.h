@@ -121,19 +121,14 @@ struct ChatMessage : il2cpp::Object {
   { return Field<"TimeStampDouble", double>(); }
 };
 
-// Posts `text` to the alliance channel as the player, the way the chat's own input does: the channel's id, a message
-// prepared for it, and the send, without a callback. Only for a click of the player's; false when a step fails.
+// Posts `text` to the alliance channel as the player, the way the chat's own input does: ChatManager.PrepareMessage
+// builds the message for the category and sends it. Only for a click of the player's; false without a chat manager.
 inline bool SendAllianceChat(ChatManager* chat, std::string_view text)
 {
   if (!chat)
     return false;
-  auto* channel = chat->Call<"GetChatChannelId", Il2CppString*>(ChatChannelCategory::Alliance);
-  auto* message = channel ? chat->Call<"PrepareMessage", ChatMessage*>(il2cpp::NewString(text),
-                                                                        ChatChannelCategory::Alliance)
-                          : nullptr;
-  if (!message)
-    return false;
-  chat->Call<"SendMessage">(channel, message, static_cast<il2cpp::Object*>(nullptr));
+  chat->Call<"PrepareMessage", void(Il2CppString*, ChatChannelCategory)>(il2cpp::NewString(text),
+                                                                         ChatChannelCategory::Alliance);
   return true;
 }
 
