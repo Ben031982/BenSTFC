@@ -438,9 +438,9 @@ inline constexpr const char* kRed   = "#FF6B6B";
 inline constexpr const char* kAmber = "#FFC857";
 
 // The summary as the panel and the copied image show it: the result and the matchup over the whole width, then two
-// columns: the battle on the left (rounds, hits, crits, hull, bridge crew, loot), the damage by type on the right,
-// dealt in green and taken in red, and below it, in plain white, what the enemy's defenses took off the player's
-// hits and what the player's took off the enemy's. Types that are 0 both ways are left out. An armada is summed up
+// columns: the battle on the left (rounds, hits, crits, hull, the crew on the bridge and below deck, the tech), the
+// damage by type on the right, dealt in green and taken in red, below it, in plain white, what the enemy's defenses
+// took off the player's hits and what the player's took off the enemy's, and the loot. Types that are 0 both ways are left out. An armada is summed up
 // for all players together, with what is left of the armada in place of the player's hull and bridge.
 inline std::vector<Line> Layout(const Summary& summary)
 {
@@ -471,12 +471,21 @@ inline std::vector<Line> Layout(const Summary& summary)
     for (const auto& officer : player.officers)
       left.push_back({{{0, officer, "", true}}});
   }
-  left.emplace_back();
-  left.push_back({{{0, "Beute", kGrey}}});
-  if (summary.rewards.empty())
-    left.push_back({{{0, "keine"}}});
-  for (const auto& [name, count] : summary.rewards)
-    left.push_back({{{0, name, "", true}, {40, Grouped(count), "", true}}});
+  // Below the bridge: the officers below deck one by one, the tech in a line.
+  if (!summary.below_deck.empty()) {
+    left.emplace_back();
+    left.push_back({{{0, "Unter Deck", kGrey}}});
+    for (const auto& officer : summary.below_deck)
+      left.push_back({{{0, officer, "", true}}});
+  }
+  if (!summary.tech.empty()) {
+    std::string tech;
+    for (const auto& name : summary.tech)
+      tech += (tech.empty() ? "" : ", ") + name;
+    left.emplace_back();
+    left.push_back({{{0, "Tech", kGrey}}});
+    left.push_back({{{0, tech, "", true}}});
+  }
 
   std::vector<Line> right{{{{50, "Schaden", kGrey}, {72, "raus", kGrey}, {87, "rein", kGrey}}}};
   const auto        damage = [&](const char* name, double dealt, double taken) {
@@ -507,21 +516,13 @@ inline std::vector<Line> Layout(const Summary& summary)
                       {87, summary.armada_players > 0 ? "von euch" : "von dir", kGrey}}});
     right.insert(right.end(), defense.begin(), defense.end());
   }
-  // Below the damage, where the column is short: the officers below deck one by one, the tech in a line.
-  if (!summary.below_deck.empty()) {
-    right.emplace_back();
-    right.push_back({{{50, "Unter Deck", kGrey}}});
-    for (const auto& officer : summary.below_deck)
-      right.push_back({{{50, officer, "", true}}});
-  }
-  if (!summary.tech.empty()) {
-    std::string tech;
-    for (const auto& name : summary.tech)
-      tech += (tech.empty() ? "" : ", ") + name;
-    right.emplace_back();
-    right.push_back({{{50, "Tech", kGrey}}});
-    right.push_back({{{50, tech, "", true}}});
-  }
+  // Below the damage: the loot, its counts under "rein".
+  right.emplace_back();
+  right.push_back({{{50, "Beute", kGrey}}});
+  if (summary.rewards.empty())
+    right.push_back({{{50, "keine"}}});
+  for (const auto& [name, count] : summary.rewards)
+    right.push_back({{{50, name, "", true}, {87, Grouped(count), "", true}}});
 
   std::vector<Line> lines;
   lines.push_back({{{0, player.result, color, true}}, true});

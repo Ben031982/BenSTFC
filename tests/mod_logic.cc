@@ -863,16 +863,14 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
         "the panel starts with the result, in green for a win");
   Check(panel.contains("<color=#8FA3B8>Repariert</color><pos=22%>22 Mrd Hülle")
             && panel.contains("<noparse>Planetfall Uhura</noparse>")
-            && panel.contains("<noparse>Riesentruhe</noparse><pos=40%><noparse>1</noparse>"),
+            && panel.contains("<pos=50%><noparse>Riesentruhe</noparse><pos=87%><noparse>1</noparse>"),
         "the panel shows the repair, the bridge and the loot");
-  Check(panel.contains("<pos=50%><color=#8FA3B8>Unter Deck</color>\n")
-            && panel.contains("<pos=50%><noparse>B'Elanna Torres</noparse>\n")
-            && panel.contains("<pos=50%><noparse>STP Hugh</noparse>")
-            && panel.ends_with("<pos=50%><color=#8FA3B8>Tech</color>\n"
-                               "<pos=50%><noparse>Tan Ru, Quanten-Windschattenantrieb</noparse>")
-            && !panel.contains("<pos=50%><noparse>Planetfall Kirk"),
-        "the officers below deck and the tech that fired, below the damage");
-  Check(PanelLines(panel) == 23, "the panel's lines: three over the whole width, a gap, then the longer column");
+  Check(panel.contains("\n<color=#8FA3B8>Unter Deck</color>") && panel.contains("\n<noparse>B'Elanna Torres</noparse>")
+            && panel.contains("\n<noparse>STP Hugh</noparse>")
+            && panel.ends_with("\n<color=#8FA3B8>Tech</color>\n<noparse>Tan Ru, Quanten-Windschattenantrieb</noparse>")
+            && !panel.contains("<noparse>Planetfall Kirk</noparse>, "),
+        "the officers below deck and the tech that fired, below the bridge");
+  Check(PanelLines(panel) == 22, "the panel's lines: three over the whole width, a gap, then the longer column");
 
   Check(long_summary->dealt.isolytic == 158629469683712 && long_summary->dealt.isolytic_blocked == 155456880246784
             && long_summary->dealt.mitigated == 10548575076352 && long_summary->dealt.polaron == 0
@@ -933,7 +931,8 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                "keine",
         "the loss's summary line");
   const auto loss_panel = PanelText(*loss);
-  Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("Beute</color>\nkeine"),
+  Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("<pos=50%><color=#8FA3B8>Beute</color>")
+            && loss_panel.contains("<pos=50%>keine"),
         "the panel shows a loss in red, without loot");
   Check(DescribeDamage(*loss)
             == "Schaden nach Art, raus / rein: Isolytisch 23 Bio / 0; Infusion 358 Mrd / 0; Polaron 0 / 9,6 Mrd; "
@@ -1027,7 +1026,7 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(armada_panel.contains("<color=#8FA3B8>Armada-Hülle</color><pos=22%>0 % übrig")
             && armada_panel.contains("<color=#8FA3B8>Armada-Schild</color><pos=22%>98 % übrig")
             && armada_panel.contains("<pos=87%><color=#8FA3B8>von euch</color>")
-            && armada_panel.contains("<pos=40%><noparse>1.833</noparse>") && !armada_panel.contains("Brücke")
+            && armada_panel.contains("<pos=87%><noparse>1.833</noparse>") && !armada_panel.contains("Brücke")
             && !armada_panel.contains("Hülle danach"),
         "what is left of the armada in place of the player's hull and bridge");
   const auto armada_only = kArmadaReport.substr(0, kArmadaReport.find("\n\n"));
