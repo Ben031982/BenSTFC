@@ -671,13 +671,21 @@ bool Config::Reload()
   return true;
 }
 
+namespace
+{
+// The settings file's modification time last applied, and one seen once but not yet applied.
+auto& settings_applied = *new std::optional<std::filesystem::file_time_type>;
+auto& settings_pending = *new std::optional<std::filesystem::file_time_type>;
+} // namespace
+
 void Config::ReloadIfChanged()
 {
   // Editors save in steps (truncate, then write) and an empty file is valid TOML, so a change is only applied once
   // the file has kept the same modification time for a whole check.
   using Clock = std::chrono::steady_clock;
-  static Clock::time_point                              next_check{};
-  static std::optional<std::filesystem::file_time_type> applied, pending;
+  static Clock::time_point next_check{};
+  auto&                    applied = settings_applied;
+  auto&                    pending = settings_pending;
 
   const auto now = Clock::now();
   if (now < next_check)
@@ -701,6 +709,17 @@ void Config::ReloadIfChanged()
   applied = time;
   pending.reset();
   Reload();
+}
+
+bool Config::ReloadWritten()
+{
+  std::error_code error;
+  const auto      time = std::filesystem::last_write_time(File::Path(File::Config()), error);
+  if (!error) {
+    settings_applied = time;
+    settings_pending.reset();
+  }
+  return Reload();
 }
 
 void Config::Read(const toml::table& file, toml::table& effective, bool log_values)

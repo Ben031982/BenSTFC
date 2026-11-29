@@ -2,7 +2,8 @@
 // the HUD, under the chat preview, until "!NGO-ENDE" or [ui] announcement_max_days. It is kept on disk across
 // restarts. Messages are read as the game processes them and as chat shows them, so ones posted while the player was
 // away count once the history arrives. [shortcuts] toggle_fleet_bar hides the banner with the fleet list until a new
-// announcement comes. The mod never sends a message.
+// announcement comes. The mod sends to chat only when the player posts or ends one from the NGO settings panel
+// (settings_panel.cc), once per click.
 
 #include "config.h"
 #include "features/announcements.h"
@@ -13,6 +14,7 @@
 #include "game/app.h"
 #include "game/chat.h"
 #include "game/hud.h"
+#include "game/server.h"
 
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
@@ -270,6 +272,41 @@ std::optional<std::string> AnnouncementTip(bool rich)
   if (!shown)
     return std::nullopt;
   return announcements::TipText(*shown, rich);
+}
+
+std::optional<announcements::Announcement> ShownAnnouncement()
+{
+  LoadAnnouncement();
+  return announcements::Shown(announcement_state, std::time(nullptr), Config::Get().ui.announcement_max_days);
+}
+
+std::optional<bool> LocalAnnouncementLeader()
+{
+  auto* users   = UserProfileManager::Existing();
+  auto* user    = users ? users->GetLocalUserProfile() : nullptr;
+  auto* own_id  = user ? user->UserId() : nullptr;
+  auto* manager = AllianceManager::Existing();
+  auto* profile = manager ? manager->GetLocalAllianceProfile() : nullptr;
+  auto* leader  = profile ? profile->LeaderUserId() : nullptr;
+  if (!own_id || !leader)
+    return std::nullopt;
+  if (il2cpp::ToUtf8(leader) == il2cpp::ToUtf8(own_id))
+    return true;
+  auto* member  = profile->Member(own_id);
+  auto* admiral = profile->Member(leader);
+  if (!member || !admiral)
+    return std::nullopt;
+  return announcements::LeaderRank(member->Rank(), admiral->Rank());
+}
+
+bool PostAnnouncementCommand(const std::string& text)
+{
+  const bool sent = SendAllianceChat(ChatManager::Existing(), text);
+  if (sent)
+    spdlog::info("[Announcements] posted to alliance chat: {}", text);
+  else
+    spdlog::warn("[Announcements] could not post to alliance chat: {}", text);
+  return sent;
 }
 
 const Feature kAnnouncements{"Announcements", &Config::Patches::chatpatches, InstallAnnouncements,

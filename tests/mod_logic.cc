@@ -10,6 +10,7 @@
 #include "features/battle_summary.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
+#include "features/ngo_settings.h"
 #include "features/window_placement.h"
 #include "reload.h"
 #include "shortcuts.h"
@@ -1033,6 +1034,98 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(!Parse(armada_only), "a single row without a battle log is no report");
 }
 
+void NgoSettingsFile()
+{
+  using namespace ngo_settings;
+  constexpr std::string_view kFile = "# Kopf\n"
+                                     "[ngo]\n"
+                                     "# Flottenleiste\n"
+                                     "fleet_bar = true # an\n"
+                                     "fleet_bar_scale = 1.2\n"
+                                     "loader_defenses = [\n"
+                                     "  { system = \"Aylus\", time = \"Fr 13:00\" }, # [graphics]\n"
+                                     "]\n"
+                                     "loader_tips = [\"Tipp [1]\", \"x = y\"]\n"
+                                     "\n"
+                                     "[sync]\n"
+                                     "token = \"geheim\"\n";
+  Check(SetValue(kFile, "ngo", "fleet_bar_scale", "1.3")
+            == "# Kopf\n[ngo]\n# Flottenleiste\nfleet_bar = true # an\nfleet_bar_scale = 1.3\nloader_defenses = [\n"
+               "  { system = \"Aylus\", time = \"Fr 13:00\" }, # [graphics]\n]\nloader_tips = [\"Tipp [1]\", "
+               "\"x = y\"]\n\n[sync]\ntoken = \"geheim\"\n",
+        "a setting's line is replaced, everything else stays");
+  Check(SetValue(kFile, "ngo", "fleet_bar", "false").contains("\nfleet_bar = false  # an\nfleet_bar_scale = 1.2\n"),
+        "a comment after the value stays, and a longer key with the same start is not the setting");
+
+  LoaderDefense tazolka{.system = "Tazolka", .level = 30, .hour = 18, .minute = 30, .weekday = 5};
+  LoaderDefense dated{.system = "Brellan \"B\"", .year = 2026, .month = 12, .day = 4, .hour = 9, .minute = 0};
+  const auto    defenses = SetValue(kFile, "ngo", "loader_defenses", DefenseList({tazolka, dated}));
+  Check(defenses.contains("fleet_bar_scale = 1.2\nloader_defenses = [\n  { system = \"Tazolka\", level = 30, time = "
+                          "\"Fr 18:30\" },\n  { system = \"Brellan \\\"B\\\"\", time = \"2026-12-04 09:00\" },\n]\n"
+                          "loader_tips = [")
+            && !defenses.contains("Aylus"),
+        "a list over several lines is replaced whole");
+  const auto parsed = toml::parse(defenses);
+  Check(parsed["ngo"]["loader_defenses"][1]["system"].value<std::string>() == "Brellan \"B\""
+            && parsed["ngo"]["loader_tips"][1].value<std::string>() == "x = y"
+            && parsed["sync"]["token"].value<std::string>() == "geheim",
+        "the file still parses, with its other settings");
+  Check(SetValue(kFile, "ngo", "loader_defenses", DefenseList({})).contains("\nloader_defenses = []\nloader_tips"),
+        "no defenses left");
+
+  Check(SetValue(kFile, "ngo", "battle_summary", "false")
+            .contains("loader_tips = [\"Tipp [1]\", \"x = y\"]\nbattle_summary = false\n\n[sync]"),
+        "a setting the file lacks goes after the section's last one");
+  Check(SetValue("[ui]\nfleet_bar = true\n[ngo]\n", "ngo", "fleet_bar", "false")
+            == "[ui]\nfleet_bar = true\n[ngo]\nfleet_bar = false\n",
+        "the same key in another section is left alone");
+  Check(SetValue("[ui]\nfoo = 1\n", "ngo", "fleet_bar", "false") == "[ui]\nfoo = 1\n\n[ngo]\nfleet_bar = false\n"
+            && SetValue("", "ngo", "fleet_bar", "false") == "[ngo]\nfleet_bar = false\n",
+        "a missing section is added at the end");
+  Check(SetValue("[ngo]\r\nfleet_bar = true\r\nx = 1", "ngo", "fleet_bar", "false")
+            == "[ngo]\r\nfleet_bar = false\r\nx = 1\r\n",
+        "Windows line breaks stay");
+  Check(SetValue("[ngo]\ntip = \"\"\"\n[sync]\nfleet_bar = 1\n\"\"\"\n[sync]\n", "ngo", "fleet_bar", "false")
+            == "[ngo]\ntip = \"\"\"\n[sync]\nfleet_bar = 1\n\"\"\"\nfleet_bar = false\n[sync]\n",
+        "a multi-line string is no header and no setting");
+
+  Check(std::abs(Step(1.2, 0.1, 0.5, 2.5, 1) - 1.3) < 1e-9 && Step(2.5, 0.1, 0.5, 2.5, 1) == 2.5
+            && Step(0.25, 0.5, 0.25, 10, -1) == 0.25 && Step(7, 1, 1, 365, -1) == 6,
+        "numbers step on their grid within their limits");
+  Check(TomlNumber(1.3, 1) == "1.3" && TomlNumber(5, 1) == "5.0" && TomlNumber(0.25, 2) == "0.25"
+            && TomlNumber(7, 0) == "7" && ShownNumber(1.3, 1) == "1,3" && ShownNumber(5, 1) == "5,0",
+        "numbers for the file and for the panel");
+
+  LoaderDefense aylus{.system = "Aylus", .hour = 13, .minute = 0, .weekday = 5};
+  Check(DefenseTime(aylus) == "Fr 13:00" && DefenseDay(aylus) == "Fr" && DefenseDay(dated) == "04.12.",
+        "a weekly defense and one on a date");
+  ShiftDay(aylus, 1);
+  ShiftDay(aylus, 1);
+  Check(aylus.weekday == 0, "Saturday is followed by Sunday");
+  ShiftDay(aylus, -1);
+  ShiftTime(aylus, 30);
+  Check(DefenseTime(aylus) == "Sa 13:30", "the time steps by half an hour");
+  aylus.hour   = 23;
+  aylus.minute = 50;
+  ShiftTime(aylus, 30);
+  Check(DefenseTime(aylus) == "Sa 00:00", "past midnight it stays on its day");
+  aylus.minute = 10;
+  aylus.hour   = 13;
+  ShiftTime(aylus, -30);
+  Check(DefenseTime(aylus) == "Sa 13:00", "an odd time steps onto the grid");
+  ShiftDay(dated, 1);
+  Check(DefenseDay(dated) == "04.12.", "a defense on a date keeps its date");
+
+  Check(NotificationList({.repaired = true, .mining_done = true, .destroyed = true}) == "repair, mining_done, destroyed"
+            && NotificationList({}).empty(),
+        "the notifications in the file's order");
+  Check(ReminderText({30, 10}) == "30 und 10 Min vorher" && ReminderText({60, 30, 10}) == "60, 30 und 10 Min vorher"
+            && ReminderText({15}) == "15 Min vorher" && ReminderText({}) == "keine",
+        "the reminders as the panel lists them");
+  Check(DaysLeft(0, 3600, 7) == 7 && DaysLeft(0, 6 * 24 * 3600 + 1, 7) == 1 && DaysLeft(0, 7 * 24 * 3600, 7) == 0,
+        "the days an announcement is still shown");
+}
+
 void WindowPlacement()
 {
   using namespace window_placement;
@@ -1304,6 +1397,7 @@ int main()
   NgoSection();
   Announcements();
   BattleSummary();
+  NgoSettingsFile();
   WindowPlacement();
   UpstreamSettings();
   RenamedSettings();

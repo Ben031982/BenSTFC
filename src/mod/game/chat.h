@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 enum class ChatChannelCategory : int32_t {
   None            = -1,
@@ -119,6 +120,22 @@ struct ChatMessage : il2cpp::Object {
   double TimeStampDouble()
   { return Field<"TimeStampDouble", double>(); }
 };
+
+// Posts `text` to the alliance channel as the player, the way the chat's own input does: the channel's id, a message
+// prepared for it, and the send, without a callback. Only for a click of the player's; false when a step fails.
+inline bool SendAllianceChat(ChatManager* chat, std::string_view text)
+{
+  if (!chat)
+    return false;
+  auto* channel = chat->Call<"GetChatChannelId", Il2CppString*>(ChatChannelCategory::Alliance);
+  auto* message = channel ? chat->Call<"PrepareMessage", ChatMessage*>(il2cpp::NewString(text),
+                                                                        ChatChannelCategory::Alliance)
+                          : nullptr;
+  if (!message)
+    return false;
+  chat->Call<"SendMessage">(channel, message, static_cast<il2cpp::Object*>(nullptr));
+  return true;
+}
 
 // ChatMessageWidget.ChatBubble, the texts of one message. A nested class, so its members resolve at run time.
 struct ChatBubble : il2cpp::Object {

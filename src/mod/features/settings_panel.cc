@@ -1,0 +1,879 @@
+// The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy and system views.
+// Its first tab switches and steps the [ngo] settings, its second edits the territory defenses and, for the admiral
+// and a commodore, posts the alliance announcement. Every change rewrites only its own setting in the [ngo] section
+// of the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
+// clicks each frame; Unity work runs on the frame tick.
+
+#include "config.h"
+#include "features/announcements.h"
+#include "features/features.h"
+#include "features/ngo_settings.h"
+#include "file.h"
+#include "shortcuts.h"
+#include "text.h"
+
+#include "game/app.h"
+#include "game/hud.h"
+#include "game/ui.h"
+
+#include <il2cpp/il2cpp.h>
+#include <spdlog/spdlog.h>
+#include <unity/input.h>
+#include <unity/ui.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+#if _WIN32
+#include <Windows.h>
+#endif
+
+namespace
+{
+// A setting the first tab changes, in the order shown: the left column, then the right.
+enum class SettingKind : uint8_t {
+  kBool,
+  kNumber,
+  kSide,
+  kNotification,
+};
+
+struct SettingItem {
+  bool        right;
+  const char* group;
+  const char* label;
+  // The key in [ngo].
+  const char* key;
+  SettingKind kind;
+  // A number's step, limits, and decimals in the file; shown in percent of 1.
+  double  step     = 0;
+  double  min      = 0;
+  double  max      = 0;
+  int32_t decimals = 0;
+  bool    percent  = false;
+  // The value: 0 or 1 for a switch, 1 for the right side.
+  double (*get)(const Config&) = nullptr;
+  // For a notification: which one.
+  bool FleetNotifications::* notification = nullptr;
+};
+
+const SettingItem kSettingItems[] = {
+    {false, "Flottenleiste", "Anzeigen", "fleet_bar", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.fleet_bar ? 1.0 : 0.0; }},
+    {false, "Flottenleiste", "Seite", "fleet_bar_side", SettingKind::kSide, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.fleet_bar_side == FleetBarSide::kRight ? 1.0 : 0.0; }},
+    {false, "Flottenleiste", "Kompakt", "fleet_bar_compact", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.fleet_bar_compact ? 1.0 : 0.0; }},
+    {false, "Flottenleiste", "Größe", "fleet_bar_scale", SettingKind::kNumber, 0.1, 0.5, 2.5, 1, false,
+     [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_scale); }},
+    {false, "Verteidigungs-Timer", "Anzeigen", "defense_timer", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.graphics.defense_timer ? 1.0 : 0.0; }},
+    {false, "Verteidigungs-Timer", "Größe", "defense_timer_scale", SettingKind::kNumber, 0.1, 0.5, 3.0, 1, false,
+     [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
+    {false, "Kampfzusammenfassung", "Anzeigen", "battle_summary", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
+    {false, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
+    {false, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1, 365, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.announcement_max_days); }},
+    {false, "Galaxie-Zoom", "Weite", "galaxy_zoom", SettingKind::kNumber, 0.5, 1, 10, 1, false,
+     [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom); }},
+    {false, "Galaxie-Zoom", "Tempo", "galaxy_zoom_speed", SettingKind::kNumber, 0.5, 0.5, 10, 1, false,
+     [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom_speed); }},
+    {true, "Benachrichtigungen", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.notify_only_in_background ? 1.0 : 0.0; }},
+    {true, "Benachrichtigungen", "Reparatur fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::repaired},
+    {true, "Benachrichtigungen", "Angekommen", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
+     nullptr, &FleetNotifications::arrived},
+    {true, "Benachrichtigungen", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::cargo_full},
+    {true, "Benachrichtigungen", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
+     nullptr, &FleetNotifications::mining_done},
+    {true, "Benachrichtigungen", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::destroyed},
+    {true, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace", SettingKind::kBool, 0, 0,
+     0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
+    {true, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share", SettingKind::kNumber, 0.1, 0, 1, 1,
+     true, [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
+    {true, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
+};
+
+double SettingValue(const SettingItem& item, const Config& config)
+{
+  if (item.kind == SettingKind::kNotification)
+    return config.ui.fleet_notifications.*item.notification ? 1.0 : 0.0;
+  return item.get(config);
+}
+
+// What a click on a control does.
+enum class SettingsAction : uint8_t {
+  kClose,
+  kTab,
+  kToggle,
+  kStep,
+  kSide,
+  kOpenFile,
+  kDay,
+  kTime,
+  kDelete,
+  kAdd,
+  kSend,
+  kEnd,
+};
+
+struct SettingsControl {
+  il2cpp::GcHandle rect;
+  SettingsAction   action;
+  // The setting, the defense or the tab.
+  int32_t index = 0;
+  // -1 or 1 for a step; the side for kSide.
+  int32_t direction = 0;
+};
+
+// The panel stays on the HUD's canvas while open; its content is built anew after every change.
+bool     settings_open    = false;
+bool     settings_rebuild = true;
+int32_t  settings_tab     = 0;
+bool     settings_mouse   = false;
+auto&    settings_panel   = *new il2cpp::GcHandle;
+auto&    settings_content = *new il2cpp::GcHandle;
+auto&    settings_font    = *new il2cpp::GcHandle;
+auto&    settings_controls = *new std::vector<SettingsControl>;
+// The defenses' system name fields, by row, and the row whose field had focus at the last frame.
+auto&    settings_names       = *new std::vector<il2cpp::GcHandle>;
+int32_t  settings_name_focus  = -1;
+auto&    settings_announce    = *new il2cpp::GcHandle;
+// The announcement typed but not sent, kept while the panel is built again.
+auto&    settings_draft       = *new std::optional<std::string>;
+// The panel is on screen.
+bool     settings_visible     = false;
+// The settings the panel shows; a reload, also after an edit in the file, builds it again.
+const Config* settings_built_from = nullptr;
+// The last change, shown at the bottom for a few seconds.
+auto&    settings_status = *new std::string;
+std::chrono::steady_clock::time_point settings_status_until;
+// After a post, the alliance tab is built again once chat has taken it up.
+std::chrono::steady_clock::time_point settings_refresh_at;
+
+// The sizes at scale 1.
+constexpr float kSettingsWidth   = 1040;
+constexpr float kSettingsPadding = 28;
+constexpr float kSettingsRow     = 34;
+constexpr float kSettingsHeader  = 40;
+constexpr float kSettingsText    = 18;
+constexpr float kSettingsColumn  = (kSettingsWidth - 2 * kSettingsPadding - 44) / 2;
+constexpr float kSettingsTop     = 140;
+
+constexpr unity::Color kSettingsBackground{0.04f, 0.07f, 0.12f, 0.96f};
+constexpr unity::Color kSettingsWhite{0.89f, 0.93f, 0.96f, 1};
+constexpr unity::Color kSettingsGrey{0.56f, 0.64f, 0.72f, 1};
+constexpr unity::Color kSettingsGreen{0.37f, 0.88f, 0.48f, 1};
+constexpr unity::Color kSettingsOn{0.11f, 0.35f, 0.21f, 1};
+constexpr unity::Color kSettingsOff{0.16f, 0.2f, 0.26f, 1};
+constexpr unity::Color kSettingsButton{0.12f, 0.25f, 0.42f, 1};
+constexpr unity::Color kSettingsTabOff{0.09f, 0.14f, 0.23f, 1};
+constexpr unity::Color kSettingsLine{0.13f, 0.2f, 0.29f, 1};
+constexpr unity::Color kSettingsRedBox{0.29f, 0.14f, 0.16f, 1};
+constexpr unity::Color kSettingsRed{1, 0.54f, 0.54f, 1};
+constexpr unity::Color kSettingsInput{0.07f, 0.11f, 0.17f, 1};
+
+unity::Color SettingsFaded(unity::Color color, bool enabled)
+{
+  if (!enabled)
+    color.a *= 0.35f;
+  return color;
+}
+
+// UnityEngine.UI.RectMask2D: clips an input field's text to its box.
+struct SettingsRectMask : unity::Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RectMask2D">;
+};
+
+// The panel's building blocks, placed from the top left of `parent` at the panel's scale.
+struct SettingsBuilder {
+  unity::Transform* parent;
+  il2cpp::Object*   font;
+  float             scale;
+
+  unity::RectTransform* Rect(const char* name, float x, float y, float w, float h, unity::Transform* in = nullptr)
+  {
+    il2cpp::GcHandle root;
+    auto*            rect = unity::CreateUiObject(name, in ? in : parent, root);
+    if (!rect)
+      return nullptr;
+    rect->Place({0, 1}, {0, 1}, {0, 1}, {w * scale, h * scale}, {x * scale, -y * scale});
+    return rect;
+  }
+
+  static void Show(unity::RectTransform* rect)
+  {
+    if (auto* object = rect ? rect->gameObject() : nullptr)
+      object->SetActive(true);
+  }
+
+  unity::TMP_Text* Text(float x, float y, float w, float h, std::string_view text, float size, unity::Color color,
+                        bool center = false, unity::Transform* in = nullptr)
+  {
+    auto* rect  = Rect("NgoText", x, y, w, h, in);
+    auto* label = rect ? rect->gameObject()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
+    if (!label)
+      return nullptr;
+    label->SetFont(font);
+    label->SetFontSize(size * scale);
+    label->SetColor(color);
+    label->SetAlignment(center ? unity::TMP_Text::Alignment::Center : unity::TMP_Text::Alignment::Left);
+    label->SetRaycastTarget(false);
+    label->SetEnableWordWrapping(false);
+    label->SetRichText(true);
+    label->SetText(text);
+    Show(rect);
+    return label;
+  }
+
+  unity::RectTransform* Box(float x, float y, float w, float h, unity::Color color, bool raycast = false)
+  {
+    auto* rect = Rect("NgoBox", x, y, w, h);
+    if (auto* image = rect ? rect->gameObject()->AddComponent<unity::Image>() : nullptr) {
+      image->SetColor(color);
+      image->SetRaycastTarget(raycast);
+    }
+    Show(rect);
+    return rect;
+  }
+
+  // A box with a centred label that does `action` when clicked, unless disabled.
+  void Button(float x, float y, float w, float h, std::string_view label, unity::Color background,
+              unity::Color color, SettingsAction action, int32_t index = 0, int32_t direction = 0,
+              bool enabled = true)
+  {
+    auto* rect = Box(x, y, w, h, SettingsFaded(background, enabled), true);
+    if (!rect)
+      return;
+    Text(0, 0, w, h, label, kSettingsText * 0.85f, SettingsFaded(color, enabled), true, rect);
+    if (enabled)
+      settings_controls.push_back({il2cpp::GcHandle::Strong(rect), action, index, direction});
+  }
+
+  // A one-line text field the game's UI types into.
+  unity::TMP_InputField* Input(float x, float y, float w, float h, const std::string& text, int32_t limit,
+                               bool enabled)
+  {
+    auto* rect   = Rect("NgoInput", x, y, w, h);
+    auto* object = rect ? rect->gameObject() : nullptr;
+    auto* image  = object ? object->AddComponent<unity::Image>() : nullptr;
+    if (!image)
+      return nullptr;
+    image->SetColor(SettingsFaded(kSettingsInput, enabled));
+    image->SetRaycastTarget(true);
+    il2cpp::GcHandle area_root;
+    auto*            area = unity::CreateUiObject("Text Area", rect, area_root);
+    if (!area)
+      return nullptr;
+    area->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-20 * scale, -4 * scale}, {0, 0});
+    area->gameObject()->AddComponent<SettingsRectMask>();
+    auto* label = Text(0, 0, 0, 0, "", kSettingsText, SettingsFaded(kSettingsWhite, enabled), false, area);
+    if (!label)
+      return nullptr;
+    if (auto* label_rect = label->gameObject()->GetComponent<unity::RectTransform>())
+      label_rect->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {0, 0}, {0, 0});
+    label->SetRichText(false);
+    Show(area);
+
+    auto* field = object->AddComponent<unity::TMP_InputField>();
+    if (!field)
+      return nullptr;
+    field->Set<"textViewport">(static_cast<il2cpp::Object*>(area));
+    field->Set<"textComponent">(static_cast<il2cpp::Object*>(label));
+    field->Set<"targetGraphic">(static_cast<il2cpp::Object*>(image));
+    field->Set<"characterLimit">(limit);
+    field->Set<"customCaretColor">(true);
+    field->Set<"caretColor">(kSettingsWhite);
+    field->Set<"caretWidth">(2);
+    field->Set<"selectionColor">(unity::Color{0.36f, 0.56f, 0.84f, 0.5f});
+    field->Set<"text">(il2cpp::NewString(text));
+    field->Set<"interactable">(enabled);
+    Show(rect);
+    return field;
+  }
+};
+
+std::string SettingsFieldText(unity::TMP_InputField* field)
+{ return field ? il2cpp::ToUtf8(field->Get<"text", Il2CppString*>()) : std::string(); }
+
+void SetSettingsStatus(std::string text)
+{
+  settings_status       = std::move(text);
+  settings_status_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  settings_rebuild      = true;
+}
+
+// Writes `key = value` into [ngo] of the settings file and applies it. The file is replaced in one step, so a crash
+// leaves either the old or the new one.
+bool WriteSetting(std::string_view key, std::string_view value, std::string_view what)
+{
+  const auto  path = File::Path(File::Config());
+  std::string text;
+  if (std::ifstream in(path, std::ios::binary); in)
+    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  const auto written = ngo_settings::SetValue(text, "ngo", key, value);
+
+  auto temporary = path;
+  temporary += ".ngo-tmp";
+  bool saved = false;
+  {
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    out << written;
+    saved = static_cast<bool>(out);
+  }
+  std::error_code error;
+  if (saved)
+    std::filesystem::rename(temporary, path, error);
+  if (!saved || error) {
+    std::filesystem::remove(temporary, error);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << written;
+    saved = static_cast<bool>(out);
+  }
+  if (!saved) {
+    spdlog::warn("[Settings] could not write {} to {}", key, path.string());
+    SetSettingsStatus("Speichern hat nicht geklappt");
+    return false;
+  }
+  spdlog::info("[Settings] [ngo] {} = {}", key, value);
+  Config::ReloadWritten();
+  SetSettingsStatus("Gespeichert: " + std::string(what));
+  return true;
+}
+
+void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
+{
+  const auto& item   = kSettingItems[index];
+  const auto& config = Config::Get();
+  const auto  what   = std::string(item.group) + " " + item.label;
+  switch (item.kind) {
+  case SettingKind::kBool:
+    WriteSetting(item.key, SettingValue(item, config) != 0 ? "false" : "true", what);
+    break;
+  case SettingKind::kSide:
+    WriteSetting(item.key, direction > 0 ? "\"right\"" : "\"left\"", what);
+    break;
+  case SettingKind::kNotification: {
+    auto wanted                = config.ui.fleet_notifications;
+    wanted.*item.notification  = !(wanted.*item.notification);
+    WriteSetting(item.key, ngo_settings::Quoted(ngo_settings::NotificationList(wanted)), what);
+    break;
+  }
+  case SettingKind::kNumber: {
+    if (action != SettingsAction::kStep)
+      break;
+    const auto value = ngo_settings::Step(SettingValue(item, config), item.step, item.min, item.max, direction);
+    WriteSetting(item.key, ngo_settings::TomlNumber(value, item.decimals), what);
+    break;
+  }
+  }
+}
+
+void WriteDefenses(const std::vector<LoaderDefense>& defenses, std::string_view what)
+{ WriteSetting("loader_defenses", ngo_settings::DefenseList(defenses), what); }
+
+void OpenSettingsFile()
+{
+#if _WIN32
+  const auto           path    = File::Path(File::Config()).wstring();
+  std::wstring         command = L"notepad.exe \"" + path + L"\"";
+  STARTUPINFOW         startup{.cb = sizeof(STARTUPINFOW)};
+  PROCESS_INFORMATION  process{};
+  if (CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &startup, &process)) {
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    SetSettingsStatus("Datei im Editor geöffnet; Änderungen gelten nach dem Speichern");
+  } else {
+    spdlog::warn("[Settings] could not open the settings file in Notepad (error {})", GetLastError());
+    SetSettingsStatus("Die Datei ließ sich nicht öffnen");
+  }
+#endif
+}
+
+void PostAnnouncement(std::string command, std::string_view what)
+{
+  const bool sent = PostAnnouncementCommand(command);
+  SetSettingsStatus(sent ? std::string(what) : "Senden hat nicht geklappt");
+  if (sent)
+    settings_refresh_at = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+}
+
+void RunSettingsAction(const SettingsControl& control)
+{
+  auto defenses = Config::Get().graphics.loader_defenses;
+  const auto row = static_cast<size_t>(control.index);
+  switch (control.action) {
+  case SettingsAction::kClose:
+    settings_open = false;
+    break;
+  case SettingsAction::kTab:
+    settings_tab     = control.index;
+    settings_rebuild = true;
+    break;
+  case SettingsAction::kToggle:
+  case SettingsAction::kStep:
+  case SettingsAction::kSide:
+    ChangeSetting(control.index, control.action, control.direction);
+    break;
+  case SettingsAction::kOpenFile:
+    OpenSettingsFile();
+    break;
+  case SettingsAction::kDay:
+    if (row < defenses.size()) {
+      ngo_settings::ShiftDay(defenses[row], control.direction);
+      WriteDefenses(defenses, defenses[row].system + " " + ngo_settings::DefenseTime(defenses[row]));
+    }
+    break;
+  case SettingsAction::kTime:
+    if (row < defenses.size()) {
+      ngo_settings::ShiftTime(defenses[row], 30 * control.direction);
+      WriteDefenses(defenses, defenses[row].system + " " + ngo_settings::DefenseTime(defenses[row]));
+    }
+    break;
+  case SettingsAction::kDelete:
+    if (row < defenses.size()) {
+      const auto name = defenses[row].system;
+      defenses.erase(defenses.begin() + static_cast<std::ptrdiff_t>(row));
+      WriteDefenses(defenses, name + " gelöscht");
+    }
+    break;
+  case SettingsAction::kAdd:
+    defenses.push_back({.system = "Neues System", .hour = 20, .minute = 0, .weekday = 1});
+    WriteDefenses(defenses, "neue Verteidigung, Namen bitte anpassen");
+    break;
+  case SettingsAction::kSend: {
+    auto* field = settings_announce.Get<unity::TMP_InputField>();
+    auto  text  = std::string(StripAsciiWhitespace(SettingsFieldText(unity::Alive(field) ? field : nullptr)));
+    if (text.empty())
+      SetSettingsStatus("Erst einen Text eingeben");
+    else {
+      settings_draft->reset();
+      PostAnnouncement("!NGO " + text, "Gesendet: !NGO " + text);
+    }
+    break;
+  }
+  case SettingsAction::kEnd:
+    settings_draft->reset();
+    PostAnnouncement("!NGO-ENDE", "Gesendet: !NGO-ENDE");
+    break;
+  }
+}
+
+// A defense's new system name, once its field loses focus. A blank name keeps the old one.
+void CommitDefenseName(int32_t row)
+{
+  auto  defenses = Config::Get().graphics.loader_defenses;
+  auto* field    = static_cast<size_t>(row) < settings_names.size()
+                       ? settings_names[static_cast<size_t>(row)].Get<unity::TMP_InputField>()
+                       : nullptr;
+  if (!unity::Alive(field) || static_cast<size_t>(row) >= defenses.size())
+    return;
+  const auto name = std::string(StripAsciiWhitespace(SettingsFieldText(field)));
+  auto&      defense = defenses[static_cast<size_t>(row)];
+  if (name.empty()) {
+    field->Set<"text">(il2cpp::NewString(defense.system));
+    return;
+  }
+  if (name == defense.system)
+    return;
+  const auto old = defense.system;
+  defense.system = name;
+  WriteDefenses(defenses, old + " heißt jetzt " + name);
+}
+
+// The first tab: two columns of groups, and what stays in the file.
+float BuildGeneral(SettingsBuilder& b, const Config& config)
+{
+  float       bottom = kSettingsTop;
+  const float columns[] = {kSettingsPadding, kSettingsPadding + kSettingsColumn + 44};
+  for (const bool right : {false, true}) {
+    const float x     = columns[right ? 1 : 0];
+    const float end   = x + kSettingsColumn;
+    float       y     = kSettingsTop;
+    const char* group = nullptr;
+    for (int32_t index = 0; index < static_cast<int32_t>(std::size(kSettingItems)); ++index) {
+      const auto& item = kSettingItems[index];
+      if (item.right != right)
+        continue;
+      if (!group || std::string_view(group) != item.group) {
+        if (group)
+          y += 10;
+        group = item.group;
+        b.Text(x, y, kSettingsColumn, 28, item.group, kSettingsText, kSettingsGrey);
+        b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
+        y += kSettingsHeader;
+      }
+      b.Text(x, y, kSettingsColumn - 150, kSettingsRow - 4, item.label, kSettingsText, kSettingsWhite);
+      const double value = SettingValue(item, config);
+      const float  top   = y + 2;
+      switch (item.kind) {
+      case SettingKind::kBool:
+      case SettingKind::kNotification:
+        b.Button(end - 70, top, 70, 26, value != 0 ? "An" : "Aus", value != 0 ? kSettingsOn : kSettingsOff,
+                 value != 0 ? kSettingsGreen : kSettingsGrey, SettingsAction::kToggle, index);
+        break;
+      case SettingKind::kSide:
+        b.Button(end - 140, top, 70, 26, "Links", value == 0 ? kSettingsButton : kSettingsOff,
+                 value == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kSide, index, -1);
+        b.Button(end - 70, top, 70, 26, "Rechts", value != 0 ? kSettingsButton : kSettingsOff,
+                 value != 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kSide, index, 1);
+        break;
+      case SettingKind::kNumber: {
+        const auto shown = item.percent ? ngo_settings::ShownNumber(value * 100, 0) + " %"
+                                        : ngo_settings::ShownNumber(value, item.decimals);
+        b.Button(end - 128, top, 28, 26, "-", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, -1);
+        b.Text(end - 98, top, 68, 26, shown, kSettingsText, kSettingsWhite, true);
+        b.Button(end - 28, top, 28, 26, "+", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1);
+        break;
+      }
+      }
+      y += kSettingsRow;
+    }
+    if (right) {
+      y += 10;
+      b.Text(x, y, kSettingsColumn, 28, "In der Datei (Texte)", kSettingsText, kSettingsGrey);
+      b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
+      y += kSettingsHeader;
+      int32_t words = 0;
+      for (const auto& word : StrSplit(config.ui.chat_highlight_words, ','))
+        words += StripAsciiWhitespace(word).empty() ? 0 : 1;
+      const auto grey = [](std::string_view text) { return "<color=#8FA3B8>" + std::string(text) + "</color>"; };
+      b.Text(x, y, kSettingsColumn, 24, grey("Eigene Tipps: ") + std::to_string(config.graphics.loader_tips.size()),
+             kSettingsText, kSettingsWhite);
+      b.Text(x, y + 24, kSettingsColumn, 24,
+             grey("Erinnerungen: ") + ngo_settings::ReminderText(config.ui.defense_reminders), kSettingsText,
+             kSettingsWhite);
+      b.Text(x, y + 48, kSettingsColumn, 24,
+             grey("Chat-Wörter: ") + std::to_string(words) + "  ·  " + grey("Farbe: ") + "<color="
+                 + config.ui.chat_highlight_color + ">" + config.ui.chat_highlight_color + "</color>",
+             kSettingsText, kSettingsWhite);
+      y += 80;
+#if _WIN32
+      b.Button(x, y, 130, 32, "Datei öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kOpenFile);
+      y += 40;
+#endif
+    }
+    bottom = std::max(bottom, y);
+  }
+  return bottom;
+}
+
+std::string SettingsClock(int64_t posted)
+{
+  const std::time_t time  = static_cast<std::time_t>(posted);
+  std::tm           local{};
+#if _WIN32
+  localtime_s(&local, &time);
+#else
+  localtime_r(&time, &local);
+#endif
+  char buffer[32];
+  std::strftime(buffer, sizeof buffer, "%d.%m. %H:%M", &local);
+  return buffer;
+}
+
+// The second tab: the announcement, then the defenses.
+float BuildAlliance(SettingsBuilder& b, const Config& config)
+{
+  const float x     = kSettingsPadding;
+  const float width = kSettingsWidth - 2 * kSettingsPadding;
+  float       y     = kSettingsTop;
+
+  b.Text(x, y, width, 28, "Allianz-Ankündigung", kSettingsText, kSettingsGrey);
+  b.Box(x, y + 30, width, 1, kSettingsLine);
+  y += kSettingsHeader;
+  const auto shown  = ShownAnnouncement();
+  const auto leader = LocalAnnouncementLeader();
+  const bool may    = leader.value_or(false);
+  if (shown) {
+    b.Text(x, y, width, 26,
+           "Aktuell: <color=#FFC857>" + announcements::detail::NoParse(shown->text) + "</color>", kSettingsText,
+           kSettingsWhite);
+    const auto days = ngo_settings::DaysLeft(shown->posted, std::time(nullptr), config.ui.announcement_max_days);
+    b.Text(x, y + 26, width, 22,
+           "von " + announcements::detail::NoParse(shown->sender) + " · " + SettingsClock(shown->posted)
+               + " · wird noch " + std::to_string(days) + (days == 1 ? " Tag" : " Tage") + " gezeigt",
+           kSettingsText * 0.85f, kSettingsGrey);
+    y += 54;
+  } else {
+    b.Text(x, y, width, 26, "Aktuell: keine", kSettingsText, kSettingsWhite);
+    y += 32;
+  }
+  auto* field = b.Input(x, y, width - 230, 30, settings_draft->value_or(shown ? shown->text : std::string()), 200, may);
+  settings_announce = il2cpp::GcHandle::Strong(field);
+  b.Button(x + width - 216, y, 100, 30, "Senden", kSettingsButton, kSettingsWhite, SettingsAction::kSend, 0, 0, may);
+  b.Button(x + width - 104, y, 104, 30, "Beenden", kSettingsRedBox, kSettingsRed, SettingsAction::kEnd, 0, 0, may);
+  y += 36;
+  const char* note = may       ? "Senden schreibt einmal „!NGO <noparse><Text></noparse>“ in den Allianz-Chat, Beenden „!NGO-ENDE“"
+                     : leader ? "Ändern können nur Admiral und Kommodore"
+                              : "Die Allianz wird noch geladen; Ändern können nur Admiral und Kommodore";
+  b.Text(x, y, width, 22, note, kSettingsText * 0.8f, kSettingsGrey);
+  y += 36;
+
+  b.Text(x, y, width, 28, "Gebietsverteidigungen (jede Woche)", kSettingsText, kSettingsGrey);
+  b.Box(x, y + 30, width, 1, kSettingsLine);
+  y += kSettingsHeader;
+  const float day_x  = x + width - 400;
+  const float time_x = x + width - 220;
+  b.Text(x, y, 200, 22, "System", kSettingsText * 0.85f, kSettingsGrey);
+  b.Text(day_x, y, 120, 22, "Tag", kSettingsText * 0.85f, kSettingsGrey);
+  b.Text(time_x, y, 120, 22, "Uhrzeit", kSettingsText * 0.85f, kSettingsGrey);
+  y += 26;
+  settings_names.clear();
+  const auto& defenses = config.graphics.loader_defenses;
+  for (int32_t row = 0; row < static_cast<int32_t>(defenses.size()); ++row) {
+    const auto& defense = defenses[static_cast<size_t>(row)];
+    auto*       name    = b.Input(x, y, day_x - x - 40, 28, defense.system, 40, true);
+    settings_names.push_back(il2cpp::GcHandle::Strong(name));
+    const bool weekly = defense.weekday >= 0;
+    b.Button(day_x, y + 1, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kDay, row, -1, weekly);
+    b.Text(day_x + 28, y + 1, 70, 26, ngo_settings::DefenseDay(defense), kSettingsText, kSettingsWhite, true);
+    b.Button(day_x + 98, y + 1, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kDay, row, 1, weekly);
+    b.Button(time_x, y + 1, 28, 26, "-", kSettingsButton, kSettingsWhite, SettingsAction::kTime, row, -1);
+    b.Text(time_x + 28, y + 1, 70, 26, ngo_settings::TwoDigits(defense.hour) + ":" + ngo_settings::TwoDigits(defense.minute),
+           kSettingsText, kSettingsWhite, true);
+    b.Button(time_x + 98, y + 1, 28, 26, "+", kSettingsButton, kSettingsWhite, SettingsAction::kTime, row, 1);
+    b.Button(x + width - 28, y + 1, 28, 26, "X", kSettingsRedBox, kSettingsRed, SettingsAction::kDelete, row);
+    y += 36;
+  }
+  if (defenses.empty()) {
+    b.Text(x, y, width, 26, "Noch keine eingetragen", kSettingsText, kSettingsGrey);
+    y += 32;
+  }
+  y += 4;
+  b.Button(x, y, 230, 32, "+ Verteidigung hinzufügen", kSettingsButton, kSettingsWhite, SettingsAction::kAdd);
+  b.Text(x + 246, y, width - 246, 32,
+         "Namen anklicken zum Ändern · Uhrzeit in 30-Minuten-Schritten · gilt sofort für Timer, Erinnerungen und "
+         "Ladebildschirm",
+         kSettingsText * 0.75f, kSettingsGrey);
+  return y + 40;
+}
+
+void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
+{
+  // What is typed into the announcement stays; after a post it starts from what was posted.
+  if (auto* field = settings_announce.Get<unity::TMP_InputField>(); unity::Alive(field)) {
+    auto draft = SettingsFieldText(field);
+    const auto shown = ShownAnnouncement();
+    if (draft != (shown ? shown->text : std::string()))
+      *settings_draft = std::move(draft);
+  }
+  if (auto* old = settings_content.Get<unity::RectTransform>(); unity::Alive(old))
+    if (auto* object = old->gameObject())
+      unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(object);
+  settings_controls.clear();
+  settings_names.clear();
+  settings_name_focus = -1;
+  settings_announce   = il2cpp::GcHandle();
+
+  il2cpp::GcHandle root;
+  auto*            content = unity::CreateUiObject("NgoSettingsContent", panel, root);
+  if (!content)
+    return;
+  const float scale = 1.0f;
+  content->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {0, 0}, {0, 0});
+  settings_content = il2cpp::GcHandle::Strong(content);
+
+  SettingsBuilder b{content, font, scale};
+  const auto&     config = Config::Get();
+  settings_built_from    = &config;
+  b.Text(kSettingsPadding, 22, 600, 34, "<b>NGO-Einstellungen</b>", 26, kSettingsWhite);
+  b.Text(kSettingsPadding, 58, 800, 22, "Klick ändert sofort und speichert in deine Einstellungsdatei · ALT-E schließt",
+         kSettingsText * 0.85f, kSettingsGrey);
+  b.Button(kSettingsWidth - kSettingsPadding - 34, 24, 34, 34, "X", kSettingsButton, kSettingsWhite,
+           SettingsAction::kClose);
+  b.Button(kSettingsPadding, 92, 120, 36, "Allgemein", settings_tab == 0 ? kSettingsButton : kSettingsTabOff,
+           settings_tab == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 0);
+  b.Button(kSettingsPadding + 124, 92, 120, 36, "Allianz", settings_tab == 1 ? kSettingsButton : kSettingsTabOff,
+           settings_tab == 1 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 1);
+  b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
+
+  float bottom = settings_tab == 0 ? BuildGeneral(b, config) : BuildAlliance(b, config);
+  bottom += 8;
+  b.Text(kSettingsPadding, bottom, 500, 22, File::Config() + " · Abschnitt [ngo]", kSettingsText * 0.75f,
+         kSettingsGrey);
+  if (std::chrono::steady_clock::now() < settings_status_until)
+    b.Text(kSettingsWidth / 2, bottom, kSettingsWidth / 2 - kSettingsPadding, 22,
+           "<align=right>" + announcements::detail::NoParse(settings_status) + "</align>", kSettingsText * 0.75f,
+           kSettingsGreen);
+  const float height = bottom + 22 + kSettingsPadding / 2;
+  panel->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kSettingsWidth * scale, height * scale}, {0, 0});
+  SettingsBuilder::Show(content);
+}
+
+// The panel on the HUD's canvas, in the HUD's font; null while the HUD's font is not up yet.
+unity::RectTransform* SettingsPanel(HudNavigationViewController* nav, unity::Transform* parent)
+{
+  auto* panel = settings_panel.Get<unity::RectTransform>();
+  if (unity::Alive(panel) && panel->parent() == parent)
+    return panel;
+  if (unity::Alive(panel))
+    if (auto* object = panel->gameObject())
+      unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(object);
+
+  auto* helper = nav->factionInformationHelper();
+  auto* name   = il2cpp::At(helper ? helper->systemName() : nullptr, 0);
+  auto* object = unity::Alive(name) ? name->gameObject() : nullptr;
+  auto* source = object ? object->GetComponent<unity::TextMeshProUGUI>() : nullptr;
+  auto* font   = source ? source->font() : nullptr;
+  if (!font)
+    return nullptr;
+  settings_font = il2cpp::GcHandle::Strong(font);
+
+  il2cpp::GcHandle root;
+  panel = unity::CreateUiObject("CommunityMod_NgoSettings", parent, root);
+  if (!panel)
+    return nullptr;
+  if (auto* image = panel->gameObject()->AddComponent<unity::Image>()) {
+    image->SetColor(kSettingsBackground);
+    // Takes the clicks, so the HUD under the panel does not.
+    image->SetRaycastTarget(true);
+  }
+  settings_panel   = il2cpp::GcHandle::Strong(panel);
+  settings_content = il2cpp::GcHandle();
+  settings_visible = false;
+  settings_rebuild = true;
+  return panel;
+}
+
+void HideSettings()
+{
+  if (!std::exchange(settings_visible, false))
+    return;
+  if (auto* panel = settings_panel.Get<unity::RectTransform>(); unity::Alive(panel))
+    if (auto* object = panel->gameObject())
+      object->SetActive(false);
+}
+
+// Saves a defense name still being typed, before the panel closes or is built again.
+void CommitFocusedName()
+{
+  if (settings_name_focus >= 0)
+    CommitDefenseName(std::exchange(settings_name_focus, -1));
+}
+
+void SettingsPanelFrame()
+{
+  const auto& config = Config::Get();
+  unity::Key::Poll();
+  if (config.control.hotkeys_enabled && !unity::Key::IsInputFocused()
+      && Shortcut::IsDown(Action::kToggleSettings)) {
+    settings_open    = !settings_open;
+    settings_rebuild = true;
+    spdlog::info("[Settings] panel {}", settings_open ? "opened" : "closed");
+  }
+  if (!settings_open) {
+    CommitFocusedName();
+    HideSettings();
+    settings_mouse = false;
+    return;
+  }
+
+  const auto section = Hub::CurrentSection();
+  auto*      nav     = section == SectionID::Navigation_System || section == SectionID::Navigation_Galaxy
+                           ? ScreenManager::View<HudNavigationViewController>()
+                           : nullptr;
+  auto*      parent  = nav ? unity::CanvasRoot(nav->transform()) : nullptr;
+  if (!parent) {
+    spdlog::info("[Settings] the panel opens in the galaxy and system views only");
+    settings_open = false;
+    CommitFocusedName();
+    HideSettings();
+    return;
+  }
+  auto* panel = SettingsPanel(nav, parent);
+  if (!panel)
+    return;
+
+  // A defense name is saved when its field loses focus.
+  int32_t focused = -1;
+  for (size_t row = 0; row < settings_names.size(); ++row) {
+    auto* field = settings_names[row].Get<unity::TMP_InputField>();
+    if (unity::Alive(field) && field->isFocused())
+      focused = static_cast<int32_t>(row);
+  }
+  if (settings_name_focus >= 0 && focused != settings_name_focus)
+    CommitDefenseName(settings_name_focus);
+  settings_name_focus = focused;
+  auto*      announce = settings_announce.Get<unity::TMP_InputField>();
+  const bool typing   = focused >= 0 || (unity::Alive(announce) && announce->isFocused());
+
+  const auto now = std::chrono::steady_clock::now();
+  if (settings_refresh_at.time_since_epoch().count() != 0 && now >= settings_refresh_at && !typing) {
+    settings_refresh_at = {};
+    settings_rebuild    = true;
+  }
+  if (settings_status_until.time_since_epoch().count() != 0 && now >= settings_status_until && !typing) {
+    settings_status_until = {};
+    settings_rebuild      = true;
+  }
+
+  const bool down  = unity::Input::GetMouseButton(0);
+  const bool click = down && !settings_mouse;
+  settings_mouse   = down;
+  if (click) {
+    for (const auto& control : settings_controls) {
+      auto* rect = control.rect.Get<unity::RectTransform>();
+      if (unity::Alive(rect) && MouseOver(rect)) {
+        const SettingsControl chosen{il2cpp::GcHandle(), control.action, control.index, control.direction};
+        RunSettingsAction(chosen);
+        break;
+      }
+    }
+  }
+  if (!settings_open) {
+    CommitFocusedName();
+    HideSettings();
+    spdlog::info("[Settings] panel closed");
+    return;
+  }
+
+  // A click may have reloaded the settings, so `config` is not read past this point.
+  if (&Config::Get() != settings_built_from)
+    settings_rebuild = true;
+  if (settings_rebuild && !typing) {
+    settings_rebuild = false;
+    if (auto* font = settings_font.Get<il2cpp::Object>(); unity::Alive(font))
+      BuildSettings(panel, font);
+  }
+  if (!settings_visible) {
+    if (auto* object = panel->gameObject())
+      object->SetActive(true);
+    // Over the HUD's other panels.
+    panel->Call<"SetAsLastSibling">();
+    settings_visible = true;
+  }
+}
+
+void ResetSettingsPanel()
+{
+  settings_open       = false;
+  settings_rebuild    = true;
+  settings_mouse      = false;
+  settings_name_focus = -1;
+  settings_visible    = false;
+  settings_built_from = nullptr;
+  settings_controls.clear();
+  settings_names.clear();
+  settings_draft->reset();
+}
+} // namespace
+
+const Feature kSettingsPanel{"SettingsPanel", nullptr, nullptr, SettingsPanelFrame, ResetSettingsPanel};

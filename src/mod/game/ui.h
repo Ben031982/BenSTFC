@@ -496,3 +496,30 @@ struct LegacyComparableProgressBar : il2cpp::Object {
 
 // Digit.Client.UI.MessageUtility: static helpers that open the game's message popups. Only hooked.
 using MessageUtility = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "MessageUtility">;
+
+// UnityEngine.RectTransformUtility, for hit tests on the mod's own panels.
+struct RectTransformUtility {
+  using Class = il2cpp::Class<"UnityEngine.UIModule", "UnityEngine", "RectTransformUtility">;
+};
+
+// UnityEngine.RenderMode: an overlay canvas takes no camera for a hit test.
+enum class CanvasRenderMode : int32_t {
+  ScreenSpaceOverlay = 0,
+};
+
+// The mouse is over `rect`, on the canvas it is drawn on. The mod's panels read their clicks themselves.
+inline bool MouseOver(unity::RectTransform* rect)
+{
+  if (!rect)
+    return false;
+  // A nested canvas renders as its root canvas does.
+  auto*          nearest = rect->FindInParents<unity::Canvas>();
+  auto*          canvas  = nearest ? nearest->Get<"rootCanvas", unity::Canvas*>() : nullptr;
+  unity::Camera* camera  = nullptr;
+  if (canvas && canvas->Get<"renderMode", CanvasRenderMode>() != CanvasRenderMode::ScreenSpaceOverlay)
+    camera = canvas->Get<"worldCamera", unity::Camera*>();
+  const auto mouse = unity::Input::mousePosition();
+  return RectTransformUtility::Class::Call<"RectangleContainsScreenPoint",
+                                           bool(unity::RectTransform*, unity::Vector2, unity::Camera*)>(
+      rect, unity::Vector2{mouse.x, mouse.y}, camera);
+}

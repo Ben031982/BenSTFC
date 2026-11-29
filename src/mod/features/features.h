@@ -11,6 +11,10 @@
 #include <string>
 
 struct ChatMessage;
+namespace announcements
+{
+struct Announcement;
+}
 struct NavigationZoom;
 enum class NodeDepth : int32_t;
 
@@ -98,6 +102,15 @@ extern const Feature kAnnouncements;
 bool ConsiderAnnouncement(ChatMessage* message);
 // The current announcement as a loading screen tip, with rich text or without.
 std::optional<std::string> AnnouncementTip(bool rich);
+// The announcement shown now, if any.
+std::optional<announcements::Announcement> ShownAnnouncement();
+// The player is the admiral or a commodore; nothing while the alliance is not loaded yet.
+std::optional<bool> LocalAnnouncementLeader();
+// Posts `text` once to alliance chat; false when chat is not up.
+bool PostAnnouncementCommand(const std::string& text);
+
+// settings_panel.cc
+extern const Feature kSettingsPanel;
 
 // chat_highlight.cc
 extern const Feature kChatHighlight;

@@ -232,31 +232,6 @@ void PlaceBattleSummaryPanel(unity::RectTransform* panel, unity::TMP_Text* label
 }
 
 #if _WIN32
-// UnityEngine.RectTransformUtility, for the button's hit test.
-struct BattleSummaryRectUtility {
-  using Class = il2cpp::Class<"UnityEngine.UIModule", "UnityEngine", "RectTransformUtility">;
-};
-
-// UnityEngine.RenderMode: an overlay canvas takes no camera for the hit test.
-enum class BattleSummaryRenderMode : int32_t {
-  ScreenSpaceOverlay = 0,
-};
-
-// The mouse is over the button, on the button's canvas.
-bool BattleSummaryButtonHit(unity::RectTransform* button)
-{
-  // A nested canvas renders as its root canvas does.
-  auto*          nearest = button->FindInParents<unity::Canvas>();
-  auto*          canvas  = nearest ? nearest->Get<"rootCanvas", unity::Canvas*>() : nullptr;
-  unity::Camera* camera  = nullptr;
-  if (canvas && canvas->Get<"renderMode", BattleSummaryRenderMode>() != BattleSummaryRenderMode::ScreenSpaceOverlay)
-    camera = canvas->Get<"worldCamera", unity::Camera*>();
-  const auto mouse = unity::Input::mousePosition();
-  return BattleSummaryRectUtility::Class::Call<"RectangleContainsScreenPoint",
-                                               bool(unity::RectTransform*, unity::Vector2, unity::Camera*)>(
-      button, unity::Vector2{mouse.x, mouse.y}, camera);
-}
-
 std::wstring BattleSummaryWide(std::string_view text)
 {
   if (text.empty())
@@ -409,7 +384,7 @@ void BattleSummaryCopyClick()
   const bool click = down && !battle_summary_mouse_down;
   battle_summary_mouse_down = down;
   auto* button = click ? battle_summary_button.Get<unity::RectTransform>() : nullptr;
-  if (!unity::Alive(button) || !BattleSummaryButtonHit(button))
+  if (!unity::Alive(button) || !MouseOver(button))
     return;
   const bool copied = CopyBattleSummaryImage(*battle_summary_current);
   spdlog::info("[BattleSummary] {}", copied ? "copied the summary to the clipboard as an image"

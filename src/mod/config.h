@@ -168,6 +168,9 @@ public:
   static bool Reload();
   // The frame tick's check: reloads once the settings file has changed and then stayed unchanged for a second.
   static void ReloadIfChanged();
+  // Reloads at once after the mod itself wrote the settings file, which the frame tick's check then takes as
+  // applied. Game thread.
+  static bool ReloadWritten();
 
   Config(const Config&)            = delete;
   Config& operator=(const Config&) = delete;
