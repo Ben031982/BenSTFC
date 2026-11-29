@@ -741,7 +741,8 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
             == "SIEG: U.S.S. DAUNTLESS gegen Abbauer der Romulanischen Republik (70) in Mirror Romulus, 22.11.2026 "
                "10:36:20; Runden 1; Treffer 2 raus / 2 rein; Crits 1 raus / 0 rein; Schaden raus 97 Mrd Hülle + 65 "
                "Mrd Schild; Schaden rein 2,9 Mio Hülle + 14 Mio Schild; Hülle danach 99 %; Brücke: Rachel Garrett, "
-               "Phellun, SNW Black Ops Chapel; Beute: Riesentruhe 1",
+               "Phellun, SNW Black Ops Chapel; Unter Deck: ZdK-Leonard-McCoy; Tech: Agoniestand, Gedankenmacher; "
+               "Beute: Riesentruhe 1",
         "the summary line");
 
   Check(summary->hull_in == 2920326 && summary->shield_in == 13767247 && Repaired(*summary) == 0,
@@ -841,7 +842,8 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
             == "SIEG: PRAEFORTIS gegen Föderations-Polaron-Prototyp-∃ (72) in Xerionis ∃, 22.11.2026 17:14:43; "
                "Runden 3; Treffer 10 raus / 16 rein; Crits 10 raus / 1 rein; Schaden raus 3,6 Bio Hülle + 3,2 Bio "
                "Schild; Schaden rein 36 Mrd Hülle (22 Mrd repariert) + 780 Mio Schild; Hülle danach 98 %; Brücke: "
-               "Planetfall Kirk, Planetfall Scotty, Planetfall Uhura; Beute: Romulanisches Lob 7⇵ 308, Polaronionen "
+               "Planetfall Kirk, Planetfall Scotty, Planetfall Uhura; Unter Deck: B'Elanna Torres, Neelix, STP Hugh; "
+               "Tech: Tan Ru, Quanten-Windschattenantrieb; Beute: Romulanisches Lob 7⇵ 308, Polaronionen "
                "7⇵ 154, Riesentruhe 1; Buffs: Verlorener Sohn 0,15, Unendlich Weiter 0,15, Kirks Kühnheit 10000, "
                "Rücksichtsloses Vorgehen 0,15",
         "the long summary line");
@@ -861,9 +863,16 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
         "the panel starts with the result, in green for a win");
   Check(panel.contains("<color=#8FA3B8>Repariert</color><pos=22%>22 Mrd Hülle")
             && panel.contains("<noparse>Planetfall Uhura</noparse>")
-            && panel.ends_with("<noparse>Riesentruhe</noparse><pos=40%><noparse>1</noparse>"),
+            && panel.contains("<noparse>Riesentruhe</noparse><pos=40%><noparse>1</noparse>"),
         "the panel shows the repair, the bridge and the loot");
-  Check(PanelLines(panel) == 19, "the panel's lines: three over the whole width, a gap, then the longer column");
+  Check(panel.contains("<pos=50%><color=#8FA3B8>Unter Deck</color>\n")
+            && panel.contains("<pos=50%><noparse>B'Elanna Torres</noparse>\n")
+            && panel.contains("<pos=50%><noparse>STP Hugh</noparse>")
+            && panel.ends_with("<pos=50%><color=#8FA3B8>Tech</color>\n"
+                               "<pos=50%><noparse>Tan Ru, Quanten-Windschattenantrieb</noparse>")
+            && !panel.contains("<pos=50%><noparse>Planetfall Kirk"),
+        "the officers below deck and the tech that fired, below the damage");
+  Check(PanelLines(panel) == 23, "the panel's lines: three over the whole width, a gap, then the longer column");
 
   Check(long_summary->dealt.isolytic == 158629469683712 && long_summary->dealt.isolytic_blocked == 155456880246784
             && long_summary->dealt.mitigated == 10548575076352 && long_summary->dealt.polaron == 0
@@ -920,10 +929,11 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
             == "NIEDERLAGE: PRAEFORTIS gegen Föderations-Polaron-Prototyp-∃ (70) in Xerionis ∃, 22.11.2026 17:54:38; "
                "Runden 1; Treffer 2 raus / 3 rein; Crits 2 raus / 1 rein; Schaden raus 358 Mrd Hülle + 455 Mrd Schild; "
                "Schaden rein 1,3 Mrd Hülle + 0 Schild; Hülle danach 0 %; Brücke: Planetfall Kirk, Planetfall Scotty, "
-               "Planetfall Uhura; Beute: keine",
+               "Planetfall Uhura; Unter Deck: B'Elanna Torres, Neelix; Tech: Quanten-Windschattenantrieb; Beute: "
+               "keine",
         "the loss's summary line");
   const auto loss_panel = PanelText(*loss);
-  Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.ends_with("Beute</color>\nkeine"),
+  Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("Beute</color>\nkeine"),
         "the panel shows a loss in red, without loot");
   Check(DescribeDamage(*loss)
             == "Schaden nach Art, raus / rein: Isolytisch 23 Bio / 0; Infusion 358 Mrd / 0; Polaron 0 / 9,6 Mrd; "

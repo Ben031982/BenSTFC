@@ -53,6 +53,10 @@ struct Summary {
   std::vector<Side>                                sides;
   // The players in an armada's battle log; 0 for a battle of two sides.
   int32_t                                          armada_players = 0;
+  // The player's officers below deck and the Forbidden and Chaos Tech whose abilities fired, in the order they first
+  // did: the log names them. Officers below deck that never fire are not in the report. Not for an armada.
+  std::vector<std::string>                         below_deck;
+  std::vector<std::string>                         tech;
   std::string                                      location;
   std::string                                      time;
   std::vector<std::pair<std::string, std::string>> rewards;
@@ -259,6 +263,19 @@ inline std::optional<Summary> Parse(std::string_view csv)
           continue;
         if (const auto round = Number(cells[0]); round && *round > summary.rounds)
           summary.rounds = static_cast<int32_t>(*round);
+        // An ability that fired: its kind ("Officer", "ForbiddenTechAbility") and who has it are the 7th and 4th
+        // column from the end, in the older export too.
+        if (!armada && cells[3] == player && header.size() >= 29 && cells.size() > header.size() - 4) {
+          const auto  kind   = cells[header.size() - 7];
+          const auto  figure = cells[header.size() - 4];
+          const auto& bridge = summary.sides.front().officers;
+          auto*       list   = kind == "Officer"                               ? &summary.below_deck
+                               : kind.find("Tech") != std::string_view::npos ? &summary.tech
+                                                                             : nullptr;
+          if (list && !Empty(figure) && std::find(bridge.begin(), bridge.end(), figure) == bridge.end()
+              && std::find(list->begin(), list->end(), figure) == list->end())
+            list->emplace_back(figure);
+        }
         if (armada)
           for (const auto [name, in_armada] : {std::pair{cells[3], cells[6]}, std::pair{cells[7], cells[10]}})
             if (Yes(in_armada) && !Empty(name) && name != player
@@ -490,6 +507,21 @@ inline std::vector<Line> Layout(const Summary& summary)
                       {87, summary.armada_players > 0 ? "von euch" : "von dir", kGrey}}});
     right.insert(right.end(), defense.begin(), defense.end());
   }
+  // Below the damage, where the column is short: the officers below deck one by one, the tech in a line.
+  if (!summary.below_deck.empty()) {
+    right.emplace_back();
+    right.push_back({{{50, "Unter Deck", kGrey}}});
+    for (const auto& officer : summary.below_deck)
+      right.push_back({{{50, officer, "", true}}});
+  }
+  if (!summary.tech.empty()) {
+    std::string tech;
+    for (const auto& name : summary.tech)
+      tech += (tech.empty() ? "" : ", ") + name;
+    right.emplace_back();
+    right.push_back({{{50, "Tech", kGrey}}});
+    right.push_back({{{50, tech, "", true}}});
+  }
 
   std::vector<Line> lines;
   lines.push_back({{{0, player.result, color, true}}, true});
@@ -569,6 +601,14 @@ inline std::string Describe(const Summary& summary)
     text += "; Brücke:";
   for (size_t i = 0; i < player.officers.size(); ++i)
     text += (i ? ", " : " ") + player.officers[i];
+  if (!summary.below_deck.empty())
+    text += "; Unter Deck:";
+  for (size_t i = 0; i < summary.below_deck.size(); ++i)
+    text += (i ? ", " : " ") + summary.below_deck[i];
+  if (!summary.tech.empty())
+    text += "; Tech:";
+  for (size_t i = 0; i < summary.tech.size(); ++i)
+    text += (i ? ", " : " ") + summary.tech[i];
   text += "; Beute:";
   if (summary.rewards.empty())
     text += " keine";
