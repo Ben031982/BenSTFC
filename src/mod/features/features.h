@@ -106,8 +106,11 @@ std::optional<std::string> AnnouncementTip(bool rich);
 std::optional<announcements::Announcement> ShownAnnouncement();
 // The player is the admiral or a commodore; nothing while the alliance is not loaded yet.
 std::optional<bool> LocalAnnouncementLeader();
-// Posts `text` once to alliance chat; false when chat is not up.
+// Puts `text` into the alliance chat input to be sent; false when chat is not up.
 bool PostAnnouncementCommand(const std::string& text);
+// Sends a posted announcement once a chat view holds it. True when sent, false when it stayed in the input after a
+// few seconds, nothing while waiting or with none posted. Call every frame.
+std::optional<bool> PollAnnouncementPost();
 
 // settings_panel.cc
 extern const Feature kSettingsPanel;

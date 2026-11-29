@@ -78,6 +78,15 @@ struct ChatMessageListLocalViewController : il2cpp::Object {
 
   unity::TMP_InputField* inputField()
   { return Field<"_inputField", unity::TMP_InputField*>(); }
+  // What the input field holds.
+  std::string InputText()
+  {
+    auto* input = inputField();
+    return input ? il2cpp::ToUtf8(input->Get<"text", Il2CppString*>()) : std::string();
+  }
+  // Sends what the input field holds to the open channel, as the chat's send button does.
+  void SendMessageFromInputField()
+  { Call<"SendMessageFromInputField">(); }
 };
 
 struct FullScreenChatViewController : il2cpp::Object {
@@ -121,9 +130,9 @@ struct ChatMessage : il2cpp::Object {
   { return Field<"TimeStampDouble", double>(); }
 };
 
-// Posts `text` to the alliance channel as the player, the way the chat's own input does: ChatManager.PrepareMessage
-// builds the message for the category and sends it. Only for a click of the player's; false without a chat manager.
-inline bool SendAllianceChat(ChatManager* chat, std::string_view text)
+// Puts `text` into the alliance chat's input field: ChatManager.PrepareMessage opens the channel with the text, it does
+// not send it. Sending is the chat view's SendMessageFromInputField. False without a chat manager.
+inline bool PrepareAllianceChat(ChatManager* chat, std::string_view text)
 {
   if (!chat)
     return false;

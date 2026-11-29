@@ -299,14 +299,47 @@ std::optional<bool> LocalAnnouncementLeader()
   return announcements::LeaderRank(member->Rank(), admiral->Rank());
 }
 
+namespace
+{
+// An announcement put into the alliance input and not yet sent, and until when to wait for the chat view.
+std::optional<std::string>            announcement_post;
+std::chrono::steady_clock::time_point announcement_post_until;
+} // namespace
+
 bool PostAnnouncementCommand(const std::string& text)
 {
-  const bool sent = SendAllianceChat(ChatManager::Existing(), text);
-  if (sent)
-    spdlog::info("[Announcements] posted to alliance chat: {}", text);
-  else
+  if (!PrepareAllianceChat(ChatManager::Existing(), text)) {
     spdlog::warn("[Announcements] could not post to alliance chat: {}", text);
-  return sent;
+    return false;
+  }
+  announcement_post       = text;
+  announcement_post_until = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  return true;
+}
+
+std::optional<bool> PollAnnouncementPost()
+{
+  if (!announcement_post)
+    return std::nullopt;
+  static Throttle throttle(std::chrono::milliseconds(100));
+  if (!throttle.Due())
+    return std::nullopt;
+
+  // Only a view whose input holds exactly the announcement sends, so nothing the player typed goes out.
+  for (auto* view : il2cpp::Items(unity::FindObjectsOfType<ChatMessageListLocalViewController>())) {
+    if (!unity::Alive(view) || !unity::ActiveAndEnabled(view) || view->InputText() != *announcement_post)
+      continue;
+    view->SendMessageFromInputField();
+    spdlog::info("[Announcements] posted to alliance chat: {}", *announcement_post);
+    announcement_post.reset();
+    return true;
+  }
+  if (std::chrono::steady_clock::now() < announcement_post_until)
+    return std::nullopt;
+  spdlog::warn("[Announcements] no chat view held the announcement, left in the alliance input: {}",
+               *announcement_post);
+  announcement_post.reset();
+  return false;
 }
 
 const Feature kAnnouncements{"Announcements", &Config::Patches::chatpatches, InstallAnnouncements,

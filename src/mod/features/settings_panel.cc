@@ -167,6 +167,8 @@ auto&    settings_status = *new std::string;
 std::chrono::steady_clock::time_point settings_status_until;
 // After a post, the alliance tab is built again once chat has taken it up.
 std::chrono::steady_clock::time_point settings_refresh_at;
+// The announcement command waiting to be sent, for the status line.
+std::string settings_posting;
 
 // The sizes at scale 1.
 constexpr float kSettingsWidth   = 1040;
@@ -313,10 +315,10 @@ struct SettingsBuilder {
 std::string SettingsFieldText(unity::TMP_InputField* field)
 { return field ? il2cpp::ToUtf8(field->Get<"text", Il2CppString*>()) : std::string(); }
 
-void SetSettingsStatus(std::string text)
+void SetSettingsStatus(std::string text, std::chrono::seconds shown = std::chrono::seconds(5))
 {
   settings_status       = std::move(text);
-  settings_status_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  settings_status_until = std::chrono::steady_clock::now() + shown;
   settings_rebuild      = true;
 }
 
@@ -407,12 +409,29 @@ void OpenSettingsFile()
 #endif
 }
 
-void PostAnnouncement(std::string command, std::string_view what)
+// The command waits in the alliance input until PollAnnouncementPost sends it; ShowAnnouncementPost reports how.
+void PostAnnouncement(std::string command)
 {
-  const bool sent = PostAnnouncementCommand(command);
-  SetSettingsStatus(sent ? std::string(what) : "Senden hat nicht geklappt");
-  if (sent)
+  if (!PostAnnouncementCommand(command)) {
+    SetSettingsStatus("Senden hat nicht geklappt");
+    return;
+  }
+  settings_posting = std::move(command);
+  SetSettingsStatus("Wird gesendet: " + settings_posting);
+}
+
+void ShowAnnouncementPost()
+{
+  const auto sent = PollAnnouncementPost();
+  if (!sent)
+    return;
+  if (*sent) {
+    SetSettingsStatus("Gesendet: " + settings_posting);
     settings_refresh_at = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+  } else {
+    SetSettingsStatus("Text liegt im Allianz-Chat – bitte mit Enter absenden", std::chrono::seconds(10));
+  }
+  settings_posting.clear();
 }
 
 void RunSettingsAction(const SettingsControl& control)
@@ -465,13 +484,13 @@ void RunSettingsAction(const SettingsControl& control)
       SetSettingsStatus("Erst einen Text eingeben");
     else {
       settings_draft.reset();
-      PostAnnouncement("!NGO " + text, "Gesendet: !NGO " + text);
+      PostAnnouncement("!NGO " + text);
     }
     break;
   }
   case SettingsAction::kEnd:
     settings_draft.reset();
-    PostAnnouncement("!NGO-ENDE", "Gesendet: !NGO-ENDE");
+    PostAnnouncement("!NGO-ENDE");
     break;
   }
 }
@@ -771,6 +790,8 @@ void CommitFocusedName()
 
 void SettingsPanelFrame()
 {
+  // Also while the panel is closed: opening the chat may leave the galaxy view.
+  ShowAnnouncementPost();
   const auto& config = Config::Get();
   unity::Key::Poll();
   if (config.control.hotkeys_enabled && !unity::Key::IsInputFocused()
