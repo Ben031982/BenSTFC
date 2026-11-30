@@ -44,21 +44,56 @@ Stand: 30.11.2026
 
 ---
 
-## Release 2 – Backlog
+## Release 2.0 – Umsetzungsplan
 
-- [ ] **Restzeit der Aufträge unter der Flottenleiste:** Bau, Forschung und Schiffsbau mit verbleibender Zeit
-- [ ] **Eigene Einstellungsdatei aufräumen** (nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
+Ziel: Veröffentlichung **Mo 21.12.2026**, Puffer Di 22.12. Version `…-ngo.3`, gebaut auf `spielwiese`.
 
-- [ ] **Mining-Abkommen-Hinweis an der Mine** – *erst klären, wie das geht*
+### Fest eingeplant
+- [ ] **Buff läuft ab** (Aufwand M): Windows-Meldung kurz bevor ein aktiver Buff endet (Abbau, Kampf, Armada). Mockup: Text und Schalter
+- [ ] **Tagesziele-Erinnerung** (S–M): Meldung zum Beispiel 1 Stunde vor dem Tagesreset, wenn noch Tagesziele zum Abholen offen sind. Mockup: Text und Schalter
+- [ ] **Kampf-Statistik** (M–L): Reiter „Heute / Diese Woche“ in der Kampf-Kurzfassung mit Siegen, Niederlagen, Schaden und Beute. Mockup nötig
+- [ ] **NGO-Vorlage aufräumen** (S): Der Vorlage fehlen 8 Schlüssel aus der englischen Vorlage (`control.macos_navigation_mouse`, `graphics.mirror_space_timer`, `patches.alliancegamesstorehooks`, `shortcuts.reload_settings`, `shortcuts.toggle_borderless`, `shortcuts.toggle_fleet_bar`, `shortcuts.toggle_settings`, `sync.fleets`); `ui.disable_first_popup` liest der Code nicht mehr. Erst nach Prüfung durch den Admiral
+- [ ] **Eigene Einstellungsdatei aufräumen** (S, nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
+- [ ] **Guide 2.0, Release-Text, Discord-Bilder** (M): dabei „Auftrags-Restzeiten“ aus Ausblick-Bild, discord.png, Feature-Bild, Guide und „Als Nächstes“ im Release-Text entfernen
+
+### Kandidaten – Entscheidung Mo 07.12.
+Realistisch passen zwei, höchstens drei davon in Release 2; der Rest geht in Release 3.
+
+- [ ] **Alles raffinieren** (M–L) – *Lese-Test am Di 01.12.*
+  Ein Knopf „Alle Reiter“ neben „Massenraffin.“ holt in Raffinerie (und Fraktionen) nacheinander jeden Reiter mit gespeicherter Auswahl ab, mit einigen Sekunden Pause zwischen den Reitern. Nur die Auswahl des Spielers, nur auf Klick.
+  Zu klären: Bestätigungsdialog je Reiter? Sperrzeit nach dem Abholen? Kennt das Spiel ungeöffnete Reiter? Der Lese-Test schreibt nur ins Log (Reiter, gespeicherte Auswahl, Sperre) und schaut beim Abholen von Hand zu; er kommt nicht in den Release.
+- [ ] **Gebietsverteidigung automatisch** (M–L)
+  Countdown und Erinnerungen nehmen die Übernahme-Termine direkt aus dem Spiel statt aus `loader_defenses`.
+  Zu klären: Kommen die Termine an, ohne dass man das Kontinuums-Konsulat öffnet (`TerritoryScheduleListItemWidget`)? Mockup der Anzeige.
+- [ ] **Friedensschild läuft ab** (M): Windows-Meldung z. B. 30 und 5 Minuten vor Ablauf.
+  Zu klären: Wo hält das Spiel den Ablaufzeitpunkt (`PeaceShieldNotificationCreator` macht das für das Handy)?
+- [ ] **Mining-Abkommen-Hinweis an der Mine** (L)
   Beim Anklicken einer Mine zusätzlich „Geschützt laut MA“ oder „Nicht geschützt“, dazu wer dort abbaut und wann sein Frachtraum voll ist.
   Zu klären: Welche Daten liefert die Minen-Ansicht (`MiningObjectViewerWidget`)? System, Rohstoff, Grad, abbauender Spieler und Allianz, Füllstand? Wie lassen sich die MA-Regeln (S139-DS-Systeme, G3–G7, Token-Raum, OC/0-Knoten) als Daten fassen?
-- [ ] **Freund-/Feind-Liste** – *erst klären, wie das geht*
+- [ ] **Freund-/Feind-Liste** (M–L)
   Markierte Spieler und Allianzen bekommen in der Schiffsansicht und im Chat eine Farbe. Die Liste steht in den NGO-Einstellungen, auf Wunsch auch in der Vorlage.
   Zu klären: Sind Spieler- und Allianzname in der Schiffsansicht erreichbar? Wie pflegt man die Liste bequem (Panel)?
-- [ ] **Buff läuft ab:** Windows-Meldung kurz bevor ein aktiver Buff endet (Abbau, Kampf, Armada)
-- [ ] **Tagesziele-Erinnerung:** Meldung zum Beispiel 1 Stunde vor dem Tagesreset, wenn noch Tagesziele zum Abholen offen sind
-- [ ] **Kampf-Statistik:** Reiter „Heute / Diese Woche“ in der Kampf-Kurzfassung mit Siegen, Niederlagen, Schaden und Beute
-- [ ] **Feierabend-Bilanz:** beim Beenden oder per Taste eine Übersicht der Sitzung (abgebaute Rohstoffe, Kämpfe, Ankünfte)
+- [ ] **Feierabend-Bilanz** (M, Zusatz): beim Beenden oder per Taste eine Übersicht der Sitzung (abgebaute Rohstoffe, Kämpfe, Ankünfte). Baut auf dem Speicher der Kampf-Statistik auf; nur, wenn bis 16.12. Zeit bleibt
+
+### Zeitplan
+| Zeitraum | Was passiert | Vom Admiral gebraucht |
+|---|---|---|
+| Di 01.12. | Lese-Test Raffinerie bauen, CI-Build | Freigabe, dann `version.dll` einsetzen |
+| 01.–04.12. | Mockups für Buff, Tagesziele, Kampf-Statistik; Prüfung der Kandidaten (nur Spieldaten lesen) | Raffinerie öffnen, Reiter anklicken, Log-Zeilen schicken; Mockups freigeben; die 8 Vorlagen-Schlüssel prüfen |
+| Mo 07.12. | Entscheidung über die Kandidaten | Ja oder Nein je Kandidat |
+| 07.–11.12. | Bau von Buff, Tagesziele, Vorlage; Beginn der freigegebenen Kandidaten | Tests im Spiel |
+| 14.–16.12. | Kampf-Statistik und restliche Kandidaten | Tests im Spiel |
+| Mi 16.12. | Feature-Stopp auf `spielwiese` | – |
+| Do 17.12. | Release-Kandidat: mit netniV zusammenführen, CI-Build | – |
+| 17.–19.12. | Gesamttest; Guide 2.0, Release-Text, Discord-Bilder | Gesamttest, echte Panel-Screenshots |
+| Mo 21.12. | `spielwiese` → `dev`, Tag, Veröffentlichung | ausdrückliches Go |
+| Di 22.12. | Puffer | – |
+
+### Risiken
+- Spiel-Update von Scopely kurz vor Weihnachten: deshalb Release-Kandidat schon am 17.12.
+- netniV-Sync mit Konflikten in unseren Dateien: beim Release-Kandidaten von Hand zusammenführen.
+- Testzeit: Was bis 16.12. nicht im Spiel getestet ist, rutscht in Release 3.
+- „Alles raffinieren“ löst echte Käufe mit Rohstoffen aus: nur die gespeicherte Auswahl, Pausen zwischen den Reitern, ausführlicher Test.
 
 ---
 
@@ -69,6 +104,7 @@ Stand: 30.11.2026
 - Automatische Sicherung der Einstellungsdatei vor jedem Schreiben (die letzten 5)
 
 ## Verworfen
+- Restzeit der Aufträge unter der Flottenleiste – doppelt: das Auftrags-Panel des Spiels zeigt Restzeit und freie Plätze schon (verworfen 30.11.)
 - Chat-Zeitstempel in Ortszeit – unnötig
 - Chat-Nachricht kopieren – braucht es nicht
 - Hintergrund-FPS-Begrenzung – gebaut und wieder entfernt: unzuverlässig, das Spiel begrenzt sich selbst auf 30 fps
