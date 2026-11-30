@@ -156,6 +156,9 @@ void InstallFleetActions();
 bool TargetViewerShown();
 // The number keys. True when the key was used.
 bool SelectShipShortcuts();
+// Selects fleet bar slot `index` (0 to 7) as its number key does; the same slot again within [control] select_timer
+// flies the camera to the ship. False without a fleet bar.
+bool SelectFleetBarShip(int32_t index);
 // Discards deferred fleet actions and selection double taps at the reload boundary.
 void ResetFleetShortcuts();
 // Select current and the queue switch. True when the key was used.

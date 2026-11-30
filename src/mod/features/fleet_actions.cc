@@ -448,7 +448,6 @@ void ResetFleetShortcuts()
 
 bool SelectShipShortcuts()
 {
-  using Clock = std::chrono::steady_clock;
   // The number keys select a ship in the fleet bar; pressing the same one again within select_timer flies the
   // camera to it. With disable_preview_locate, the second press only selects while a target card is open.
   constexpr std::array kShips{Action::kSelectShip1, Action::kSelectShip2, Action::kSelectShip3, Action::kSelectShip4,
@@ -465,7 +464,12 @@ bool SelectShipShortcuts()
     fleet_last_index = -1;
     return true;
   }
+  return SelectFleetBarShip(index);
+}
 
+bool SelectFleetBarShip(int32_t index)
+{
+  using Clock     = std::chrono::steady_clock;
   auto* fleet_bar = unity::Newest<FleetBarViewController>();
   if (!fleet_bar)
     return false;

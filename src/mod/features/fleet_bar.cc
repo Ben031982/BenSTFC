@@ -1,5 +1,6 @@
 // [ui] fleet_bar: a compact list of the fleet bar's ships, with status and remaining time, at the side of the system
-// and galaxy views. [shortcuts] toggle_fleet_bar hides and shows it. [ui] fleet_notifications sends a Windows
+// and galaxy views. A click on a line selects that ship as its number key does, a second click flies the camera to
+// it, and the line under the mouse lights up. [shortcuts] toggle_fleet_bar hides and shows it. [ui] fleet_notifications sends a Windows
 // notification when one of those ships finishes a repair, arrives, fills its cargo hold, stops mining or is
 // destroyed. It only reads what the fleet bar already holds; all Unity work runs on the frame tick, and there are no
 // detours of its own.
@@ -20,6 +21,7 @@
 #include <unity/ui.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -61,6 +63,24 @@ constexpr float       kFleetBarCompactWide = 160;
 // From the screen's side, and the top edge at this fraction of its height from the bottom.
 constexpr float kFleetBarMargin = 32;
 constexpr float kFleetBarTop    = 0.62f;
+
+constexpr unity::Color kFleetBarRowIdle{1, 1, 1, 0};
+constexpr unity::Color kFleetBarRowHover{0.55f, 0.75f, 1, 0.16f};
+
+// One line per ship behind the text: where a click lands, and what lights up under the mouse. They also keep clicks
+// on the panel away from the space view behind it.
+struct FleetBarRowHandles {
+  il2cpp::GcHandle rect;
+  il2cpp::GcHandle image;
+};
+auto& fleet_bar_rows      = *new il2cpp::GcHandle;
+auto& fleet_bar_row_parts = *new std::array<FleetBarRowHandles, kFleetBarShips>;
+// The select key of each line shown, top to bottom; the panel shows at all; the line under the mouse, or -1; the left
+// button was down at the last frame.
+std::vector<int32_t> fleet_bar_row_keys;
+bool                 fleet_bar_visible = false;
+int32_t              fleet_bar_hovered = -1;
+bool                 fleet_bar_mouse   = false;
 
 fleet_bar::Status FleetBarStatus(FleetState state)
 {
@@ -191,13 +211,33 @@ unity::TMP_Text* CreateFleetBar(HudNavigationViewController* nav, unity::Transfo
     return nullptr;
   if (auto* image = panel.Get<unity::GameObject>()->AddComponent<unity::Image>()) {
     image->SetColor({0.04f, 0.07f, 0.12f, 0.78f});
-    image->SetRaycastTarget(false);
+    // A click on the panel's edge does not reach the space view either.
+    image->SetRaycastTarget(true);
     if (auto* sprite = FleetBarSprite(nav); sprite && sprite->pixelsPerUnit() > 0) {
       image->SetSprite(sprite);
       image->SetType(unity::Image::Type::Sliced);
       image->SetPixelsPerUnitMultiplier(100 / sprite->pixelsPerUnit());
     }
   }
+
+  // Before the text, so the lit line is drawn behind it.
+  il2cpp::GcHandle rows;
+  if (auto* rows_rect = unity::CreateUiObject("FleetBarRows", panel_rect, rows)) {
+    for (auto& part : fleet_bar_row_parts) {
+      il2cpp::GcHandle row;
+      auto*            row_rect = unity::CreateUiObject("FleetBarRow", rows_rect, row);
+      auto*            image    = row_rect ? row.Get<unity::GameObject>()->AddComponent<unity::Image>() : nullptr;
+      if (!image)
+        continue;
+      image->SetColor(kFleetBarRowIdle);
+      image->SetRaycastTarget(true);
+      part.rect  = il2cpp::GcHandle::Strong(row_rect);
+      part.image = il2cpp::GcHandle::Strong(image);
+    }
+    rows.Get<unity::GameObject>()->SetActive(true);
+    fleet_bar_rows = il2cpp::GcHandle::Strong(rows_rect);
+  }
+  fleet_bar_hovered = -1;
 
   auto* text_rect = unity::CreateUiObject("FleetBarText", panel_rect, text);
   auto* label     = text_rect ? text.Get<unity::GameObject>()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
@@ -238,6 +278,21 @@ void PlaceFleetBar(unity::RectTransform* panel, unity::TMP_Text* label, int32_t 
   // The text is stretched over the panel, inset by half the padding.
   if (auto* text = fleet_bar_text.Get<unity::RectTransform>(); unity::Alive(text))
     text->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-padding, -padding / 2}, {0, 0});
+  // The lines share the text's height evenly and reach a little further to the sides.
+  if (auto* rows = fleet_bar_rows.Get<unity::RectTransform>(); unity::Alive(rows))
+    rows->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-padding / 2, -padding / 2}, {0, 0});
+  for (int32_t i = 0; i < static_cast<int32_t>(kFleetBarShips); ++i) {
+    auto* rect   = fleet_bar_row_parts[i].rect.Get<unity::RectTransform>();
+    auto* object = unity::Alive(rect) ? rect->gameObject() : nullptr;
+    if (!object)
+      continue;
+    object->SetActive(i < lines);
+    if (i >= lines)
+      continue;
+    const float top    = 1 - static_cast<float>(i) / static_cast<float>(lines);
+    const float bottom = 1 - static_cast<float>(i + 1) / static_cast<float>(lines);
+    rect->Place({0, bottom}, {1, top}, {0.5f, 0.5f}, {0, 0}, {0, 0});
+  }
   label->SetFontSize(kFleetBarFontSize * scale);
 }
 
@@ -282,10 +337,48 @@ void FleetBarNotify(const std::vector<fleet_bar::Row>& rows)
 }
 #endif
 
+void SetFleetBarRowColor(int32_t row, unity::Color color)
+{
+  if (row < 0 || row >= static_cast<int32_t>(kFleetBarShips))
+    return;
+  if (auto* image = fleet_bar_row_parts[row].image.Get<unity::Image>(); unity::Alive(image))
+    image->SetColor(color);
+}
+
+// Every frame, as a click is shorter than the panel's tick: lights up the line under the mouse and selects its ship
+// on the frame the left button goes down.
+void FleetBarMouse()
+{
+  const bool down    = unity::Input::GetMouseButton(0);
+  const bool pressed = down && !fleet_bar_mouse;
+  fleet_bar_mouse    = down;
+
+  int32_t hovered = -1;
+  auto*   rows    = fleet_bar_visible ? fleet_bar_rows.Get<unity::RectTransform>() : nullptr;
+  if (unity::Alive(rows) && MouseOver(rows)) {
+    const auto shown = std::min(fleet_bar_row_keys.size(), kFleetBarShips);
+    for (std::size_t i = 0; i < shown; ++i) {
+      auto* rect = fleet_bar_row_parts[i].rect.Get<unity::RectTransform>();
+      if (unity::Alive(rect) && MouseOver(rect)) {
+        hovered = static_cast<int32_t>(i);
+        break;
+      }
+    }
+  }
+  if (hovered != fleet_bar_hovered) {
+    SetFleetBarRowColor(fleet_bar_hovered, kFleetBarRowIdle);
+    SetFleetBarRowColor(hovered, kFleetBarRowHover);
+    fleet_bar_hovered = hovered;
+  }
+  if (pressed && hovered >= 0)
+    SelectFleetBarShip(fleet_bar_row_keys[hovered] - 1);
+}
+
 void FleetBarFrame()
 {
   const auto& config = Config::Get();
   unity::Key::Poll();
+  FleetBarMouse();
   if ((config.ui.fleet_bar || config.ui.announcements) && config.control.hotkeys_enabled
       && !unity::Key::IsInputFocused() && Shortcut::IsDown(Action::kToggleFleetBar)) {
     fleet_bar_hidden    = !fleet_bar_hidden;
@@ -308,6 +401,7 @@ void FleetBarFrame()
   const bool notify = false;
 #endif
   auto rows = parent || notify ? FleetBarRows() : std::vector<fleet_bar::Row>{};
+  fleet_bar_visible = false;
 #if _WIN32
   if (notify)
     FleetBarNotify(rows);
@@ -337,10 +431,14 @@ void FleetBarFrame()
     fleet_bar_shown_text = std::move(text);
     label->SetText(fleet_bar_shown_text);
   }
+  fleet_bar_row_keys.clear();
+  for (const auto& row : rows)
+    fleet_bar_row_keys.push_back(row.key);
   PlaceFleetBar(panel, label, static_cast<int32_t>(rows.size()), compact,
                 config.ui.fleet_bar_side == FleetBarSide::kRight, config.ui.fleet_bar_scale);
   if (auto* object = label->ParentObject())
     object->SetActive(true);
+  fleet_bar_visible = true;
 }
 } // namespace
 
