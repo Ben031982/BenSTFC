@@ -143,9 +143,10 @@ jobs:
       matrix:
         include:
           # The relocation test only has work on x86_64.
+          # NGO: macos-26 arm64 runners were not assigned from 2026-11-30; macos-15 builds the same 14.6 target.
           - arch: arm64
             target: aarch64-macos.14.6
-            runner: macos-26
+            runner: macos-15
             artifact: macos-arm64-build
             tests: test-sync test-launcher
           - arch: x86_64
@@ -213,7 +214,7 @@ jobs:
   package-mac:
     name: package-mac
     needs: build-mac
-    runs-on: macos-26
+    runs-on: macos-15
 
     steps:
       - name: Checkout

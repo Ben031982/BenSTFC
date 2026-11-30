@@ -128,6 +128,8 @@ jobs:
           # NGO: the CI download carries community_patch_settings.toml; a release does not, so unpacking it never
           # replaces a player's settings.
           rm -f stfc-community-mod/community_patch_settings.toml
+          # NGO: the player guide rides along in the ZIP.
+          cp docs/ngo/NGO-Mod-Spieler-Guide.pdf stfc-community-mod/
 
           (
             cd stfc-community-mod
@@ -182,6 +184,14 @@ jobs:
         run: |
           set -euo pipefail
 
+          # NGO: release notes kept in the repo win over inherited and generated ones.
+          if [[ -s docs/NGO_RELEASE_NOTES.md ]]; then
+            echo "inherit=true" >> "$GITHUB_OUTPUT"
+            echo "body_file=docs/NGO_RELEASE_NOTES.md" >> "$GITHUB_OUTPUT"
+            echo "Using docs/NGO_RELEASE_NOTES.md."
+            exit 0
+          fi
+
           if [[ "$RELEASE_TAG" =~ ^(.+-ngo\.)[0-9]+$ ]]; then
             ngo_revision="${RELEASE_TAG##*.}"
 
@@ -232,6 +242,7 @@ jobs:
 
           artifacts: |
             stfc-community-mod.zip
+            docs/ngo/NGO-Mod-Spieler-Guide.pdf
             stfc-community-mod-${{ github.ref_name }}.zip
             stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst
             stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst.sha256

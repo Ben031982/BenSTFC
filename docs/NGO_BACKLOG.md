@@ -11,7 +11,7 @@ Stand: 30.11.2026
 
 ---
 
-## Release 1 – in Arbeit
+## Release 1 – fertig, Release v1.1.11.1-ngo.2 in Vorbereitung
 
 ### Test im Spiel (Build 139)
 - [x] Allianz-Ankündigung wird automatisch abgeschickt, Senden und Beenden (Testfälle D3/D4) – getestet 30.11., funktioniert
@@ -23,7 +23,8 @@ Stand: 30.11.2026
 - [x] **Fehlermeldungen im Log:** behoben 30.11., wartet auf Test – GetComponent-Fehler (Spielertitel im Chat auf einer schon gelöschten Chat-Zeile) und fehlende Armada-Stufe (Feld vom Spiel entfernt, jetzt aus dem Ziel-Profil)
 - [x] **Update-Hinweis:** gebaut 30.11., wartet auf Test – Gibt es auf GitHub eine neuere NGO-Version, zeigt die Mod das im Ladebildschirm und im Panel an (nur Hinweis, kein Download)
 - [x] **Bau, Forschung und Schiffsbau fertig:** gebaut 30.11., wartet auf Test – Windows-Meldung beim Abschluss, drei Schalter unter „Benachrichtigungen“; allgemeiner Text ohne Namen
-- [ ] **Discord-Material:** Feature-Bild und Spieler-Guide auf den neuen Stand bringen (NGO-Startprofil und Sync-Reiter von „In Planung“ nach „Beta“, Sync-Mockup in den Guide)
+- [x] **Discord-Material:** Release-Bild, Ausblick-Bild für Release 2, Spieler-Guide Release 1.0 mit Installation (liegt im Release und im ZIP)
+- [x] **Test Release-Kandidat (Build 141):** Flottenleiste anklicken und Meldung „Bau fertig“ getestet 30.11., funktioniert
 
 ### Wartet auf Zuarbeit
 - [ ] Armada-Auswertung: braucht eine Armada-CSV aus dem Spiel
