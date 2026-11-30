@@ -13,10 +13,10 @@ Stand: 30.11.2026
 
 ## Release 1 – in Arbeit
 
-### Wartet auf Test im Spiel (Build 139)
-- [ ] Allianz-Ankündigung wird automatisch abgeschickt (Testfälle D3/D4)
-- [ ] Einstellungs-Panel, Reiter „Sync“: Der vorhandene next.spocks.club-Token wird erkannt; Speichern und Entfernen funktionieren
-- [ ] NGO-Startprofil: Ohne Einstellungsdatei legt die Mod beim ersten Start die NGO-Vorlage an
+### Test im Spiel (Build 139)
+- [x] Allianz-Ankündigung wird automatisch abgeschickt, Senden und Beenden (Testfälle D3/D4) – getestet 30.11., funktioniert
+- [x] Einstellungs-Panel, Reiter „Sync“: Der vorhandene next.spocks.club-Token wird als „eingetragen“ erkannt – getestet 30.11.
+- [ ] NGO-Startprofil: Ohne Einstellungsdatei legt die Mod beim ersten Start die NGO-Vorlage an – nicht im Spiel getestet, durch die automatischen Tests abgedeckt; beim ersten neuen Spieler beobachten
 
 ### Noch umzusetzen
 - [ ] **Flottenleiste Stufe 2:** Klick auf ein Schiff in der Leiste wählt es aus
