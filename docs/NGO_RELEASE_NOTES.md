@@ -13,6 +13,9 @@ allein und schreibt nie von selbst in den Chat.
 3. Die `version.dll` aus dem ZIP in den Spielordner kopieren, dorthin, wo die `prime.exe` liegt.
 4. Spiel starten. Beim ersten Start legt der Mod die NGO-Einstellungen an; `ALT-E` öffnet das Einstellungs-Panel.
 
+Eine Einstellungsdatei liegt bewusst nicht im ZIP: Fehlt `community_patch_settings.toml` im Spielordner, schreibt der
+Mod beim ersten Start die NGO-Vorlage selbst hinein. So überschreibt das Entpacken nie deine eigenen Einstellungen.
+
 Ausführlich, mit Bildern: **NGO-Mod-Spieler-Guide.pdf** (unten zum Download und im ZIP).
 Hattest du schon den Community Mod, ersetze nur die `version.dll`; deine Einstellungsdatei bleibt.
 
