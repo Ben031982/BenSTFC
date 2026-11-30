@@ -1126,6 +1126,68 @@ void NgoSettingsFile()
         "the days an announcement is still shown");
 }
 
+// The panel's sync tab: where the next.spocks.club token goes, and what passes for a token. The tokens are made up.
+void SyncTokenSettings()
+{
+  using namespace ngo_settings;
+  const auto target = [](std::string_view text) { return FindSpocksTarget(toml::parse(text)); };
+
+  auto none = target("[ngo]\nfleet_bar = true\n");
+  Check(none.name == "nextspocksclub" && !none.has_url && !none.has_token, "without targets the built-in name");
+  auto empty = target("[sync.targets.nextspocksclub]\ntoken = \"\"\nurl = \"https://next.spocks.club/sync/ingress/\"\n");
+  Check(empty.name == "nextspocksclub" && empty.has_url && !empty.has_token, "the example's empty target");
+  auto own = target("[sync.targets.nextspocksclub]\ntoken = \"\"\nurl = \"https://next.spocks.club/sync/ingress/\"\n"
+                    "[sync.targets.spocksclub-next]\ntoken = \"made-up-token-1234\"\n"
+                    "url = \"https://next.spocks.club/sync/ingress/\"\n");
+  Check(own.name == "spocksclub-next" && own.has_url && own.has_token,
+        "a player's own target with a token comes first, so nothing syncs twice");
+  auto other = target("[sync.targets.spocksclub]\ntoken = \"made-up-token-1234\"\nurl = \"https://spocks.club/sync/ingress/\"\n");
+  Check(other.name == "nextspocksclub" && !other.has_url, "a target for another server is left alone");
+  auto quoted = target("[sync.targets.\"next club\"]\ntoken = \"\"\nurl = \"https://next.spocks.club/sync/ingress/\"\n");
+  Check(quoted.name == "nextspocksclub", "a quoted table name is not written into");
+
+  // Written as the panel does: the token, and the url when the target is new.
+  std::string file = "[ngo]\nfleet_bar = true\n";
+  file = SetValue(file, "sync.targets.nextspocksclub", "token", Quoted("made-up-token-1234"));
+  file = SetValue(file, "sync.targets.nextspocksclub", "url", Quoted(SpocksTarget::kSpocksUrl));
+  const auto parsed = toml::parse(file);
+  Check(parsed["sync"]["targets"]["nextspocksclub"]["token"].value<std::string>() == "made-up-token-1234"
+            && parsed["sync"]["targets"]["nextspocksclub"]["url"].value<std::string>() == SpocksTarget::kSpocksUrl
+            && parsed["ngo"]["fleet_bar"].value<bool>() == true,
+        "a new target gets its token and url, the rest stays");
+
+  Check(PlausibleToken("made-up-token-1234") && !PlausibleToken("short") && !PlausibleToken("two words here")
+            && !PlausibleToken("quote\"inside-token") && !PlausibleToken(std::string(300, 'a')),
+        "only pasted text that can be a token is saved");
+}
+
+// The settings file a new NGO player starts from: read without warnings, with the alliance's defaults.
+void NgoSettingsTemplate()
+{
+  std::vector<std::string> rejected;
+  auto                     logger = std::make_shared<spdlog::logger>(
+      "ngo-template", std::make_shared<spdlog::sinks::callback_sink_mt>([&](const spdlog::details::log_msg& message) {
+        if (message.level >= spdlog::level::warn)
+          rejected.emplace_back(message.payload.data(), message.payload.size());
+      }));
+  const auto previous = spdlog::default_logger();
+  spdlog::set_default_logger(logger);
+  const auto  file = toml::parse_file(STFC_NGO_SETTINGS);
+  toml::table effective;
+  const auto  config = Config::Parse(file, effective, false);
+  spdlog::set_default_logger(previous);
+
+  for (const auto& message : rejected)
+    std::cerr << "rejected: " << message << '\n';
+  Check(rejected.empty(), "the NGO settings parse without warnings");
+  Check(config->graphics.loader_defenses.size() == 5 && config->graphics.loader_tips_replace
+            && !config->graphics.loader_tips.empty() && config->ui.fleet_bar && config->ui.announcements,
+        "the NGO settings carry the defenses, tips and defaults");
+  const auto target = ngo_settings::FindSpocksTarget(file);
+  Check(target.name == "nextspocksclub" && target.has_url && !target.has_token,
+        "the NGO settings hold an empty next.spocks.club target for the panel");
+}
+
 void WindowPlacement()
 {
   using namespace window_placement;
@@ -1398,6 +1460,8 @@ int main()
   Announcements();
   BattleSummary();
   NgoSettingsFile();
+  SyncTokenSettings();
+  NgoSettingsTemplate();
   WindowPlacement();
   UpstreamSettings();
   RenamedSettings();

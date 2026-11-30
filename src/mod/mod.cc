@@ -6,6 +6,7 @@
 #include "config.h"
 #include "features/features.h"
 #include "file.h"
+#include "ngo_settings_file.h"
 #include "reload.h"
 #include "version.h"
 
@@ -363,6 +364,9 @@ int il2cpp_init_Hook(auto original, const char* domain_name)
 
     spdlog::info("Loading Configuration...");
     spdlog::info("");
+    // A new player starts from the NGO settings. Older files move to their new place first, so they are found.
+    File::MigrateLegacyFiles();
+    CreateNgoSettingsFile();
     config = &Config::Get();
     LogSeparator();
   } catch (const std::exception& error) {

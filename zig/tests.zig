@@ -83,6 +83,9 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
                 b.fmt("-DSTFC_EXAMPLE_SETTINGS={s}", .{
                     quotedPath(b, "docs/configuration/example_community_patch_settings_en.toml"),
                 }),
+                b.fmt("-DSTFC_NGO_SETTINGS={s}", .{
+                    quotedPath(b, "docs/configuration/example_community_patch_settings_de-x-ngo.toml"),
+                }),
             }),
         });
         module.addCSourceFiles(.{

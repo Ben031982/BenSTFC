@@ -159,7 +159,7 @@ fn identityDefines(ctx: *const Ctx) []const []const u8 {
     return flags.items;
 }
 
-/// Generate one header per image, holding the PNG bytes the mod draws at run time.
+/// Generate one header per embedded file: the PNG bytes the mod draws at run time, and the NGO settings template.
 fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
     const b = ctx.b;
     const images = b.addWriteFiles();
@@ -173,6 +173,12 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
         .{ "embedded_loading_image.h", "g_embeddedLoadingImage", bg_image },
         .{ "embedded_logo_image.h", "g_embeddedLogoImage", b.path("assets/stfc-mod-logo.png") },
         .{ "embedded_cc_logo_image.h", "g_embeddedCCLogoImage", b.path("assets/official-cc-logo.png") },
+        // Not an image: the settings file a new NGO player starts from, written when there is none yet.
+        .{
+            "embedded_ngo_settings.h",
+            "g_embeddedNgoSettings",
+            b.path("docs/configuration/example_community_patch_settings_de-x-ngo.toml"),
+        },
     };
     for (table) |entry| {
         const header, const symbol, const path = entry;

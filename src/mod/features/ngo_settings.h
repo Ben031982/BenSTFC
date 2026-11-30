@@ -6,6 +6,8 @@
 
 #include "config.h"
 
+#include <toml++/toml.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -356,5 +358,56 @@ inline int32_t DaysLeft(int64_t posted, int64_t now, int32_t max_days)
 {
   const int64_t left = posted + static_cast<int64_t>(max_days) * 24 * 3600 - now;
   return left <= 0 ? 0 : static_cast<int32_t>((left + 24 * 3600 - 1) / (24 * 3600));
+}
+// The sync target for next.spocks.club, as the settings file has it.
+struct SpocksTarget {
+  // Its table under [sync.targets].
+  std::string name = std::string(kSpocksTarget);
+  // The file has the table with the next.spocks.club url; otherwise the url is written with the token.
+  bool has_url   = false;
+  bool has_token = false;
+
+  static constexpr std::string_view kSpocksTarget = "nextspocksclub";
+  static constexpr std::string_view kSpocksUrl    = "https://next.spocks.club/sync/ingress/";
+};
+
+namespace detail
+{
+  // A table name the panel can write into: a bare TOML key, so its header is plain "[sync.targets.<name>]".
+  inline bool BareKey(std::string_view name)
+  {
+    return !name.empty() && std::ranges::all_of(name, [](char c) {
+      return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    });
+  }
+} // namespace detail
+
+// Where the panel puts the next.spocks.club token: a target the player already has for that server, one with a token
+// first, so nothing syncs twice. Otherwise the built-in name.
+inline SpocksTarget FindSpocksTarget(const toml::table& file)
+{
+  SpocksTarget found;
+  const auto*  targets = file["sync"]["targets"].as_table();
+  if (!targets)
+    return found;
+  for (const auto& [key, node] : *targets) {
+    const auto* values = node.as_table();
+    const auto  url    = values ? (*values)["url"].value<std::string>() : std::nullopt;
+    const auto  name   = std::string_view(key.str());
+    if (!url || url->find("next.spocks.club") == std::string::npos || !detail::BareKey(name))
+      continue;
+    const auto token     = (*values)["token"].value<std::string>();
+    const bool has_token = token && !token->empty();
+    if (!found.has_url || (has_token && !found.has_token))
+      found = {std::string(name), true, has_token};
+  }
+  return found;
+}
+
+// Pasted text that can be a sync token: printable, without spaces or quotes, of a sensible length.
+inline bool PlausibleToken(std::string_view token)
+{
+  return token.size() >= 8 && token.size() <= 256
+         && std::ranges::all_of(token, [](char c) { return c > ' ' && c < 127 && c != '"' && c != '\\'; });
 }
 } // namespace ngo_settings

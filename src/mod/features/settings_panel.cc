@@ -1,7 +1,7 @@
 // The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy and system views.
 // Its first tab switches and steps the [ngo] settings, its second edits the territory defenses and, for the admiral
-// and a commodore, posts the alliance announcement. Every change rewrites only its own setting in the [ngo] section
-// of the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
+// and a commodore, posts the alliance announcement, its third takes the next.spocks.club sync token. Every change
+// rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
 // clicks each frame; Unity work runs on the frame tick.
 
 #include "config.h"
@@ -132,6 +132,8 @@ enum class SettingsAction : uint8_t {
   kAdd,
   kSend,
   kEnd,
+  kSaveToken,
+  kRemoveToken,
 };
 
 struct SettingsControl {
@@ -158,6 +160,8 @@ int32_t  settings_name_focus  = -1;
 auto&    settings_announce    = *new il2cpp::GcHandle;
 // The announcement typed but not sent, kept while the panel is built again.
 auto&    settings_draft       = *new std::optional<std::string>;
+// The sync token field. What is typed there is never kept or shown again.
+auto&    settings_token       = *new il2cpp::GcHandle;
 // The panel is on screen.
 bool     settings_visible     = false;
 // The settings the panel shows; a reload, also after an edit in the file, builds it again.
@@ -198,6 +202,12 @@ unity::Color SettingsFaded(unity::Color color, bool enabled)
     color.a *= 0.35f;
   return color;
 }
+
+// TMP_InputField.ContentType: Password shows asterisks and keeps the text from being copied out.
+enum class SettingsContentType : int32_t {
+  kStandard = 0,
+  kPassword = 7,
+};
 
 // UnityEngine.UI.RectMask2D: clips an input field's text to its box.
 struct SettingsRectMask : unity::Behaviour {
@@ -271,7 +281,7 @@ struct SettingsBuilder {
 
   // A one-line text field the game's UI types into.
   unity::TMP_InputField* Input(float x, float y, float w, float h, const std::string& text, int32_t limit,
-                               bool enabled)
+                               bool enabled, bool password = false)
   {
     auto* rect   = Rect("NgoInput", x, y, w, h);
     auto* object = rect ? rect->gameObject() : nullptr;
@@ -300,6 +310,8 @@ struct SettingsBuilder {
     field->Set<"textViewport">(static_cast<il2cpp::Object*>(area));
     field->Set<"textComponent">(static_cast<il2cpp::Object*>(label));
     field->Set<"targetGraphic">(static_cast<il2cpp::Object*>(image));
+    if (password)
+      field->Set<"contentType">(SettingsContentType::kPassword);
     field->Set<"characterLimit">(limit);
     field->Set<"customCaretColor">(true);
     field->Set<"caretColor">(kSettingsWhite);
@@ -322,17 +334,19 @@ void SetSettingsStatus(std::string text, std::chrono::seconds shown = std::chron
   settings_rebuild      = true;
 }
 
-// Writes `key = value` into [ngo] of the settings file and applies it. The file is replaced in one step, so a crash
-// leaves either the old or the new one.
-bool WriteSetting(std::string_view key, std::string_view value, std::string_view what)
+std::string ReadSettingsText()
 {
-  const auto  path = File::Path(File::Config());
   std::string text;
-  if (std::ifstream in(path, std::ios::binary); in)
+  if (std::ifstream in(File::Path(File::Config()), std::ios::binary); in)
     text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  const auto written = ngo_settings::SetValue(text, "ngo", key, value);
+  return text;
+}
 
-  auto temporary = path;
+// Replaces the settings file with `written` in one step, so a crash leaves either the old or the new one.
+bool ReplaceSettingsFile(const std::string& written)
+{
+  const auto path      = File::Path(File::Config());
+  auto       temporary = path;
   temporary += ".ngo-tmp";
   bool saved = false;
   {
@@ -349,8 +363,14 @@ bool WriteSetting(std::string_view key, std::string_view value, std::string_view
     out << written;
     saved = static_cast<bool>(out);
   }
-  if (!saved) {
-    spdlog::warn("[Settings] could not write {} to {}", key, path.string());
+  return saved;
+}
+
+// Writes `key = value` into [ngo] of the settings file and applies it.
+bool WriteSetting(std::string_view key, std::string_view value, std::string_view what)
+{
+  if (!ReplaceSettingsFile(ngo_settings::SetValue(ReadSettingsText(), "ngo", key, value))) {
+    spdlog::warn("[Settings] could not write {} to {}", key, File::Config());
     SetSettingsStatus("Speichern hat nicht geklappt");
     return false;
   }
@@ -358,6 +378,52 @@ bool WriteSetting(std::string_view key, std::string_view value, std::string_view
   Config::ReloadWritten();
   SetSettingsStatus("Gespeichert: " + std::string(what));
   return true;
+}
+
+// The next.spocks.club target in the settings file; the built-in name when the file cannot be read.
+ngo_settings::SpocksTarget SettingsSpocksTarget(const std::string& text)
+{
+  try {
+    return ngo_settings::FindSpocksTarget(toml::parse(text));
+  } catch (const std::exception&) {
+    return {};
+  }
+}
+
+// Writes the next.spocks.club token, or removes it with an empty `token`, and applies it: the sync starts or stops.
+// The token is never logged. The new file is checked before it is written, so a layout the panel cannot edit stays
+// as it is.
+void WriteSyncToken(const std::string& token)
+{
+  const auto text    = ReadSettingsText();
+  const auto target  = SettingsSpocksTarget(text);
+  const auto section = "sync.targets." + target.name;
+  auto       written = ngo_settings::SetValue(text, section, "token", ngo_settings::Quoted(token));
+  if (!target.has_url)
+    written = ngo_settings::SetValue(written, section, "url",
+                                     ngo_settings::Quoted(ngo_settings::SpocksTarget::kSpocksUrl));
+
+  bool fits = false;
+  try {
+    const auto parsed = toml::parse(written);
+    fits              = parsed["sync"]["targets"][target.name]["token"].value<std::string>() == token;
+  } catch (const std::exception&) {
+  }
+  if (!fits) {
+    spdlog::warn("[Settings] could not place the sync token in [{}]; leaving the settings file as it is", section);
+    SetSettingsStatus("Ließ sich nicht eintragen – bitte in der Datei unter [" + section + "]",
+                      std::chrono::seconds(10));
+    return;
+  }
+  if (!ReplaceSettingsFile(written)) {
+    spdlog::warn("[Settings] could not write the sync token to {}", File::Config());
+    SetSettingsStatus("Speichern hat nicht geklappt");
+    return;
+  }
+  spdlog::info("[Settings] [{}] token {}", section, token.empty() ? "removed" : "saved");
+  Config::ReloadWritten();
+  SetSettingsStatus(token.empty() ? "Token entfernt – kein Sync mehr zu next.spocks.club"
+                                  : "Token gespeichert – Sync zu next.spocks.club startet");
 }
 
 void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
@@ -491,6 +557,20 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kEnd:
     settings_draft.reset();
     PostAnnouncement("!NGO-ENDE");
+    break;
+  case SettingsAction::kSaveToken: {
+    auto*      field = settings_token.Get<unity::TMP_InputField>();
+    const auto token = std::string(StripAsciiWhitespace(SettingsFieldText(unity::Alive(field) ? field : nullptr)));
+    if (token.empty())
+      SetSettingsStatus("Erst den Token einfügen (Strg+V)");
+    else if (!ngo_settings::PlausibleToken(token))
+      SetSettingsStatus("Das sieht nicht nach einem Token aus");
+    else
+      WriteSyncToken(token);
+    break;
+  }
+  case SettingsAction::kRemoveToken:
+    WriteSyncToken("");
     break;
   }
 }
@@ -685,6 +765,45 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
   return y + 40;
 }
 
+// The third tab: the next.spocks.club sync token.
+float BuildSync(SettingsBuilder& b)
+{
+  const float x     = kSettingsPadding;
+  const float width = kSettingsWidth - 2 * kSettingsPadding;
+  float       y     = kSettingsTop;
+
+  b.Text(x, y, width, 28, "Sync mit next.spocks.club", kSettingsText, kSettingsGrey);
+  b.Box(x, y + 30, width, 1, kSettingsLine);
+  y += kSettingsHeader;
+  const auto target  = SettingsSpocksTarget(ReadSettingsText());
+  const auto active  = Config::Sync::Get();
+  const bool syncing = active && active->targets.contains(target.name);
+  b.Text(x, y, width, 26,
+         target.has_token ? std::string("Token: <color=#5EE07A>eingetragen</color>")
+                                + (syncing ? " · Sync läuft" : " · Sync startet nach dem Speichern")
+                          : std::string("Token: <color=#8FA3B8>noch keiner eingetragen</color>"),
+         kSettingsText, kSettingsWhite);
+  y += 34;
+  auto* field    = b.Input(x, y, width - 230, 30, "", 256, true, true);
+  settings_token = il2cpp::GcHandle::Strong(field);
+  b.Button(x + width - 216, y, 100, 30, "Speichern", kSettingsButton, kSettingsWhite, SettingsAction::kSaveToken);
+  b.Button(x + width - 104, y, 104, 30, "Entfernen", kSettingsRedBox, kSettingsRed, SettingsAction::kRemoveToken, 0,
+           0, target.has_token);
+  y += 38;
+  b.Text(x, y, width, 22,
+         "Den Token bekommst du auf next.spocks.club. Ins Feld klicken, mit Strg+V einfügen, Speichern.",
+         kSettingsText * 0.8f, kSettingsGrey);
+  y += 24;
+  b.Text(x, y, width, 22,
+         "Er steht danach nur in deiner Einstellungsdatei und wird hier nie wieder angezeigt. Nicht weitergeben.",
+         kSettingsText * 0.8f, kSettingsGrey);
+  y += 24;
+  b.Text(x, y, width, 22,
+         "Was übertragen wird, steht in der Datei unter [sync], z. B. Schiffe, Offiziere und Forschung.",
+         kSettingsText * 0.8f, kSettingsGrey);
+  return y + 36;
+}
+
 void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 {
   // What is typed into the announcement stays; after a post it starts from what was posted.
@@ -701,6 +820,7 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   settings_names.clear();
   settings_name_focus = -1;
   settings_announce   = il2cpp::GcHandle();
+  settings_token      = il2cpp::GcHandle();
 
   il2cpp::GcHandle root;
   auto*            content = unity::CreateUiObject("NgoSettingsContent", panel, root);
@@ -722,11 +842,16 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
            settings_tab == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 0);
   b.Button(kSettingsPadding + 124, 92, 120, 36, "Allianz", settings_tab == 1 ? kSettingsButton : kSettingsTabOff,
            settings_tab == 1 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 1);
+  b.Button(kSettingsPadding + 248, 92, 120, 36, "Sync", settings_tab == 2 ? kSettingsButton : kSettingsTabOff,
+           settings_tab == 2 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 2);
   b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
 
-  float bottom = settings_tab == 0 ? BuildGeneral(b, config) : BuildAlliance(b, config);
+  float bottom = settings_tab == 0   ? BuildGeneral(b, config)
+                 : settings_tab == 1 ? BuildAlliance(b, config)
+                                     : BuildSync(b);
   bottom += 8;
-  b.Text(kSettingsPadding, bottom, 500, 22, File::Config() + " · Abschnitt [ngo]", kSettingsText * 0.75f,
+  b.Text(kSettingsPadding, bottom, 500, 22,
+         File::Config() + (settings_tab == 2 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
          kSettingsGrey);
   if (std::chrono::steady_clock::now() < settings_status_until)
     b.Text(kSettingsWidth / 2, bottom, kSettingsWidth / 2 - kSettingsPadding, 22,
@@ -834,7 +959,9 @@ void SettingsPanelFrame()
     CommitDefenseName(settings_name_focus);
   settings_name_focus = focused;
   auto*      announce = settings_announce.Get<unity::TMP_InputField>();
-  const bool typing   = focused >= 0 || (unity::Alive(announce) && announce->isFocused());
+  auto*      token    = settings_token.Get<unity::TMP_InputField>();
+  const bool typing   = focused >= 0 || (unity::Alive(announce) && announce->isFocused())
+                      || (unity::Alive(token) && token->isFocused());
 
   const auto now = std::chrono::steady_clock::now();
   if (settings_refresh_at.time_since_epoch().count() != 0 && now >= settings_refresh_at && !typing) {
