@@ -125,6 +125,10 @@ jobs:
         run: |
           set -euo pipefail
 
+          # NGO: the CI download carries community_patch_settings.toml; a release does not, so unpacking it never
+          # replaces a player's settings.
+          rm -f stfc-community-mod/community_patch_settings.toml
+
           (
             cd stfc-community-mod
             zip -9 -q -r ../stfc-community-mod.zip .

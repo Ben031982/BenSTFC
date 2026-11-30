@@ -94,10 +94,18 @@ jobs:
         run: >-
           python scripts/verify-windows-binary.py --identity
           "stfc-identity-v1;distribution=netniv.stfc-community-mod;source=git:${{ github.sha }};base=${{ github.sha }};build=github:${{ github.run_id }}:${{ github.run_attempt }}:windows;mode=release;channel=ci"
+      # NGO: the download carries the NGO settings file next to the DLL, under the name the mod reads.
+      - name: "NGO: add the NGO settings file"
+        shell: pwsh
+        run: >-
+          Copy-Item docs/configuration/example_community_patch_settings_de-x-ngo.toml
+          zig-out/bin/community_patch_settings.toml
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: stfc-community-mod
-          path: zig-out/bin/version.dll
+          path: |
+            zig-out/bin/version.dll
+            zig-out/bin/community_patch_settings.toml
           if-no-files-found: error
 
   cross-win:
