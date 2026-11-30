@@ -11,7 +11,7 @@ Stand: 30.11.2026
 
 ---
 
-## Release 1 – fertig, Release v1.1.11.1-ngo.2 in Vorbereitung
+## Release 1 – veröffentlicht 30.11.2026 als v1.1.11.1-ngo.2 (nur Windows; Mac-CI rot bzw. ohne Rechner)
 
 ### Test im Spiel (Build 139)
 - [x] Allianz-Ankündigung wird automatisch abgeschickt, Senden und Beenden (Testfälle D3/D4) – getestet 30.11., funktioniert
@@ -32,7 +32,7 @@ Stand: 30.11.2026
 - [ ] Mac-arm64-Build: GitHub teilt seit 30.11. keinen `macos-26`-Rechner zu; „Re-run failed jobs“, sonst Mac-Typ umstellen
 
 ### Zum Schluss
-- [ ] **Installationsanleitung für Discord:** wo es die Mod gibt, was man braucht, wie man den Sync-Token im Spiel einträgt
+- [x] **Installationsanleitung:** steht im Spieler-Guide (Kapitel „Installation“) und im Release-Text
 
 ### Fertig (Auszug)
 - Ladebildschirm-Tipps mit Verteidigungen und Countdown, Fenster merken, randloses Vollbild (F11), Übergangszeit
