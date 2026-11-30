@@ -203,7 +203,8 @@ void RestoreChatTitleLayout(UserProfileWidget* profile)
 {
   auto*      title     = profile ? profile->playerTitleWidget() : nullptr;
   auto*      container = title ? title->container() : nullptr;
-  auto*      element   = container ? container->GetComponent<unity::LayoutElement>() : nullptr;
+  // The game can update a chat row's profile after the row is gone; its container is then destroyed.
+  auto*      element   = unity::Alive(container) ? container->GetComponent<unity::LayoutElement>() : nullptr;
   const auto saved     = chat_title_layouts.find(element);
   if (saved == chat_title_layouts.end())
     return;
@@ -214,8 +215,8 @@ void RestoreChatTitleLayout(UserProfileWidget* profile)
 
 void HideChatTitle(UserProfileWidget* profile)
 {
-  auto* title     = profile ? profile->playerTitleWidget() : nullptr;
-  auto* transform = title ? profile->transform() : nullptr;
+  auto* title     = unity::Alive(profile) ? profile->playerTitleWidget() : nullptr;
+  auto* transform = unity::Alive(title) ? profile->transform() : nullptr;
   auto* row       = transform ? transform->FindInParents<ChatMessageWidget>() : nullptr;
   if (!row) {
     RestoreChatTitleLayout(profile);
@@ -225,7 +226,7 @@ void HideChatTitle(UserProfileWidget* profile)
     object->SetActive(false);
   // The serialized container reserves height even when its title child is hidden. A nested native bind may
   // reactivate it, so also exclude its LayoutElement until titles are enabled again.
-  if (auto* container = title->container()) {
+  if (auto* container = title->container(); unity::Alive(container)) {
     if (auto* element = container->GetComponent<unity::LayoutElement>()) {
       std::erase_if(chat_title_layouts, [](const auto& item) { return !item.second.element.Get(); });
       if (!chat_title_layouts.contains(element))

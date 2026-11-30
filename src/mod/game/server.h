@@ -495,15 +495,16 @@ struct ArmadaCreatedData : il2cpp::Object {
     { return Field<"name_", Il2CppString*>(); }
     int64_t locaId()
     { return Field<"_locaId", int64_t>(); }
+    int32_t Level()
+    { return Get<"Level", int32_t>(); }
   };
 
+  // The client no longer keeps the target's level on the attack itself; it is on the target's profile.
   struct Attack : il2cpp::Object {
     Profile* Owner()
     { return Field<"<Owner>k__BackingField", Profile*>(); }
     Profile* TargetUserProfile()
     { return Field<"<TargetUserProfile>k__BackingField", Profile*>(); }
-    int32_t TargetLevel()
-    { return Field<"<TargetLevel>k__BackingField", int32_t>(); }
   };
 
   struct AllianceProfile : il2cpp::Object {

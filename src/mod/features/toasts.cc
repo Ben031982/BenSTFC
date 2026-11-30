@@ -203,7 +203,7 @@ std::string ArmadaCreatedBody(ArmadaCreatedData* data)
     target_name = "Armada target";
 
   const auto owner_label = tag.empty() ? owner_name : fmt::format("[{}] {}", tag, owner_name);
-  const auto level       = attack ? attack->TargetLevel() : 0;
+  const auto level       = target ? target->Level() : 0;
   return fmt::format("{} started an Armada!\nLv.{:03} {}", owner_label, level, target_name);
 }
 
