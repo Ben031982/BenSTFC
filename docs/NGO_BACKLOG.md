@@ -19,12 +19,11 @@ Stand: 30.11.2026
 - [ ] NGO-Startprofil: Ohne Einstellungsdatei legt die Mod beim ersten Start die NGO-Vorlage an – nicht im Spiel getestet, durch die automatischen Tests abgedeckt; beim ersten neuen Spieler beobachten
 
 ### Noch umzusetzen
-- [ ] **Flottenleiste Stufe 2:** Klick auf ein Schiff in der Leiste wählt es aus
-- [ ] **Fehlermeldung beim Start (GetComponent-NRE)** im Log finden und beheben
+- [x] **Flottenleiste Stufe 2:** gebaut 30.11., wartet auf Test – Klick auf eine Zeile wählt das Schiff aus wie die Zahlentaste, zweiter Klick springt hin, die Zeile unter der Maus leuchtet auf
+- [x] **Fehlermeldungen im Log:** behoben 30.11., wartet auf Test – GetComponent-Fehler (Spielertitel im Chat auf einer schon gelöschten Chat-Zeile) und fehlende Armada-Stufe (Feld vom Spiel entfernt, jetzt aus dem Ziel-Profil)
 - [x] **Update-Hinweis:** gebaut 30.11., wartet auf Test – Gibt es auf GitHub eine neuere NGO-Version, zeigt die Mod das im Ladebildschirm und im Panel an (nur Hinweis, kein Download)
-- [ ] **Bau, Forschung und Schiffsbau fertig:** Windows-Meldung beim Abschluss, optional Restzeit unter der Flottenleiste (die Sync-Funktion liest diese Aufträge schon)
+- [x] **Bau, Forschung und Schiffsbau fertig:** gebaut 30.11., wartet auf Test – Windows-Meldung beim Abschluss, drei Schalter unter „Benachrichtigungen“; allgemeiner Text ohne Namen
 - [ ] **Discord-Material:** Feature-Bild und Spieler-Guide auf den neuen Stand bringen (NGO-Startprofil und Sync-Reiter von „In Planung“ nach „Beta“, Sync-Mockup in den Guide)
-- [ ] **Eigene Einstellungsdatei aufräumen** (nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
 
 ### Wartet auf Zuarbeit
 - [ ] Armada-Auswertung: braucht eine Armada-CSV aus dem Spiel
@@ -45,6 +44,9 @@ Stand: 30.11.2026
 ---
 
 ## Release 2 – Backlog
+
+- [ ] **Restzeit der Aufträge unter der Flottenleiste:** Bau, Forschung und Schiffsbau mit verbleibender Zeit
+- [ ] **Eigene Einstellungsdatei aufräumen** (nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
 
 - [ ] **Mining-Abkommen-Hinweis an der Mine** – *erst klären, wie das geht*
   Beim Anklicken einer Mine zusätzlich „Geschützt laut MA“ oder „Nicht geschützt“, dazu wer dort abbaut und wann sein Frachtraum voll ist.
