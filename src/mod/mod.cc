@@ -141,6 +141,8 @@ constexpr const Feature* kFeatures[] = {
     &kAnnouncements,
     &kBattleSummary,
     &kSettingsPanel,
+    // update_check.cc
+    &kUpdateCheck,
     &kChatTitles,
     // confirmations.cc
     &kForbiddenTechConfirm,

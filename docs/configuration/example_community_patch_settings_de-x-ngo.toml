@@ -115,6 +115,12 @@ galaxy_zoom_speed = 5.0
 # Kurzfassung im Kampfbericht: Crew, Runden, Schaden, Beute
 battle_summary = true
 
+# --- Mod-Updates ---
+
+# Beim Spielstart und alle 6 Stunden auf GitHub nach einer neueren NGO-Version schauen und im Panel (ALT-E)
+# und auf dem Ladebildschirm darauf hinweisen. Lädt nichts selbst herunter.
+update_check = true
+
 #  ---- Ab hier: alle Einstellungen des STFC Community Mod (deutsches Beispiel) ----
 
 #  +--------------------------------------------------------------+

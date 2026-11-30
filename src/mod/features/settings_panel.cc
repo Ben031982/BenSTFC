@@ -8,9 +8,11 @@
 #include "features/announcements.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
+#include "features/update_check.h"
 #include "file.h"
 #include "shortcuts.h"
 #include "text.h"
+#include "version.h"
 
 #include "game/app.h"
 #include "game/hud.h"
@@ -37,6 +39,7 @@
 
 #if _WIN32
 #include <Windows.h>
+#include <shellapi.h>
 #endif
 
 namespace
@@ -109,6 +112,8 @@ const SettingItem kSettingItems[] = {
      true, [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
     {true, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
+    {true, "Mod-Updates", "Auf neue NGO-Version prüfen", "update_check", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
 };
 
 double SettingValue(const SettingItem& item, const Config& config)
@@ -134,6 +139,7 @@ enum class SettingsAction : uint8_t {
   kEnd,
   kSaveToken,
   kRemoveToken,
+  kOpenRelease,
 };
 
 struct SettingsControl {
@@ -195,6 +201,13 @@ constexpr unity::Color kSettingsLine{0.13f, 0.2f, 0.29f, 1};
 constexpr unity::Color kSettingsRedBox{0.29f, 0.14f, 0.16f, 1};
 constexpr unity::Color kSettingsRed{1, 0.54f, 0.54f, 1};
 constexpr unity::Color kSettingsInput{0.07f, 0.11f, 0.17f, 1};
+constexpr unity::Color kSettingsNotice{0.23f, 0.19f, 0.08f, 1};
+constexpr unity::Color kSettingsNoticeEdge{1, 0.78f, 0.34f, 1};
+constexpr unity::Color kSettingsNoticeText{1, 0.9f, 0.66f, 1};
+constexpr unity::Color kSettingsNoticeButton{0.42f, 0.33f, 0.09f, 1};
+
+// The update notice above the tabs moves everything below it down by this much.
+constexpr float kSettingsNoticeHeight = 46;
 
 unity::Color SettingsFaded(unity::Color color, bool enabled)
 {
@@ -219,6 +232,8 @@ struct SettingsBuilder {
   unity::Transform* parent;
   il2cpp::Object*   font;
   float             scale;
+  // Added to y for what goes straight onto the panel, so the update notice can push the rest down.
+  float shift = 0;
 
   unity::RectTransform* Rect(const char* name, float x, float y, float w, float h, unity::Transform* in = nullptr)
   {
@@ -226,7 +241,8 @@ struct SettingsBuilder {
     auto*            rect = unity::CreateUiObject(name, in ? in : parent, root);
     if (!rect)
       return nullptr;
-    rect->Place({0, 1}, {0, 1}, {0, 1}, {w * scale, h * scale}, {x * scale, -y * scale});
+    const float top = in ? y : y + shift;
+    rect->Place({0, 1}, {0, 1}, {0, 1}, {w * scale, h * scale}, {x * scale, -top * scale});
     return rect;
   }
 
@@ -475,6 +491,28 @@ void OpenSettingsFile()
 #endif
 }
 
+// The newer release's page in the browser. Only a page of the fork's releases is opened.
+void OpenReleasePage()
+{
+  const auto release = AvailableUpdate();
+  if (!release)
+    return;
+#if _WIN32
+  const auto page = update_check::ReleasePage(release->url);
+  const auto wide = std::wstring(page.begin(), page.end());
+  const auto result =
+      reinterpret_cast<intptr_t>(ShellExecuteW(nullptr, L"open", wide.c_str(), nullptr, nullptr, SW_SHOWNORMAL));
+  if (result > 32) {
+    SetSettingsStatus("Download-Seite im Browser geöffnet");
+  } else {
+    spdlog::warn("[Settings] could not open the release page (error {})", result);
+    SetSettingsStatus("Die Seite ließ sich nicht öffnen: " + page, std::chrono::seconds(15));
+  }
+#else
+  SetSettingsStatus("Download: " + update_check::ReleasePage(release->url), std::chrono::seconds(15));
+#endif
+}
+
 // The command waits in the alliance input until PollAnnouncementPost sends it; ShowAnnouncementPost reports how.
 void PostAnnouncement(std::string command)
 {
@@ -571,6 +609,9 @@ void RunSettingsAction(const SettingsControl& control)
   }
   case SettingsAction::kRemoveToken:
     WriteSyncToken("");
+    break;
+  case SettingsAction::kOpenRelease:
+    OpenReleasePage();
     break;
   }
 }
@@ -838,6 +879,18 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
          kSettingsText * 0.85f, kSettingsGrey);
   b.Button(kSettingsWidth - kSettingsPadding - 34, 24, 34, 34, "X", kSettingsButton, kSettingsWhite,
            SettingsAction::kClose);
+  if (const auto update = AvailableUpdate()) {
+    const float width = kSettingsWidth - 2 * kSettingsPadding;
+    b.Box(kSettingsPadding, 88, width, 38, kSettingsNotice);
+    b.Box(kSettingsPadding, 88, 4, 38, kSettingsNoticeEdge);
+    b.Text(kSettingsPadding + 16, 88, width - 260, 38,
+           "<b>Neue NGO-Version verfügbar:</b> " + update->tag + "  <color=#C9B47A><size=85%>(du hast "
+               VER_FILE_VERSION_STR ")</size></color>",
+           kSettingsText, kSettingsNoticeText);
+    b.Button(kSettingsPadding + width - 196, 93, 186, 28, "Download-Seite öffnen", kSettingsNoticeButton,
+             kSettingsNoticeText, SettingsAction::kOpenRelease);
+    b.shift = kSettingsNoticeHeight;
+  }
   b.Button(kSettingsPadding, 92, 120, 36, "Allgemein", settings_tab == 0 ? kSettingsButton : kSettingsTabOff,
            settings_tab == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 0);
   b.Button(kSettingsPadding + 124, 92, 120, 36, "Allianz", settings_tab == 1 ? kSettingsButton : kSettingsTabOff,
@@ -857,7 +910,7 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
     b.Text(kSettingsWidth / 2, bottom, kSettingsWidth / 2 - kSettingsPadding, 22,
            "<align=right>" + announcements::detail::NoParse(settings_status) + "</align>", kSettingsText * 0.75f,
            kSettingsGreen);
-  const float height = bottom + 22 + kSettingsPadding / 2;
+  const float height = bottom + b.shift + 22 + kSettingsPadding / 2;
   panel->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kSettingsWidth * scale, height * scale}, {0, 0});
   SettingsBuilder::Show(content);
 }

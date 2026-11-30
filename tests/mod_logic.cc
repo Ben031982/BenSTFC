@@ -11,6 +11,7 @@
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
 #include "features/ngo_settings.h"
+#include "features/update_check.h"
 #include "features/window_placement.h"
 #include "reload.h"
 #include "shortcuts.h"
@@ -1188,6 +1189,30 @@ void NgoSettingsTemplate()
         "the NGO settings hold an empty next.spocks.club target for the panel");
 }
 
+// [ngo] update_check: only a release with commits this build lacks is offered, and only a page of the fork opens.
+void UpdateCheckLogic()
+{
+  using namespace update_check;
+  Check(ReleaseIsNewer("ahead") && !ReleaseIsNewer("identical") && !ReleaseIsNewer("behind")
+            && !ReleaseIsNewer("diverged") && !ReleaseIsNewer(""),
+        "only a release ahead of this build is newer");
+  Check(StampedCommit("3e33bd6e") && !StampedCommit("") && !StampedCommit("3e33") && !StampedCommit("3E33BD6E")
+            && !StampedCommit("3e33bd6g"),
+        "only a stamped commit is compared");
+  Check(PlainTag("v1.1.12.0-ngo.1") && !PlainTag("") && !PlainTag("v1/../x") && !PlainTag("v1 2"),
+        "only a plain tag goes into a request");
+  Check(ReleasePage("https://github.com/Ben031982/BenSTFC/releases/tag/v1.1.12.0-ngo.1")
+                == "https://github.com/Ben031982/BenSTFC/releases/tag/v1.1.12.0-ngo.1"
+            && ReleasePage("https://example.com/x") == kReleasesUrl
+            && ReleasePage("https://github.com/Ben031982/BenSTFC/releases/tag/x\" y") == kReleasesUrl,
+        "only a page of the fork's releases is opened");
+  const Release release{"v1.1.12.0-ngo.1", std::string(kReleasesUrl)};
+  Check(TipText(release, false) == "NGO-Mod: Neue Version v1.1.12.0-ngo.1 verfügbar. Download über ALT-E oder auf GitHub."
+            && TipText(release, true).starts_with("<color=#FFC857>"),
+        "the loading screen tip names the release");
+}
+
+
 void WindowPlacement()
 {
   using namespace window_placement;
@@ -1462,6 +1487,7 @@ int main()
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();
+  UpdateCheckLogic();
   WindowPlacement();
   UpstreamSettings();
   RenamedSettings();

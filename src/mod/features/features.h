@@ -15,6 +15,10 @@ namespace announcements
 {
 struct Announcement;
 }
+namespace update_check
+{
+struct Release;
+}
 struct NavigationZoom;
 enum class NodeDepth : int32_t;
 
@@ -114,6 +118,13 @@ std::optional<bool> PollAnnouncementPost();
 
 // settings_panel.cc
 extern const Feature kSettingsPanel;
+
+// update_check.cc
+extern const Feature kUpdateCheck;
+// The newer NGO release GitHub lists, if any, while [ngo] update_check is on.
+std::optional<update_check::Release> AvailableUpdate();
+// The newer release as a loading screen tip, with rich text or without.
+std::optional<std::string> UpdateTip(bool rich);
 
 // chat_highlight.cc
 extern const Feature kChatHighlight;

@@ -234,13 +234,15 @@ constexpr LoadingTip kTipTexts[] = {
 constexpr int32_t kOwnTipWeight          = 10;
 constexpr int32_t kDefenseTipWeight      = 30;
 constexpr int32_t kAnnouncementTipWeight = 40;
+constexpr int32_t kUpdateTipWeight       = 40;
 
 constexpr std::string_view kWelcomeTip =
     "Welcome to Star Trek Fleet Command, Supported by the Community Mod "
     "v" VER_FILE_VERSION_STR VERSION_PATCH_STR "! Please check our discord for the latest information!";
 
-// The first loading screen of a session gets the leadership's announcement ([ui] announcements), else the next
-// territory defense from [graphics] loader_defenses, else the welcome line. After that, loader_tips_game_share of the
+// The first loading screen of a session gets the leadership's announcement ([ui] announcements), else a newer NGO
+// release ([ngo] update_check), else the next territory defense from [graphics] loader_defenses, else the welcome
+// line. After that, loader_tips_game_share of the
 // screens keep the game's own tip and the rest get one of ours by weight, never the same one twice in a row unless
 // it is the only one.
 struct TipPicker {
@@ -260,9 +262,12 @@ struct TipPicker {
     const auto& graphics     = Config::Get().graphics;
     auto        defense      = defense_schedule::DefenseTip(graphics.loader_defenses, std::time(nullptr));
     auto        announcement = AnnouncementTip(rich);
+    auto        update       = UpdateTip(rich);
     if (std::exchange(first_screen, false)) {
       if (announcement)
         return std::move(*announcement);
+      if (update)
+        return std::move(*update);
       return defense ? std::move(*defense) : std::string(kWelcomeTip);
     }
     if (std::bernoulli_distribution(graphics.loader_tips_game_share)(random))
@@ -278,6 +283,8 @@ struct TipPicker {
       candidates.push_back({"defense", std::move(*defense), kDefenseTipWeight});
     if (announcement)
       candidates.push_back({"announcement", std::move(*announcement), kAnnouncementTipWeight});
+    if (update)
+      candidates.push_back({"update", std::move(*update), kUpdateTipWeight});
     if (candidates.empty())
       return std::nullopt;
 

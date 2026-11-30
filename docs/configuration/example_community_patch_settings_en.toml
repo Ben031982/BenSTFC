@@ -389,6 +389,14 @@ galaxy_zoom = 1.0
 # keeps the game's.
 galaxy_zoom_speed = 1.0
 
+# Subgroup: Mod updates
+# ---------------------
+
+# Look on GitHub for a newer NGO release at game start and every 6 hours, and say so in the settings panel (ALT-E),
+# with a button to its download page, and on a loading screen. Two requests to api.github.com with nothing of yours
+# in them; nothing is downloaded. German text.
+update_check = true
+
 #  <[=====================================================]>
 #
 #       ****           *            *

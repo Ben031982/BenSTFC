@@ -397,6 +397,8 @@ public:
     int32_t announcement_max_days = 7;
     // A summary of an opened battle report next to it.
     bool battle_summary = true;
+    // Look on GitHub for a newer NGO release and say so in the settings panel and on a loading screen.
+    bool update_check = true;
   } ui;
 
   struct Sync {

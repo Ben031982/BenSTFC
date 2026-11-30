@@ -21,7 +21,7 @@ Stand: 30.11.2026
 ### Noch umzusetzen
 - [ ] **Flottenleiste Stufe 2:** Klick auf ein Schiff in der Leiste wählt es aus
 - [ ] **Fehlermeldung beim Start (GetComponent-NRE)** im Log finden und beheben
-- [ ] **Update-Hinweis:** Gibt es auf GitHub eine neuere NGO-Version, zeigt die Mod das im Ladebildschirm und im Panel an (nur Hinweis, kein Download)
+- [x] **Update-Hinweis:** gebaut 30.11., wartet auf Test – Gibt es auf GitHub eine neuere NGO-Version, zeigt die Mod das im Ladebildschirm und im Panel an (nur Hinweis, kein Download)
 - [ ] **Bau, Forschung und Schiffsbau fertig:** Windows-Meldung beim Abschluss, optional Restzeit unter der Flottenleiste (die Sync-Funktion liest diese Aufträge schon)
 - [ ] **Discord-Material:** Feature-Bild und Spieler-Guide auf den neuen Stand bringen (NGO-Startprofil und Sync-Reiter von „In Planung“ nach „Beta“, Sync-Mockup in den Guide)
 - [ ] **Eigene Einstellungsdatei aufräumen** (nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
