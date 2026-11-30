@@ -42,10 +42,14 @@ jobs:
           fi
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
-      # Find a successful Build workflow for this exact commit.
+      # Find a finished Build workflow for this exact commit.
       #
       # Release intentionally reuses the artifacts from CI rather than
       # rebuilding Windows/macOS from the tag.
+      #
+      # NGO: the release needs the Windows build and the Linux tests to have
+      # passed. The macOS files are attached only when the macOS package was
+      # built; the NGO players are on Windows, and macOS CI can fail on its own.
       - name: Find successful Build
         id: check_build
         shell: bash
@@ -60,18 +64,42 @@ jobs:
           build_run_id="$(
             gh api \
               -H "Accept: application/vnd.github+json" \
-              "/repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&status=success&per_page=100" \
+              "/repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&status=completed&per_page=100" \
               --jq ".workflow_runs[] | select(.name == \"Build\" and .event == \"push\" and .head_branch == \"$RELEASE_BRANCH\") | .id" \
               | head -n 1
           )"
 
           if [[ -z "$build_run_id" ]]; then
-            echo "::error::No successful $RELEASE_BRANCH push Build found for commit ${{ github.sha }}."
+            echo "::error::No finished $RELEASE_BRANCH push Build found for commit ${{ github.sha }}."
             exit 1
           fi
 
-          echo "Found successful Build run ID: $build_run_id"
+          job_conclusion() {
+            gh api \
+              -H "Accept: application/vnd.github+json" \
+              "/repos/${{ github.repository }}/actions/runs/$build_run_id/jobs?per_page=100" \
+              --jq ".jobs[] | select(.name == \"$1\") | .conclusion" \
+              | head -n 1
+          }
+
+          for job in build-win test-linux; do
+            conclusion="$(job_conclusion "$job")"
+            if [[ "$conclusion" != "success" ]]; then
+              echo "::error::Build run $build_run_id: $job is '$conclusion', not success."
+              exit 1
+            fi
+          done
+
+          if [[ "$(job_conclusion package-mac)" == "success" ]]; then
+            mac=true
+          else
+            mac=false
+            echo "::warning::Build run $build_run_id has no macOS package; releasing Windows only."
+          fi
+
+          echo "Found Build run ID: $build_run_id (macOS: $mac)"
           echo "build_run_id=$build_run_id" >> "$GITHUB_OUTPUT"
+          echo "mac=$mac" >> "$GITHUB_OUTPUT"
 
       # Download only release-facing CI artifacts.
       - name: Download Windows build
@@ -84,6 +112,7 @@ jobs:
           run-id: ${{ steps.check_build.outputs.build_run_id }}
 
       - name: Download macOS universal archive
+        if: steps.check_build.outputs.mac == 'true'
         uses: actions/download-artifact@v8
         with:
           name: stfc-community-mod-macos-universal
@@ -93,6 +122,7 @@ jobs:
           run-id: ${{ steps.check_build.outputs.build_run_id }}
 
       - name: Download macOS installer
+        if: steps.check_build.outputs.mac == 'true'
         uses: actions/download-artifact@v8
         with:
           name: stfc-community-mod-installer
@@ -102,11 +132,31 @@ jobs:
           run-id: ${{ steps.check_build.outputs.build_run_id }}
 
       - name: Validate Build artifacts
+        id: release_files
         shell: bash
+        env:
+          MAC: ${{ steps.check_build.outputs.mac }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
           test -f stfc-community-mod/version.dll
+          test -f docs/ngo/NGO-Mod-Spieler-Guide.pdf
+
+          # NGO: the files to publish, comma separated; the macOS ones only with a macOS package.
+          files="stfc-community-mod.zip,docs/ngo/NGO-Mod-Spieler-Guide.pdf,stfc-community-mod-$RELEASE_TAG.zip"
+          files+=",stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst"
+          files+=",stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst.sha256"
+          if [[ "$MAC" == "true" ]]; then
+            files+=",stfc-community-mod-macos-universal/stfc-community-mod-macos-universal.tar.zst"
+            files+=",stfc-community-mod-macos-universal/stfc-community-mod-macos-universal.tar.zst.sha256"
+            files+=",stfc-community-mod-installer/stfc-community-mod-installer.dmg"
+          fi
+          echo "list=$files" >> "$GITHUB_OUTPUT"
+
+          if [[ "$MAC" != "true" ]]; then
+            exit 0
+          fi
 
           test -f \
             stfc-community-mod-macos-universal/stfc-community-mod-macos-universal.tar.zst
@@ -240,12 +290,5 @@ jobs:
 
           artifactErrorsFailBuild: true
 
-          artifacts: |
-            stfc-community-mod.zip
-            docs/ngo/NGO-Mod-Spieler-Guide.pdf
-            stfc-community-mod-${{ github.ref_name }}.zip
-            stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst
-            stfc-community-mod-windows-x64/stfc-community-mod-windows-x64.tar.zst.sha256
-            stfc-community-mod-macos-universal/stfc-community-mod-macos-universal.tar.zst
-            stfc-community-mod-macos-universal/stfc-community-mod-macos-universal.tar.zst.sha256
-            stfc-community-mod-installer/stfc-community-mod-installer.dmg
+          # NGO: listed by "Validate Build artifacts".
+          artifacts: ${{ steps.release_files.outputs.list }}
