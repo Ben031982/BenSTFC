@@ -186,6 +186,8 @@ constexpr const Feature* kFeatures[] = {
     &kArtifactExchange,
     // toasts.cc
     &kToasts,
+    // job_notifications.cc
+    &kJobNotifications,
     // ui_scale.cc
     &kUiScale,
 // window.cc

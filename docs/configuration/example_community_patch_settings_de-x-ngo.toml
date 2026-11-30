@@ -36,8 +36,9 @@ fleet_bar_scale = 1.0
 
 # --- Windows-Meldungen ---
 
-# Bei: repair, arrived, cargo_full, mining_done, destroyed (leer = keine)
-fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed"
+# Bei: repair, arrived, cargo_full, mining_done, destroyed; dazu fertige Aufträge: building (Gebäude der Station),
+# research (Forschung), ship_built (Schiffsbau). Leer = keine
+fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, building, research, ship_built"
 
 # Nur melden, wenn das Spiel nicht im Vordergrund ist
 notify_only_in_background = true

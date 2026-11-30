@@ -102,16 +102,23 @@ enum class FleetBarSide {
   kRight,
 };
 
-// [ui] fleet_notifications: the changes of a ship's state that send a Windows notification.
+// [ui] fleet_notifications: the changes of a ship's state, and the finished jobs, that send a Windows notification.
 struct FleetNotifications {
   bool repaired    = false;
   bool arrived     = false;
   bool cargo_full  = false;
   bool mining_done = false;
   bool destroyed   = false;
+  // A station building, a research or a ship construction finished.
+  bool building   = false;
+  bool research   = false;
+  bool ship_built = false;
 
-  bool Any() const
+  // One of the ship changes the fleet bar watches.
+  bool AnyShip() const
   { return repaired || arrived || cargo_full || mining_done || destroyed; }
+  bool Any() const
+  { return AnyShip() || building || research || ship_built; }
 };
 
 enum class MissionHudVisibility {

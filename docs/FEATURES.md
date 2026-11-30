@@ -28,7 +28,7 @@ Features depend on the game client. A client update can break a hook until the m
 | Window memory | Reopen the game window on Windows where you left it, with the same size and maximized state. `remember_window` in `[ngo]`; on by default, windowed mode only. |
 | Mirror space timer | Show the earliest remaining ship countdown in the viewed Mirror system, below Help All, Engage and Claim. Enable `mirror_space_timer` in `[graphics]`. Disabled by default. |
 | Anomaly timer | Show the remaining time in a Galactic Anomaly system. Disabled by default. |
-| Fleet bar | List the ships 1 to 8 with status, remaining repair, warp or mining time, and cargo while mining, at the side of the system and galaxy views; idle ships stand out. `fleet_bar`, `fleet_bar_side`, `fleet_bar_compact` and `fleet_bar_scale` in `[ngo]`; on by default. ALT-T hides and shows it. German text. |
+| Fleet bar | List the ships 1 to 8 with status, remaining repair, warp or mining time, and cargo while mining, at the side of the system and galaxy views; idle ships stand out. A click on a line selects the ship like its number key, a second click flies the camera to it, and the line under the mouse lights up. `fleet_bar`, `fleet_bar_side`, `fleet_bar_compact` and `fleet_bar_scale` in `[ngo]`; on by default. ALT-T hides and shows it. German text. |
 | Defense timer | Show the next territory defense from `loader_defenses` with its countdown, below the HUD timers. `defense_timer` in `[ngo]`; on by default, empty until defenses are set; `defense_timer_scale` sets its size. German text. |
 
 `fr_scale` scales system-view backdrop renderables.
@@ -89,7 +89,7 @@ Other options show the newest Haven help-history entries first, limit ads to the
 - Hide selected banner types or use the experimental global banner switch.
 - Send desktop notifications for selected banners on Windows.
 - Send Windows reminders before territory defenses, at the minutes listed in `[ngo] defense_reminders`.
-- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, stops mining or is destroyed, as chosen in `[ngo] fleet_notifications`.
+- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.
 - Play optional victory, defeat, and Armada sounds on Windows and macOS.
 - Suppress named audio events, or use `All` to block named events that start or resume audio.

@@ -396,7 +396,7 @@ void FleetBarFrame()
                               : nullptr;
   auto*      parent  = nav ? unity::CanvasRoot(nav->transform()) : nullptr;
 #if _WIN32
-  const bool notify = config.ui.fleet_notifications.Any();
+  const bool notify = config.ui.fleet_notifications.AnyShip();
 #else
   const bool notify = false;
 #endif

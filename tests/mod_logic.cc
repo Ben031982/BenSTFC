@@ -10,6 +10,7 @@
 #include "features/battle_summary.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
+#include "features/job_notifications.h"
 #include "features/ngo_settings.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
@@ -585,6 +586,16 @@ void FleetBar()
                           ->ui.fleet_notifications;
   Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed,
         "fleet notifications are chosen by name, and unknown names are left out");
+  const auto jobs = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"research, Ship_Built\""), effective, false)
+                        ->ui.fleet_notifications;
+  Check(jobs.research && jobs.ship_built && !jobs.building && jobs.Any() && !jobs.AnyShip(),
+        "finished jobs are chosen by name, and do not wake the fleet bar's ship watch");
+  using job_notifications::Done;
+  Check(job_notifications::Wanted(jobs, Done::kResearch) && !job_notifications::Wanted(jobs, Done::kBuilding)
+            && std::string_view(job_notifications::Title(Done::kBuilding)) == "Bau fertig"
+            && std::string_view(job_notifications::Title(Done::kShipBuilt)) == "Schiffsbau fertig"
+            && std::string_view(job_notifications::Body(Done::kResearch)) == "Eine Forschung ist abgeschlossen.",
+        "a finished job's notification has German text");
 }
 
 void ChatHighlight()
@@ -1118,6 +1129,8 @@ void NgoSettingsFile()
   Check(DefenseDay(dated) == "04.12.", "a defense on a date keeps its date");
 
   Check(NotificationList({.repaired = true, .mining_done = true, .destroyed = true}) == "repair, mining_done, destroyed"
+            && NotificationList({.arrived = true, .research = true, .ship_built = true})
+                   == "arrived, research, ship_built"
             && NotificationList({}).empty(),
         "the notifications in the file's order");
   Check(ReminderText({30, 10}) == "30 und 10 Min vorher" && ReminderText({60, 30, 10}) == "60, 30 und 10 Min vorher"

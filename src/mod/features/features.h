@@ -228,6 +228,9 @@ extern const Feature kShopLimits;
 extern const Feature kSkipRevealSequence;
 extern const Feature kArtifactExchange;
 
+// job_notifications.cc
+extern const Feature kJobNotifications;
+
 // toasts.cc
 extern const Feature kToasts;
 #if _WIN32
