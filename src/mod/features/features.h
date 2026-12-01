@@ -234,6 +234,9 @@ extern const Feature kJobNotifications;
 // daily_probe.cc (temporary read test)
 extern const Feature kDailyProbe;
 
+// read_probes.cc (temporary read tests)
+extern const Feature kReadProbes;
+
 // refinery_probe.cc (temporary read test)
 extern const Feature kRefineryProbe;
 
