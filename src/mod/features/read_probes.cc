@@ -219,31 +219,43 @@ il2cpp::Object* ReadProbeTerritoryContainer()
   return ReadProbeRef(service, "_dataContainer");
 }
 
-// The game's BuffService: the StarbaseService's cache, or else the one the territory data holds.
+// The game's BuffService: the StarbaseService's field (a plain reference there, not a CachedService), or else the one
+// the territory data holds.
 il2cpp::Object* ReadProbeBuffService()
 {
-  if (auto* starbase = ReadProbeStarbaseService()) {
-    auto* service = starbase->Field<"_buffServiceCache", ReadProbeCachedService>().service;
-    if (!service)
-      service = starbase->CallOnField<"_buffServiceCache", ReadProbeCachedService, "get_Service", il2cpp::Object*>();
-    if (service)
-      return service;
-  }
+  if (auto* service = ReadProbeRef(ReadProbeStarbaseService(), "_buffServiceCache"))
+    return service;
   return ReadProbeRef(ReadProbeTerritoryContainer(), "_buffService");
+}
+
+// "Type (N items)" for a collection field, the count from the usual .NET and protobuf count fields.
+std::string ReadProbeCollection(il2cpp::Object* collection)
+{
+  if (!collection)
+    return "null";
+  for (const char* name : {"_count", "count", "_size"})
+    if (const auto count = ReadProbeInt(collection, name))
+      return ReadProbeType(collection) + " (" + std::to_string(*count) + " items)";
+  return ReadProbeType(collection);
 }
 
 void ReadProbeBuffs()
 {
-  auto*      service  = ReadProbeBuffService();
-  auto*      response = ReadProbeRef(ReadProbeRef(service, "_dataContainer"), "_globalActiveBuffsResponse");
-  const auto buffs    = ReadProbeRepeated(ReadProbeRef(response, "globalActiveBuffs_"));
-  const auto now      = static_cast<int64_t>(std::time(nullptr));
+  auto* service   = ReadProbeBuffService();
+  auto* container = ReadProbeRef(service, "_dataContainer");
+  auto* response  = ReadProbeRef(container, "_globalActiveBuffsResponse");
+  // Round 2 found the field to be the RepeatedField itself; a response message holding it is read as well.
+  const auto buffs = ReadProbeType(response).find("RepeatedField") != std::string::npos
+                         ? ReadProbeRepeated(response)
+                         : ReadProbeRepeated(ReadProbeRef(response, "globalActiveBuffs_"));
+  const auto now   = static_cast<int64_t>(std::time(nullptr));
 
-  // Only buffs with an end time; the permanent ones (research, buildings) are counted.
+  // Only buffs with an end time; the permanent ones (research, buildings) are counted. An item without activeBuff_
+  // is read as the active buff itself.
   std::string key, lines;
   int32_t     permanent = 0;
   for (auto* buff : buffs) {
-    auto*      active = ReadProbeRef(buff, "activeBuff_");
+    auto*      active = ReadProbeField(buff, "activeBuff_") ? ReadProbeRef(buff, "activeBuff_") : buff;
     const auto expiry = ReadProbeInt(ReadProbeRef(active, "expiryTime_"), "seconds_").value_or(0);
     if (expiry <= 0) {
       ++permanent;
@@ -255,12 +267,16 @@ void ReadProbeBuffs()
              + ReadProbeBuffName(service, id) + ", activator " + ReadProbeNumber(active, "activatorId_")
              + ", left " + ReadProbeLeft(expiry - now);
   }
-  key += ReadProbeType(service) + ReadProbeType(response) + std::to_string(buffs.size());
+  const auto item_type = buffs.empty() ? std::string("none") : ReadProbeType(buffs.front());
+  const auto others    = "current " + ReadProbeCollection(ReadProbeRef(service, "_currentActiveBuffData"))
+                      + ", expiring " + ReadProbeCollection(ReadProbeRef(service, "_expiringBuffs"));
+  key += ReadProbeType(service) + ReadProbeCollection(response) + item_type + others;
   if (key == read_probe_buffs)
     return;
   read_probe_buffs = key;
-  spdlog::info("[BuffProbe] service {}, response {}, {} active buffs, {} without end time; with an end time:{}",
-               ReadProbeType(service), ReadProbeType(response), buffs.size(), permanent,
+  spdlog::info("[BuffProbe] service {}, response {}, items {}, {}; {} active buffs, {} without end time; with an end "
+               "time:{}",
+               ReadProbeType(service), ReadProbeCollection(response), item_type, others, buffs.size(), permanent,
                lines.empty() ? std::string(" none") : lines);
 }
 
