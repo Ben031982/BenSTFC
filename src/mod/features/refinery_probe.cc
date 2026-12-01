@@ -17,14 +17,16 @@
 #include <spdlog/spdlog.h>
 
 #include <chrono>
+#include <cstring>
 #include <string>
 #include <unordered_map>
 #include <utility>
 
 namespace
 {
-// Digit.Prime.Shop.ShopCategory, only for its names in the log.
-using ProbeCategoryClass = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop", "ShopCategory">;
+// Digit.Prime.Shop.ShopCategory: a small struct (one _flagValue field), not an enum. The hooks take it as a full
+// 64-bit register and pass it on unchanged; ProbeCategoryValue keeps only the struct's own bytes for the log.
+using ProbeCategoryClass = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.Prime.Shop", "ShopCategory">;
 // Digit.Prime.Shop.RefineSelection.SelectionHeaderWidget: the header with the game's bulk refine button.
 using ProbeSelectionHeader =
     il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop.RefineSelection", "SelectionHeaderWidget">;
@@ -35,15 +37,31 @@ using ProbeClock = std::chrono::steady_clock;
 bool ProbeIs(Il2CppClass* expected, il2cpp::Object* object)
 { return expected && object && il2cpp_class_is_assignable_from(expected, object->klass); }
 
-// The category's enum name and number, or only the number when the enum class is missing.
-std::string ProbeCategoryName(int32_t value)
+// The size of a ShopCategory value: 4 or 8 bytes, 4 when the class is missing.
+uint32_t ProbeCategorySize()
 {
-  if (auto* klass = ProbeCategoryClass::Raw()) {
-    int64_t raw = value; // Room for a wider enum; the box reads only the enum's own size.
+  static const uint32_t size = [] {
+    uint32_t alignment = 0;
+    auto*    klass     = ProbeCategoryClass::Raw();
+    const auto value   = klass ? il2cpp_class_value_size(klass, &alignment) : 4;
+    return value == 8 ? 8u : 4u;
+  }();
+  return size;
+}
+
+// A register-sized ShopCategory reduced to the struct's own bytes.
+int64_t ProbeCategoryValue(int64_t raw)
+{ return ProbeCategorySize() == 4 ? static_cast<int64_t>(static_cast<int32_t>(raw)) : raw; }
+
+// The category's name from the game's ToString and its number, or only the number.
+std::string ProbeCategoryName(int64_t raw)
+{
+  const auto value = ProbeCategoryValue(raw);
+  if (auto* klass = ProbeCategoryClass::Raw())
     if (auto* boxed = il2cpp_value_box(klass, &raw))
-      if (auto name = il2cpp::ToUtf8(il2cpp::ToString(static_cast<il2cpp::Object*>(boxed))); !name.empty())
+      if (auto name = il2cpp::ToUtf8(il2cpp::ToString(static_cast<il2cpp::Object*>(boxed)));
+          !name.empty() && name.find("ShopCategory") == std::string::npos)
         return name + "(" + std::to_string(value) + ")";
-  }
   return std::to_string(value);
 }
 
@@ -51,8 +69,8 @@ long long ProbeMilliseconds(ProbeClock::time_point since)
 { return std::chrono::duration_cast<std::chrono::milliseconds>(ProbeClock::now() - since).count(); }
 
 // Last logged values per category, so the getters, which the game calls often, log only changes.
-auto& probe_selected = *new std::unordered_map<int32_t, int32_t>;
-auto& probe_ready    = *new std::unordered_map<int32_t, int32_t>;
+auto& probe_selected = *new std::unordered_map<int64_t, int32_t>;
+auto& probe_ready    = *new std::unordered_map<int64_t, int32_t>;
 
 ProbeClock::time_point probe_last_scan{};
 ProbeClock::time_point probe_last_click{};
@@ -63,8 +81,21 @@ bool                   probe_locked   = false;
 
 // --- Which refinery tabs exist, also the ones not opened yet ---
 
-// Reads the refinery tab list from the game's shop manager once a minute at most and asks it for every tab's
-// selection. The counts come through the hook below, so unopened tabs show whether the game already knows them.
+// Calls one of the shop manager's ShopCategory counters through the runtime, which catches managed exceptions. The
+// call goes through the hooked native entry, so the hooks below log the result.
+void ProbeAskCount(il2cpp::Object* manager, const il2cpp::Method& method, int64_t category, bool with_reasons)
+{
+  if (!method.Info())
+    return;
+  Il2CppObject* reasons = nullptr;
+  void*         args[]  = {&category, &reasons, nullptr};
+  if (!with_reasons)
+    args[1] = nullptr;
+  il2cpp::detail::InvokeBoxed(method.Info(), manager, args);
+}
+
+// Reads the refinery tab list from the game's shop manager once a minute at most and asks it, for every tab, how
+// many bundles are selected and how many of them are ready. Unopened tabs show whether the game already knows them.
 void ProbeScanCategories(il2cpp::Object* manager)
 {
   if (probe_scanning || ProbeClock::now() - probe_last_scan < std::chrono::minutes(1))
@@ -72,34 +103,36 @@ void ProbeScanCategories(il2cpp::Object* manager)
   probe_last_scan = ProbeClock::now();
   probe_scanning  = true;
 
-  // The count getter is called the way generated code calls it, through its hooked native entry: the typed Call
-  // rejects the ShopCategory enum.
-  static const il2cpp::Method count_method = ShopSceneManager::Method("GetBulkSelectionBundlesInCategoryCount", 1);
-  using CountFn = int32_t (*)(il2cpp::Object*, int32_t, const MethodInfo*);
-  auto* count_fn = reinterpret_cast<CountFn>(count_method.Pointer());
+  static const il2cpp::Method selected = ShopSceneManager::Method("GetBulkSelectionBundlesInCategoryCount", 1);
+  static const il2cpp::Method ready = ShopSceneManager::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2);
 
   auto*       categories = manager->Call<"get_RefineryShopCategories", il2cpp::Object*()>();
   const auto  type       = categories ? il2cpp::ClassName(categories->klass) : std::string("null");
   std::string names;
   int32_t     count = 0;
-  auto        visit = [&](int32_t value) {
-    names += (count++ ? ", " : "") + ProbeCategoryName(value);
-    // Forget the last value so every tab is logged on each scan.
-    probe_selected.erase(value);
-    if (count_fn)
-      count_fn(manager, value, count_method.Info());
+  auto        visit = [&](int64_t category) {
+    names += (count++ ? ", " : "") + ProbeCategoryName(category);
+    // Forget the last values so every tab is logged on each scan.
+    probe_selected.erase(ProbeCategoryValue(category));
+    probe_ready.erase(ProbeCategoryValue(category));
+    ProbeAskCount(manager, selected, category, false);
+    ProbeAskCount(manager, ready, category, true);
   };
-  // A ShopCategory[] is read directly; a List<ShopCategory> through its backing array and size, since the typed
-  // get_Item rejects the enum too. Anything else is only named in the log.
+  // A ShopCategory[] is read directly; a List<ShopCategory> through its backing array and size. Anything else is
+  // only named in the log.
   auto read_array = [&](il2cpp::Object* array, int32_t size) {
     if (!array || !il2cpp::ClassName(array->klass).ends_with("ShopCategory[]"))
       return;
-    auto* values = reinterpret_cast<il2cpp::Array<int32_t>*>(array);
-    for (int32_t index = 0; index < size && std::cmp_less(index, values->size()); ++index)
-      visit((*values)[static_cast<size_t>(index)]);
+    auto*      bytes  = reinterpret_cast<il2cpp::Array<uint8_t>*>(array);
+    const auto stride = ProbeCategorySize();
+    for (int32_t index = 0; index < size && std::cmp_less(index, bytes->size()); ++index) {
+      int64_t category = 0;
+      std::memcpy(&category, bytes->data() + static_cast<size_t>(index) * stride, stride);
+      visit(category);
+    }
   };
   if (categories && type.ends_with("ShopCategory[]"))
-    read_array(categories, static_cast<int32_t>(reinterpret_cast<il2cpp::Array<int32_t>*>(categories)->size()));
+    read_array(categories, static_cast<int32_t>(reinterpret_cast<il2cpp::Array<uint8_t>*>(categories)->size()));
   else if (categories && type.find("List") != std::string::npos)
     read_array(categories->Field<"_items", il2cpp::Object*>(), categories->Field<"_size", int32_t>());
   spdlog::info("[RefineryProbe] refinery tabs ({}, {}): {}", type, count, names);
@@ -109,12 +142,12 @@ void ProbeScanCategories(il2cpp::Object* manager)
 // --- What the player selected and what is ready ---
 
 int32_t ShopSceneManager_GetBulkSelectionBundlesInCategoryCount_Probe(auto original, il2cpp::Object* _this,
-                                                                      int32_t category)
+                                                                      int64_t category)
 {
   const auto count = original(_this, category);
   if (!ProbeIs(ShopSceneManager::Raw(), _this))
     return count;
-  auto [entry, added] = probe_selected.try_emplace(category, count);
+  auto [entry, added] = probe_selected.try_emplace(ProbeCategoryValue(category), count);
   if (added || entry->second != count) {
     entry->second = count;
     spdlog::info("[RefineryProbe] {}: {} bundles selected", ProbeCategoryName(category), count);
@@ -124,13 +157,13 @@ int32_t ShopSceneManager_GetBulkSelectionBundlesInCategoryCount_Probe(auto origi
 }
 
 int32_t ShopSceneManager_GetBulkSelectionPurchasableBundlesInCategoryCount_Probe(auto original, il2cpp::Object* _this,
-                                                                                 int32_t          category,
+                                                                                 int64_t          category,
                                                                                  il2cpp::Object** reasons)
 {
   const auto count = original(_this, category, reasons);
   if (!ProbeIs(ShopSceneManager::Raw(), _this))
     return count;
-  auto [entry, added] = probe_ready.try_emplace(category, count);
+  auto [entry, added] = probe_ready.try_emplace(ProbeCategoryValue(category), count);
   if (added || entry->second != count) {
     entry->second = count;
     spdlog::info("[RefineryProbe] {}: {} selected bundles ready to refine", ProbeCategoryName(category), count);
@@ -150,12 +183,14 @@ void SelectionHeaderWidget_OnRefineBundlesButtonClicked_Probe(auto original, il2
   original(_this);
 }
 
-void ShopSceneManager_BulkClaimSelectionByCategory_Probe(auto original, il2cpp::Object* _this, int32_t category)
+void ShopSceneManager_BulkClaimSelectionByCategory_Probe(auto original, il2cpp::Object* _this, int64_t category)
 {
   if (!ProbeIs(ShopSceneManager::Raw(), _this)) {
     original(_this, category);
     return;
   }
+  // Before the claim: the selection of every tab, as the game knows it now.
+  ProbeScanCategories(_this);
   if (probe_clicked)
     spdlog::info("[RefineryProbe] claim for {} starts {} ms after the button", ProbeCategoryName(category),
                  ProbeMilliseconds(probe_last_click));
