@@ -1,6 +1,7 @@
 // Temporary read test for the daily goal chests (the milestone row above the daily goals), for a later reminder
 // before the daily reset. Log only, no hooks: once a minute it asks the game's TournamentManager for the daily
-// milestone event and logs its points, reached and claimed chest and time left, only when the chest state changed. The first pass also logs how the manager is reached and the signatures of its daily lookups.
+// milestone event and logs its points, reached and claimed chest and time left, only when the chest state changed.
+// The first pass also logs how the manager is reached and the signatures of its daily lookups.
 // Remove before Release 2.
 
 #include "features/features.h"
@@ -88,9 +89,6 @@ DailyProbeManager* DailyProbeFind()
   return manager;
 }
 
-// The events in the manager's cache: a list read through its indexer, a dictionary through its entries. A dictionary
-// entry with a reference value and a key of at most 8 bytes is {int hash; int next; key; value}: 24 bytes, the value
-// at 16. Freed entries hold a null value.
 // Asks the game itself for the daily milestone event, as the missions screen does:
 // TryGetTournaments(EventCategories[] { Dailymilestone }, out List<ITournament>). EventCategories.Dailymilestone is 1
 // (the enum's second value). The parameters are checked before the call; a managed exception is logged and returns
