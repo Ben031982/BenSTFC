@@ -374,19 +374,19 @@ std::string ReadProbeAssigned(il2cpp::Object* manager)
     if (id == 0)
       continue;
     if (get_territory) {
-      Il2CppObject* territory = nullptr;
-      void*         args[]    = {&id, &territory};
+      il2cpp::Object* territory = nullptr;
+      void*           args[]    = {&id, &territory};
       il2cpp::detail::InvokeBoxed(get_territory, manager, args);
       lines += territory ? ", tier " + ReadProbeNumber(territory, "tier_") + ", takeover periods:"
                                + ReadProbePeriods(territory)
                          : std::string(", no static data");
     }
     if (next_takeover) {
-      Il2CppObject* period = nullptr;
-      uint64_t      when   = 0;
-      void*         args[] = {&id, &period, &when};
-      auto*         result = il2cpp::detail::InvokeBoxed(next_takeover, manager, args);
-      const bool    found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
+      il2cpp::Object* period = nullptr;
+      uint64_t        when   = 0;
+      void*           args[] = {&id, &period, &when};
+      auto*           result = il2cpp::detail::InvokeBoxed(next_takeover, manager, args);
+      const bool      found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
       lines += "\n    next takeover " + (found ? ReadProbeDateTime(when) : std::string("not known"));
       if (period)
         lines += ", weekday " + ReadProbeNumber(period, "weekday_") + ", start hour "
