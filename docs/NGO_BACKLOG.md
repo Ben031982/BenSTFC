@@ -20,7 +20,7 @@ Stand: 30.11.2026
 
 ### Noch umzusetzen
 - [x] **Flottenleiste Stufe 2:** gebaut 30.11., wartet auf Test – Klick auf eine Zeile wählt das Schiff aus wie die Zahlentaste, zweiter Klick springt hin, die Zeile unter der Maus leuchtet auf
-- [x] **Fehlermeldungen im Log:** behoben 30.11., wartet auf Test – GetComponent-Fehler (Spielertitel im Chat auf einer schon gelöschten Chat-Zeile) und fehlende Armada-Stufe (Feld vom Spiel entfernt, jetzt aus dem Ziel-Profil)
+- [x] **Fehlermeldungen im Log:** behoben 30.11. – GetComponent-Fehler (Spielertitel im Chat auf einer schon gelöschten Chat-Zeile) und fehlende Armada-Stufe (Feld vom Spiel entfernt, jetzt aus dem Ziel-Profil). Armada-Stufe am 01.12. im Spiel bestätigt (Kampf-Kurzfassung einer Armada mit 3 Spielern zeigt „(75)“)
 - [x] **Update-Hinweis:** gebaut 30.11., wartet auf Test – Gibt es auf GitHub eine neuere NGO-Version, zeigt die Mod das im Ladebildschirm und im Panel an (nur Hinweis, kein Download)
 - [x] **Bau, Forschung und Schiffsbau fertig:** gebaut 30.11., wartet auf Test – Windows-Meldung beim Abschluss, drei Schalter unter „Benachrichtigungen“; allgemeiner Text ohne Namen
 - [x] **Discord-Material:** Release-Bild, Ausblick-Bild für Release 2, Spieler-Guide Release 1.0 mit Installation (liegt im Release und im ZIP)
@@ -51,7 +51,8 @@ Ziel: Veröffentlichung **Mo 21.12.2026**, Puffer Di 22.12. Version `…-ngo.3`,
 ### Fest eingeplant
 - [ ] **Buff läuft ab** (Aufwand M): Windows-Meldung kurz bevor ein aktiver Buff endet (Abbau, Kampf, Armada). Mockup: Text und Schalter
 - [ ] **Tagesziele-Erinnerung** (S–M): Meldung zum Beispiel 1 Stunde vor dem Tagesreset, wenn noch Tagesziele zum Abholen offen sind. Mockup: Text und Schalter
-- [ ] **Kampf-Statistik** (M–L): Reiter „Heute / Diese Woche“ in der Kampf-Kurzfassung mit Siegen, Niederlagen, Schaden und Beute. Mockup nötig
+- [ ] **Kampf-Statistik** (M–L): Reiter „Heute / Diese Woche“ in der Kampf-Kurzfassung mit Siegen, Niederlagen, Schaden, Beute und eigenen Verlusten. Mockup nötig
+- [ ] **Eigene Verluste in der Kampf-Kurzfassung** (S): Zerstörte eigene Schiffe stehen mit Name in der Kurzfassung (z. B. „Verluste: 1 – KOS'KARII“), wie der Totenkopf im Spiel; zählt auch für die Kampf-Statistik. Wunsch vom Admiral am 01.12. nach einer Armada mit 3 Spielern
 - [ ] **NGO-Vorlage aufräumen** (S): Der Vorlage fehlen 8 Schlüssel aus der englischen Vorlage (`control.macos_navigation_mouse`, `graphics.mirror_space_timer`, `patches.alliancegamesstorehooks`, `shortcuts.reload_settings`, `shortcuts.toggle_borderless`, `shortcuts.toggle_fleet_bar`, `shortcuts.toggle_settings`, `sync.fleets`); `ui.disable_first_popup` liest der Code nicht mehr. Vom Admiral am 01.12. so freigegeben:
   - Rein, mit deutscher Erklärung: `toggle_settings` = ALT-E, `toggle_fleet_bar` = ALT-T, `reload_settings` = Strg+Umschalt+F6 (selten nötig), `toggle_borderless` = F11 (passt zu `borderless_fullscreen = true`)
   - Rein mit Standardwert: `mirror_space_timer = false` (wie `galactic_anomaly_timer`), `alliancegamesstorehooks = true` (Reparatur, wirkt nach Neustart), `macos_navigation_mouse = false` (nur Mac)
