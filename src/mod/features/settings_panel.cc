@@ -1,4 +1,5 @@
-// The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy and system views.
+// The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy, system and station
+// views.
 // Its first tab switches and steps the [ngo] settings, its second edits the territory defenses and, for the admiral
 // and a commodore, posts the alliance announcement, its third takes the next.spocks.club sync token. Every change
 // rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
@@ -8,6 +9,7 @@
 #include "features/announcements.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
+#include "features/overlay_host.h"
 #include "features/update_check.h"
 #include "file.h"
 #include "shortcuts.h"
@@ -922,20 +924,17 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 }
 
 // The panel on the HUD's canvas, in the HUD's font; null while the HUD's font is not up yet.
-unity::RectTransform* SettingsPanel(HudNavigationViewController* nav, unity::Transform* parent)
+unity::RectTransform* SettingsPanel(const overlay_host::Host& host)
 {
-  auto* panel = settings_panel.Get<unity::RectTransform>();
+  auto* parent = host.parent;
+  auto* panel  = settings_panel.Get<unity::RectTransform>();
   if (unity::Alive(panel) && panel->parent() == parent)
     return panel;
   if (unity::Alive(panel))
     if (auto* object = panel->gameObject())
       unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(object);
 
-  auto* helper = nav->factionInformationHelper();
-  auto* name   = il2cpp::At(helper ? helper->systemName() : nullptr, 0);
-  auto* object = unity::Alive(name) ? name->gameObject() : nullptr;
-  auto* source = object ? object->GetComponent<unity::TextMeshProUGUI>() : nullptr;
-  auto* font   = source ? source->font() : nullptr;
+  auto* font = overlay_host::Font(host);
   if (!font)
     return nullptr;
   settings_font = il2cpp::GcHandle::Strong(font);
@@ -991,19 +990,15 @@ void SettingsPanelFrame()
     return;
   }
 
-  const auto section = Hub::CurrentSection();
-  auto*      nav     = section == SectionID::Navigation_System || section == SectionID::Navigation_Galaxy
-                           ? ScreenManager::View<HudNavigationViewController>()
-                           : nullptr;
-  auto*      parent  = nav ? unity::CanvasRoot(nav->transform()) : nullptr;
-  if (!parent) {
-    spdlog::info("[Settings] the panel opens in the galaxy and system views only");
+  const auto host = overlay_host::Find();
+  if (!host.parent) {
+    spdlog::info("[Settings] the panel opens in the galaxy, system and station views only");
     settings_open = false;
     CommitFocusedName();
     HideSettings();
     return;
   }
-  auto* panel = SettingsPanel(nav, parent);
+  auto* panel = SettingsPanel(host);
   if (!panel)
     return;
 

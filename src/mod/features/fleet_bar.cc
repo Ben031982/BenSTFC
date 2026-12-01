@@ -1,6 +1,6 @@
-// [ui] fleet_bar: a compact list of the fleet bar's ships, with status and remaining time, at the side of the system
-// and galaxy views. A click on a line selects that ship as its number key does, a second click flies the camera to
-// it, and the line under the mouse lights up. [shortcuts] toggle_fleet_bar hides and shows it. [ui] fleet_notifications sends a Windows
+// [ui] fleet_bar: a compact list of the fleet bar's ships, with status and remaining time, at the side of the system,
+// galaxy and station views. A click on a line selects that ship as its number key does, a second click flies the
+// camera to it, and the line under the mouse lights up. [shortcuts] toggle_fleet_bar hides and shows it. [ui] fleet_notifications sends a Windows
 // notification when one of those ships finishes a repair, arrives, fills its cargo hold, stops mining or is
 // destroyed. It only reads what the fleet bar already holds; all Unity work runs on the frame tick, and there are no
 // detours of its own.
@@ -8,6 +8,7 @@
 #include "config.h"
 #include "features/features.h"
 #include "features/fleet_bar.h"
+#include "features/overlay_host.h"
 #include "shortcuts.h"
 
 #include "game/app.h"
@@ -194,14 +195,25 @@ unity::Sprite* FleetBarSprite(HudNavigationViewController* nav)
   return sprite ? sprite : image->sprite();
 }
 
-// Builds the panel in the HUD's own font. Null while the HUD's font is not up yet; the next tick tries again.
-unity::TMP_Text* CreateFleetBar(HudNavigationViewController* nav, unity::Transform* parent)
+// The rounded background from the navigation HUD, remembered for the station views, which have none. Null leaves a
+// plain rectangle.
+unity::Sprite* FleetBarBackground(HudNavigationViewController* nav)
 {
-  auto* helper = nav->factionInformationHelper();
-  auto* name   = il2cpp::At(helper ? helper->systemName() : nullptr, 0);
-  auto* object = unity::Alive(name) ? name->gameObject() : nullptr;
-  auto* source = object ? object->GetComponent<unity::TextMeshProUGUI>() : nullptr;
-  auto* font   = source ? source->font() : nullptr;
+  static auto& remembered = *new il2cpp::GcHandle;
+  if (auto* sprite = nav ? FleetBarSprite(nav) : nullptr) {
+    if (remembered.Get<unity::Sprite>() != sprite)
+      remembered = il2cpp::GcHandle::Strong(sprite);
+    return sprite;
+  }
+  auto* sprite = remembered.Get<unity::Sprite>();
+  return unity::Alive(sprite) ? sprite : nullptr;
+}
+
+// Builds the panel in the HUD's own font. Null while the HUD's font is not up yet; the next tick tries again.
+unity::TMP_Text* CreateFleetBar(const overlay_host::Host& host)
+{
+  auto* parent = host.parent;
+  auto* font   = overlay_host::Font(host);
   if (!font)
     return nullptr;
 
@@ -213,7 +225,7 @@ unity::TMP_Text* CreateFleetBar(HudNavigationViewController* nav, unity::Transfo
     image->SetColor({0.04f, 0.07f, 0.12f, 0.78f});
     // A click on the panel's edge does not reach the space view either.
     image->SetRaycastTarget(true);
-    if (auto* sprite = FleetBarSprite(nav); sprite && sprite->pixelsPerUnit() > 0) {
+    if (auto* sprite = FleetBarBackground(host.nav); sprite && sprite->pixelsPerUnit() > 0) {
       image->SetSprite(sprite);
       image->SetType(unity::Image::Type::Sliced);
       image->SetPixelsPerUnitMultiplier(100 / sprite->pixelsPerUnit());
@@ -389,12 +401,8 @@ void FleetBarFrame()
   static Throttle throttle(std::chrono::milliseconds(500));
   if (!throttle.Due())
     return;
-  const auto section = Hub::CurrentSection();
-  auto*      nav     = config.ui.fleet_bar && !fleet_bar_hidden
-                          && (section == SectionID::Navigation_System || section == SectionID::Navigation_Galaxy)
-                              ? ScreenManager::View<HudNavigationViewController>()
-                              : nullptr;
-  auto*      parent  = nav ? unity::CanvasRoot(nav->transform()) : nullptr;
+  const auto host   = config.ui.fleet_bar && !fleet_bar_hidden ? overlay_host::Find() : overlay_host::Host{};
+  auto*      parent = host.parent;
 #if _WIN32
   const bool notify = config.ui.fleet_notifications.AnyShip();
 #else
@@ -422,7 +430,7 @@ void FleetBarFrame()
   }
   if (rows.empty())
     return;
-  if (!label && !(label = CreateFleetBar(nav, parent)))
+  if (!label && !(label = CreateFleetBar(host)))
     return;
   panel = fleet_bar_panel.Get<unity::RectTransform>();
 
