@@ -434,9 +434,11 @@ void WriteSyncToken(const std::string& token)
   } catch (const std::exception&) {
   }
   if (!fits) {
-    spdlog::warn("[Settings] could not place the sync token in [{}]; leaving the settings file as it is", section);
-    SetSettingsStatus("Ließ sich nicht eintragen – bitte in der Datei unter [" + section + "]",
-                      std::chrono::seconds(10));
+    const auto problem = ngo_settings::DiagnoseToken(text, written, section);
+    spdlog::warn("[Settings] could not place the sync token in [{}]: {}; leaving the settings file as it is", section,
+                 problem.log);
+    spdlog::info("[Settings] sync layout: {}", ngo_settings::SyncLayout(text));
+    SetSettingsStatus(problem.status, std::chrono::seconds(10));
     return;
   }
   if (!ReplaceSettingsFile(written)) {

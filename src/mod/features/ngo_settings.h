@@ -407,6 +407,77 @@ inline SpocksTarget FindSpocksTarget(const toml::table& file)
   return found;
 }
 
+// The [sync] layout of a settings file for the log: how often [sync] and [sync.targets] head a section, the names of
+// the target sections, and whether targets are set as keys (an inline table or dotted keys), which the panel cannot
+// add a section to. Only names, never values, so no token reaches the log.
+inline std::string SyncLayout(std::string_view text)
+{
+  using namespace detail;
+  int32_t          sync_headers = 0, targets_headers = 0;
+  bool             keyed = false;
+  std::string      names;
+  std::string_view current;
+  bool             in_root = true;
+  Scan             scan;
+  const auto       split = Split(text);
+  for (const auto line : split.lines) {
+    const bool top = !scan.Open();
+    ScanLine(line, scan);
+    if (!top)
+      continue;
+    if (const auto name = Header(line)) {
+      current = *name;
+      in_root = false;
+      sync_headers += current == "sync";
+      targets_headers += current == "sync.targets";
+      if (current.starts_with("sync.targets.")) {
+        auto target = current.substr(13);
+        names += (names.empty() ? "" : ", ") + std::string(target.substr(0, 40));
+      }
+      continue;
+    }
+    if (!ValueLine(line))
+      continue;
+    const auto value = Trim(line);
+    if ((in_root && (KeyLine(value, "sync") || value.starts_with("sync.")))
+        || (!in_root && current == "sync" && (KeyLine(value, "targets") || value.starts_with("targets.")))
+        || (!in_root && current == "sync.targets"))
+      keyed = true;
+  }
+  return "[sync] " + std::to_string(sync_headers) + ", [sync.targets] " + std::to_string(targets_headers)
+         + ", target sections: "
+         + (names.empty() ? std::string("none") : names) + "; targets as keys: " + (keyed ? "yes" : "no");
+}
+
+// Why the panel could not place the sync token: `log` in English for the log, `status` in German for the panel.
+// Neither holds the token.
+struct TokenProblem {
+  std::string log;
+  std::string status;
+};
+
+// Why `written`, the settings text `before` with the token set in [section], does not hold `token` there: `before`
+// already does not parse, the edit breaks the file, or the token ends up elsewhere.
+inline TokenProblem DiagnoseToken(std::string_view before, std::string_view written, std::string_view section)
+{
+  const auto at = [](const toml::parse_error& error) { return std::to_string(error.source().begin.line); };
+  try {
+    (void)toml::parse(before);
+  } catch (const toml::parse_error& error) {
+    return {"the settings file does not parse at line " + at(error) + ", column "
+                + std::to_string(error.source().begin.column) + ", before the edit",
+            "Einstellungsdatei hat einen Fehler in Zeile " + at(error) + " – bitte dort prüfen"};
+  }
+  const auto manual = "Token bitte von Hand unter [" + std::string(section) + "] eintragen";
+  try {
+    (void)toml::parse(written);
+  } catch (const toml::parse_error& error) {
+    return {"the edit would break the file at line " + at(error) + "; the [sync] layout is one the panel cannot edit",
+            "[sync] ist anders aufgebaut – " + manual};
+  }
+  return {"the token did not land in [" + std::string(section) + "]", "Token landete woanders – " + manual};
+}
+
 // Pasted text that can be a sync token: printable, without spaces or quotes, of a sensible length.
 inline bool PlausibleToken(std::string_view token)
 {

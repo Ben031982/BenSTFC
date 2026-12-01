@@ -1173,6 +1173,36 @@ void SyncTokenSettings()
   Check(PlausibleToken("made-up-token-1234") && !PlausibleToken("short") && !PlausibleToken("two words here")
             && !PlausibleToken("quote\"inside-token") && !PlausibleToken(std::string(300, 'a')),
         "only pasted text that can be a token is saved");
+
+  // Why a token could not be placed, for the log and the panel; never with the token.
+  const std::string section = "sync.targets.nextspocksclub";
+  const auto        place   = [&](std::string_view before) {
+    return SetValue(before, section, "token", Quoted("made-up-token-1234"));
+  };
+  const auto clean = [](const TokenProblem& problem) {
+    return problem.log.find("made-up") == std::string::npos && problem.status.find("made-up") == std::string::npos;
+  };
+  const std::string broken     = "[ngo]\nfleet_bar = tru\n";
+  const auto        broken_why = DiagnoseToken(broken, place(broken), section);
+  Check(broken_why.log.starts_with("the settings file does not parse at line 2,")
+            && broken_why.status.starts_with("Einstellungsdatei hat einen Fehler in Zeile 2 ") && clean(broken_why),
+        "a file that does not parse before the edit names its line");
+  const std::string inline_targets = "[sync]\ntargets = { other = { url = \"https://example.com/\" } }\n";
+  const auto        inline_why     = DiagnoseToken(inline_targets, place(inline_targets), section);
+  Check(inline_why.log.starts_with("the edit would break the file at line ")
+            && inline_why.status.starts_with("[sync] ist anders aufgebaut") && clean(inline_why),
+        "inline targets the panel cannot add a section to are named");
+  const auto elsewhere = DiagnoseToken("[ngo]\n", "[ngo]\n", section);
+  Check(elsewhere.log == "the token did not land in [sync.targets.nextspocksclub]" && clean(elsewhere),
+        "a token that ends up elsewhere is named");
+
+  Check(SyncLayout(inline_targets) == "[sync] 1, [sync.targets] 0, target sections: none; targets as keys: yes",
+        "the layout shows inline targets");
+  const auto layout = SyncLayout("[sync.targets.nextspocksclub]\ntoken = \"made-up-token-1234\"\n"
+                                 "[sync.targets.spocksclub-next] # own\ntoken = \"\"\n[ngo]\nfleet_bar = true\n");
+  Check(layout == "[sync] 0, [sync.targets] 0, target sections: nextspocksclub, spocksclub-next; targets as keys: no",
+        "the layout names the target sections");
+  Check(layout.find("made-up") == std::string::npos, "the layout holds no token");
 }
 
 // The settings file a new NGO player starts from: read without warnings, with the alliance's defaults.
