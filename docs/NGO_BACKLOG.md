@@ -54,6 +54,8 @@ Ziel: Veröffentlichung **Mo 21.12.2026**, Puffer Di 22.12. Version `…-ngo.3`,
 - [ ] **Kampf-Statistik** (M–L): Reiter „Heute / Diese Woche“ in der Kampf-Kurzfassung mit Siegen, Niederlagen, Schaden und Beute. Mockup nötig
 - [ ] **NGO-Vorlage aufräumen** (S): Der Vorlage fehlen 8 Schlüssel aus der englischen Vorlage (`control.macos_navigation_mouse`, `graphics.mirror_space_timer`, `patches.alliancegamesstorehooks`, `shortcuts.reload_settings`, `shortcuts.toggle_borderless`, `shortcuts.toggle_fleet_bar`, `shortcuts.toggle_settings`, `sync.fleets`); `ui.disable_first_popup` liest der Code nicht mehr. Erst nach Prüfung durch den Admiral
 - [ ] **Eigene Einstellungsdatei aufräumen** (S, nur lokal beim Admiral, nicht im Repo): veraltete Einträge entfernen, `spocksclub-next` auf den Standardnamen umstellen
+- [ ] **Verteidigungszeiten in der NGO-Vorlage korrigieren** (S): Die Zeiten in Release 1 sind vertippt. Wer schon installiert hat, korrigiert selbst per ALT-E (Reiter Allianz); die Vorlage bekommt die richtigen Zeiten vom Admiral für neue Spieler
+- [ ] **ALT-E und ALT-T auch in der Stationsansicht** (S–M, erst prüfen): Heute erscheinen Panel und Flottenleiste nur in System- und Galaxie-Ansicht; auf der Station passiert für den Spieler nichts (Rückmeldung eines Members am 01.12.). Prüfen, ob beides auch auf der Station angezeigt werden kann; sonst ein kurzer Hinweistext auf dem Bildschirm („in System- oder Galaxie-Ansicht wechseln“). Mockup vor dem Bau
 - [ ] **Guide 2.0, Release-Text, Discord-Bilder** (M): dabei „Auftrags-Restzeiten“ aus Ausblick-Bild, discord.png, Feature-Bild, Guide und „Als Nächstes“ im Release-Text entfernen
 
 ### Kandidaten – Entscheidung Mo 07.12.
