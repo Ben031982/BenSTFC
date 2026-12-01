@@ -387,6 +387,11 @@ public:
     std::vector<int> notify_banner_types;
     // Minutes before each of [graphics] loader_defenses to send a Windows notification.
     std::vector<int32_t> defense_reminders;
+    // Countdown, reminders and the loading tip also take the alliance's zone territories and their takeovers from
+    // the game; [graphics] loader_defenses on the same day and time give them their names.
+    bool defenses_from_game = true;
+    // Minutes before the station's peace shield ends to send a Windows notification; empty for none.
+    std::vector<int32_t> shield_reminders{30, 5};
     // The ships 1 to 8 with status and remaining time at the side of the system and galaxy views.
     bool         fleet_bar         = true;
     FleetBarSide fleet_bar_side    = FleetBarSide::kLeft;

@@ -10,6 +10,7 @@
 #include "features/features.h"
 #include "features/ngo_settings.h"
 #include "features/overlay_host.h"
+#include "features/territory_schedule.h"
 #include "features/update_check.h"
 #include "file.h"
 #include "shortcuts.h"
@@ -52,6 +53,9 @@ enum class SettingKind : uint8_t {
   kNumber,
   kSide,
   kNotification,
+  // The peace shield reminder: on or off, and which lead times.
+  kShieldSwitch,
+  kShieldChoice,
 };
 
 struct SettingItem {
@@ -114,6 +118,10 @@ const SettingItem kSettingItems[] = {
      false, nullptr, &FleetNotifications::research},
     {true, "Benachrichtigungen", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
      false, nullptr, &FleetNotifications::ship_built},
+    {true, "Benachrichtigungen", "Friedensschild läuft ab", "shield_reminders", SettingKind::kShieldSwitch, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.shield_reminders.empty() ? 0.0 : 1.0; }},
+    {true, "Benachrichtigungen", "Friedensschild erinnern", "shield_reminders", SettingKind::kShieldChoice, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(territory_schedule::ShieldChoice(c.ui.shield_reminders)); }},
     {true, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace", SettingKind::kBool, 0, 0,
      0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
     {true, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share", SettingKind::kNumber, 0.1, 0, 1, 1,
@@ -148,6 +156,8 @@ enum class SettingsAction : uint8_t {
   kSaveToken,
   kRemoveToken,
   kOpenRelease,
+  kGameDefenses,
+  kNameGame,
 };
 
 struct SettingsControl {
@@ -477,6 +487,22 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
     WriteSetting(item.key, ngo_settings::TomlNumber(value, item.decimals), what);
     break;
   }
+  case SettingKind::kShieldSwitch: {
+    // Off keeps an empty list; on starts from 30 and 5 minutes.
+    const auto minutes = config.ui.shield_reminders.empty() ? territory_schedule::ShieldChoices()[2]
+                                                            : std::vector<int32_t>{};
+    WriteSetting(item.key, ngo_settings::Quoted(territory_schedule::ReminderSetting(minutes)),
+                 what + (minutes.empty() ? " aus" : " an"));
+    break;
+  }
+  case SettingKind::kShieldChoice: {
+    if (action != SettingsAction::kStep || config.ui.shield_reminders.empty())
+      break;
+    const auto minutes = territory_schedule::StepShieldChoice(config.ui.shield_reminders, direction);
+    WriteSetting(item.key, ngo_settings::Quoted(territory_schedule::ReminderSetting(minutes)),
+                 what + " " + territory_schedule::ShieldLeadText(minutes));
+    break;
+  }
   }
 }
 
@@ -623,6 +649,21 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kOpenRelease:
     OpenReleasePage();
     break;
+  case SettingsAction::kGameDefenses:
+    WriteSetting("defenses_from_game", Config::Get().ui.defenses_from_game ? "false" : "true",
+                 Config::Get().ui.defenses_from_game ? "Zeiten aus dem Spiel aus" : "Zeiten aus dem Spiel an");
+    break;
+  case SettingsAction::kNameGame: {
+    // A game territory without a name gets an own defense on its day and time, whose name the player then types.
+    const auto entries = DefenseEntries();
+    if (row < entries.size() && entries[row].from_game && entries[row].own_row < 0) {
+      const auto& game = entries[row].defense;
+      defenses.push_back(
+          {.system = "Neues System", .hour = game.hour, .minute = game.minute, .weekday = game.weekday});
+      WriteDefenses(defenses, "Namen für das Gebiet am " + ngo_settings::DefenseTime(game) + " bitte eintragen");
+    }
+    break;
+  }
   }
 }
 
@@ -674,8 +715,17 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
       const double value = SettingValue(item, config);
       const float  top   = y + 2;
       switch (item.kind) {
+      case SettingKind::kShieldChoice: {
+        const bool on = !config.ui.shield_reminders.empty();
+        b.Button(end - 186, top, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, -1, on);
+        b.Text(end - 158, top, 130, 26, territory_schedule::ShieldLeadText(config.ui.shield_reminders), kSettingsText,
+               SettingsFaded(kSettingsWhite, on), true);
+        b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
+        break;
+      }
       case SettingKind::kBool:
       case SettingKind::kNotification:
+      case SettingKind::kShieldSwitch:
         b.Button(end - 70, top, 70, 26, value != 0 ? "An" : "Aus", value != 0 ? kSettingsOn : kSettingsOff,
                  value != 0 ? kSettingsGreen : kSettingsGrey, SettingsAction::kToggle, index);
         break;
@@ -780,18 +830,70 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
   b.Text(x, y, width, 28, "Gebietsverteidigungen (jede Woche)", kSettingsText, kSettingsGrey);
   b.Box(x, y + 30, width, 1, kSettingsLine);
   y += kSettingsHeader;
+
+  // The territories from the game: on or off, and when they were read.
+  const bool from_game = config.ui.defenses_from_game;
+  b.Text(x, y, width - 100, kSettingsRow - 4, "Zeiten aus dem Spiel übernehmen", kSettingsText, kSettingsWhite);
+  b.Button(x + width - 70, y + 2, 70, 26, from_game ? "An" : "Aus", from_game ? kSettingsOn : kSettingsOff,
+           from_game ? kSettingsGreen : kSettingsGrey, SettingsAction::kGameDefenses);
+  y += kSettingsRow;
+  const auto entries = DefenseEntries();
+  if (from_game) {
+    const auto read  = GameTerritoriesReadAt();
+    const auto zones = std::ranges::count_if(entries, [](const auto& entry) { return entry.from_game; });
+    b.Text(x, y, width, 22,
+           read ? "Stand: " + SettingsClock(static_cast<int64_t>(read)) + " aus dem Spiel gelesen · "
+                      + std::to_string(zones) + (zones == 1 ? " Zone" : " Zonen")
+                : std::string("Wird nach dem Einloggen aus dem Spiel gelesen (einmal pro Minute)"),
+           kSettingsText * 0.8f, kSettingsGrey);
+    y += 30;
+  }
+
   const float day_x  = x + width - 400;
   const float time_x = x + width - 220;
+  const float name_w = day_x - x - 40;
   b.Text(x, y, 200, 22, "System", kSettingsText * 0.85f, kSettingsGrey);
   b.Text(day_x, y, 120, 22, "Tag", kSettingsText * 0.85f, kSettingsGrey);
   b.Text(time_x, y, 120, 22, "Uhrzeit", kSettingsText * 0.85f, kSettingsGrey);
   y += 26;
-  settings_names.clear();
   const auto& defenses = config.graphics.loader_defenses;
-  for (int32_t row = 0; row < static_cast<int32_t>(defenses.size()); ++row) {
-    const auto& defense = defenses[static_cast<size_t>(row)];
-    auto*       name    = b.Input(x, y, day_x - x - 40, 28, defense.system, 40, true);
-    settings_names.push_back(il2cpp::GcHandle::Strong(name));
+  settings_names.clear();
+  settings_names.resize(defenses.size());
+  const auto now = std::time(nullptr);
+  for (size_t index = 0; index < entries.size(); ++index) {
+    const auto& entry = entries[index];
+    if (!entry.from_game)
+      continue;
+    // A game territory: its name from an own defense on the same day and time, which stays editable here; its day
+    // and time come from the game.
+    const auto& game = entry.defense;
+    if (entry.own_row >= 0) {
+      auto* name = b.Input(x, y, 250, 28, game.system, 40, true);
+      settings_names[static_cast<size_t>(entry.own_row)] = il2cpp::GcHandle::Strong(name);
+    } else {
+      b.Text(x, y + 1, 130, 26, std::string(territory_schedule::kUnnamed), kSettingsText, kSettingsGrey);
+      b.Button(x + 130, y + 1, 120, 26, "Name geben", kSettingsButton, kSettingsWhite, SettingsAction::kNameGame,
+               static_cast<int32_t>(index));
+    }
+    const auto start = defense_schedule::DefenseStart(game, now);
+    b.Text(x + 262, y + 1, name_w - 262, 26,
+           "Stufe " + std::to_string(game.level) + " · "
+               + (start <= now ? std::string("läuft gerade") : defense_schedule::Countdown(start - now)),
+           kSettingsText * 0.85f, kSettingsGrey);
+    b.Text(day_x + 28, y + 1, 70, 26, ngo_settings::DefenseDay(game), kSettingsText, kSettingsWhite, true);
+    b.Text(time_x + 28, y + 1, 70, 26, ngo_settings::TwoDigits(game.hour) + ":" + ngo_settings::TwoDigits(game.minute),
+           kSettingsText, kSettingsWhite, true);
+    b.Box(x + width - 90, y + 4, 90, 20, kSettingsOn);
+    b.Text(x + width - 90, y + 4, 90, 20, "aus dem Spiel", kSettingsText * 0.7f, kSettingsGreen, true);
+    y += 36;
+  }
+  for (const auto& entry : entries) {
+    if (entry.from_game)
+      continue;
+    const int32_t row     = entry.own_row;
+    const auto&   defense = defenses[static_cast<size_t>(row)];
+    auto*         name    = b.Input(x, y, name_w, 28, defense.system, 40, true);
+    settings_names[static_cast<size_t>(row)] = il2cpp::GcHandle::Strong(name);
     const bool weekly = defense.weekday >= 0;
     b.Button(day_x, y + 1, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kDay, row, -1, weekly);
     b.Text(day_x + 28, y + 1, 70, 26, ngo_settings::DefenseDay(defense), kSettingsText, kSettingsWhite, true);
@@ -803,7 +905,7 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
     b.Button(x + width - 28, y + 1, 28, 26, "X", kSettingsRedBox, kSettingsRed, SettingsAction::kDelete, row);
     y += 36;
   }
-  if (defenses.empty()) {
+  if (entries.empty()) {
     b.Text(x, y, width, 26, "Noch keine eingetragen", kSettingsText, kSettingsGrey);
     y += 32;
   }
@@ -813,6 +915,13 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
          "Namen anklicken zum Ändern · Uhrzeit in 30-Minuten-Schritten · gilt sofort für Timer, Erinnerungen und "
          "Ladebildschirm",
          kSettingsText * 0.75f, kSettingsGrey);
+  if (from_game) {
+    y += 34;
+    b.Text(x, y, width, 22,
+           "Gebiete aus dem Spiel kommen und gehen von selbst · ihr Name gilt über Tag und Uhrzeit · eigene Einträge "
+           "bleiben wie bisher",
+           kSettingsText * 0.75f, kSettingsGrey);
+  }
   return y + 40;
 }
 

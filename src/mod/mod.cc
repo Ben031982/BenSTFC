@@ -188,6 +188,8 @@ constexpr const Feature* kFeatures[] = {
     &kToasts,
     // job_notifications.cc
     &kJobNotifications,
+    // game_defenses.cc
+    &kGameDefenses,
     // daily_probe.cc (temporary read test)
     &kDailyProbe,
     // read_probes.cc (temporary read tests)

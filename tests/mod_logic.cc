@@ -2,6 +2,7 @@
 #include "config.h"
 #include "features/chat_startup.h"
 #include "features/defense_schedule.h"
+#include "features/territory_schedule.h"
 #include "features/mouse_navigation.h"
 #include "features/notification_audio.h"
 #include "features/ship_shortcut_hint.h"
@@ -26,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -510,6 +512,72 @@ loader_defenses = [
   Check(reminders->ui.defense_reminders == std::vector<int32_t>{30, 10}, "reminder minutes are sorted and checked");
   Check(effective["ngo"]["defense_reminders"].value<std::string>() == "30, 10", "the vars file lists the reminders");
   Check(Config::Parse(toml::table{}, effective, false)->ui.defense_reminders.empty(), "reminders are off by default");
+}
+
+// [ngo] defenses_from_game and shield_reminders: the game's territories merged with the own defenses, and the peace
+// shield reminder choices.
+void TerritorySchedule()
+{
+  using territory_schedule::GameTerritory;
+  // Takeovers from local times, so the checks hold in any time zone. 04.12.2026 is a Friday, 06.12. a Sunday.
+  const auto at = [](int32_t day, int32_t hour) {
+    std::tm local{};
+    local.tm_year  = 2026 - 1900;
+    local.tm_mon   = 11;
+    local.tm_mday  = day;
+    local.tm_hour  = hour;
+    local.tm_isdst = -1;
+    return static_cast<int64_t>(std::mktime(&local));
+  };
+  const std::vector<GameTerritory> game{
+      {.id = 1, .tier = 4, .next_takeover = at(6, 19)},
+      {.id = 2, .tier = 1, .next_takeover = at(4, 15)},
+      {.id = 3, .tier = 2, .next_takeover = 0},
+  };
+  const std::vector<LoaderDefense> own{
+      {.system = "Tazolka", .hour = 18, .minute = 0, .weekday = 5},
+      {.system = "Qoda", .hour = 19, .minute = 0, .weekday = 0},
+      {.system = "Armada", .hour = 20, .minute = 0, .weekday = 3},
+  };
+  const auto merged = territory_schedule::Merge(game, own);
+  Check(merged.size() == 4, "game territories with a takeover come first, then the own defenses that name none");
+  Check(merged.size() == 4 && merged[0].from_game && merged[0].defense.system == "Gebiet"
+            && merged[0].defense.weekday == 5 && merged[0].defense.hour == 15 && merged[0].defense.level == 1
+            && merged[0].own_row == -1,
+        "an unnamed territory is listed weekly at its local takeover time, with its tier");
+  Check(merged.size() == 4 && merged[1].from_game && merged[1].defense.system == "Qoda"
+            && merged[1].defense.weekday == 0 && merged[1].defense.level == 4 && merged[1].own_row == 1,
+        "an own defense on the same day and time names the territory");
+  Check(merged.size() == 4 && !merged[2].from_game && merged[2].defense.system == "Tazolka" && merged[2].own_row == 0
+            && !merged[3].from_game && merged[3].own_row == 2,
+        "own defenses that name no territory stay, with their rows");
+  Check(territory_schedule::Defenses(merged).size() == 4, "the merged list feeds the timer and reminders");
+  const auto own_only = territory_schedule::Merge({}, own);
+  Check(own_only.size() == 3 && !own_only[0].from_game && own_only[1].own_row == 1,
+        "without game territories the own defenses stay as they are");
+
+  using territory_schedule::StepShieldChoice;
+  Check(territory_schedule::ShieldChoice({30, 5}) == 2 && territory_schedule::ShieldChoice({15}) == -1,
+        "the shield reminder choices are found");
+  Check(StepShieldChoice({30, 5}, 1) == std::vector<int32_t>{60, 10} && StepShieldChoice({60, 10}, 1)
+            == std::vector<int32_t>{5} && StepShieldChoice({5}, -1) == std::vector<int32_t>{60, 10},
+        "the arrows step through the choices and wrap around");
+  Check(StepShieldChoice({15}, 1) == std::vector<int32_t>{30, 5}, "a hand-written list steps to the default");
+  Check(territory_schedule::ShieldLeadText({30, 5}) == "30 und 5 Min." && territory_schedule::ShieldLeadText({}) == "aus",
+        "the panel names the choice");
+  Check(territory_schedule::ReminderSetting({30, 5}) == "30, 5", "the setting is written as a comma list");
+  Check(territory_schedule::ShieldTitle(30 * 60) == "Friedensschild endet in 30 Min", "the notification counts down");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.defenses_from_game && defaults->ui.shield_reminders == std::vector<int32_t>{30, 5},
+        "game defenses and the shield reminder are on by default");
+  Check(effective["ngo"]["shield_reminders"].value<std::string>() == "30, 5"
+            && effective["ngo"]["defenses_from_game"].value<bool>() == true,
+        "the vars file records them under [ngo]");
+  const auto off = Config::Parse(toml::parse("[ngo]\nshield_reminders = \"\"\ndefenses_from_game = false"), effective,
+                                 false);
+  Check(off->ui.shield_reminders.empty() && !off->ui.defenses_from_game, "both can be switched off");
 }
 
 void FleetBar()
@@ -1522,6 +1590,7 @@ int main()
   NotificationAudio();
   DailyFactionSettings();
   DefenseSchedule();
+  TerritorySchedule();
   FleetBar();
   ChatHighlight();
   NgoSection();

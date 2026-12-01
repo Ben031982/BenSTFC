@@ -7,10 +7,16 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <optional>
 #include <string>
+#include <vector>
 
 struct ChatMessage;
+namespace territory_schedule
+{
+struct Entry;
+}
 namespace announcements
 {
 struct Announcement;
@@ -230,6 +236,16 @@ extern const Feature kArtifactExchange;
 
 // job_notifications.cc
 extern const Feature kJobNotifications;
+
+// game_defenses.cc
+extern const Feature kGameDefenses;
+// The territory defenses the timer, reminders and loading tip use: [graphics] loader_defenses, and with [ngo]
+// defenses_from_game the alliance's zone territories from the game, named by own defenses on the same day and time.
+std::vector<LoaderDefense> ActiveDefenses();
+// The same for the settings panel, saying which came from the game.
+std::vector<territory_schedule::Entry> DefenseEntries();
+// When the game's territories were last read; 0 before the first read or with defenses_from_game off.
+std::time_t GameTerritoriesReadAt();
 
 // daily_probe.cc (temporary read test)
 extern const Feature kDailyProbe;

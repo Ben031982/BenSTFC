@@ -158,6 +158,8 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"graphics", "galaxy_zoom"},
     {"graphics", "galaxy_zoom_speed"},
     {"ui", "defense_reminders"},
+    {"ui", "defenses_from_game"},
+    {"ui", "shield_reminders"},
     {"ui", "fleet_bar"},
     {"ui", "fleet_bar_side"},
     {"ui", "fleet_bar_compact"},
@@ -382,19 +384,19 @@ std::vector<LoaderDefense> ReadLoaderDefenses(Reader& reader)
   return defenses;
 }
 
-// [ui] defense_reminders: a comma list of minutes from 1 to a day, largest first in the vars file. Blank means none.
-std::vector<int32_t> ReadDefenseReminders(Reader& reader)
+// [ui] defense_reminders and shield_reminders: a comma list of minutes from 1 to a day, largest first in the vars
+// file. Blank means none; a missing setting means `fallback`.
+std::vector<int32_t> ReadReminderMinutes(Reader& reader, std::string_view key, const std::string& fallback)
 {
   std::vector<int32_t> minutes;
-  for (const auto& token : StrSplit(reader.Get<std::string>("ui", "defense_reminders", ""), ',')) {
+  for (const auto& token : StrSplit(reader.Get<std::string>("ui", key, fallback), ',')) {
     const auto text = StripAsciiWhitespace(token);
     if (text.empty())
       continue;
     int32_t    value        = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size() || value < 1 || value > 24 * 60) {
-      spdlog::warn("invalid config value ui.defense_reminders: '{}'; ignoring it (expected minutes from 1 to 1440)",
-                   text);
+      spdlog::warn("invalid config value ui.{}: '{}'; ignoring it (expected minutes from 1 to 1440)", key, text);
       continue;
     }
     if (!std::ranges::contains(minutes, value))
@@ -404,7 +406,7 @@ std::vector<int32_t> ReadDefenseReminders(Reader& reader)
   std::string recorded;
   for (const auto value : minutes)
     recorded += (recorded.empty() ? "" : ", ") + std::to_string(value);
-  reader.Record("ui", "defense_reminders", recorded);
+  reader.Record("ui", key, recorded);
   return minutes;
 }
 
@@ -937,7 +939,9 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Choose("ui", "hud_missions", u.hud_missions, kHudVisibility);
   u.disabled_banner_types = ReadBannerTypes(r, "disabled_banner_types");
   u.notify_banner_types   = ReadBannerTypes(r, "notify_banner_types");
-  u.defense_reminders     = ReadDefenseReminders(r);
+  u.defense_reminders     = ReadReminderMinutes(r, "defense_reminders", "");
+  r.Read("ui", "defenses_from_game", u.defenses_from_game);
+  u.shield_reminders      = ReadReminderMinutes(r, "shield_reminders", "30, 5");
   r.Read("ui", "fleet_bar", u.fleet_bar);
   r.Choose("ui", "fleet_bar_side", u.fleet_bar_side, kFleetBarSide);
   r.Read("ui", "fleet_bar_compact", u.fleet_bar_compact);

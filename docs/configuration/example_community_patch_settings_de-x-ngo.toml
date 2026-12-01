@@ -43,6 +43,9 @@ fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, buil
 # Nur melden, wenn das Spiel nicht im Vordergrund ist
 notify_only_in_background = true
 
+# Friedensschild deiner Station läuft ab: Meldung so viele Minuten vorher (mit Komma getrennt, leer = aus)
+shield_reminders = "30, 5"
+
 # --- Chat ---
 
 # Nachrichten mit diesen Wörtern hervorheben (mit Komma getrennt, leer = aus)
@@ -78,6 +81,10 @@ defense_timer_scale = 1.5
 
 # Windows-Erinnerung so viele Minuten vorher (mit Komma getrennt)
 defense_reminders = "30, 10"
+
+# Gebiete und Übernahme-Zeiten der Allianz aus dem Spiel übernehmen. Ein Eintrag oben am selben Tag zur selben
+# Uhrzeit gibt dem Gebiet seinen Namen; die übrigen Einträge gelten weiter
+defenses_from_game = true
 
 # --- Ladebildschirm ---
 
