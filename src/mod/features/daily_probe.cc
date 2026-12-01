@@ -1,7 +1,6 @@
 // Temporary read test for the daily goal chests (the milestone row above the daily goals), for a later reminder
-// before the daily reset. Log only, no hooks: once a minute it looks for the game's TournamentManager, reads its
-// event cache, and logs every daily milestone event's points, reached and claimed chest and time left, only when
-// something changed. The first pass also logs how the manager is reached and the signatures of its daily lookups.
+// before the daily reset. Log only, no hooks: once a minute it asks the game's TournamentManager for the daily
+// milestone event and logs its points, reached and claimed chest and time left, only when the chest state changed. The first pass also logs how the manager is reached and the signatures of its daily lookups.
 // Remove before Release 2.
 
 #include "features/features.h"
@@ -92,61 +91,84 @@ DailyProbeManager* DailyProbeFind()
 // The events in the manager's cache: a list read through its indexer, a dictionary through its entries. A dictionary
 // entry with a reference value and a key of at most 8 bytes is {int hash; int next; key; value}: 24 bytes, the value
 // at 16. Freed entries hold a null value.
-std::vector<il2cpp::Object*> DailyProbeEvents(DailyProbeManager* manager)
+// Asks the game itself for the daily milestone event, as the missions screen does:
+// TryGetTournaments(EventCategories[] { Dailymilestone }, out List<ITournament>). EventCategories.Dailymilestone is 1
+// (the enum's second value). The parameters are checked before the call; a managed exception is logged and returns
+// null. The call's outcome is logged when it changes.
+std::vector<il2cpp::Object*> DailyProbeMilestones(DailyProbeManager* manager)
 {
   std::vector<il2cpp::Object*> events;
-  auto*      cache = manager->Field<"_eventsCache", il2cpp::Object*>();
-  const auto type  = cache ? il2cpp::ClassName(cache->klass) : std::string("null");
-  if (type != daily_probe_cache) {
-    daily_probe_cache = type;
-    spdlog::info("[DailyProbe] _eventsCache: {}", cache ? DailyProbeParents(cache->klass) : type);
-  }
-  if (!cache)
+  static const il2cpp::Method method = DailyProbeManager::Class::Method("TryGetTournaments", 2);
+  const auto*                 info   = method.Info();
+  const auto type_name = [](const Il2CppType* type) {
+    char*       name = type ? il2cpp_type_get_name(type) : nullptr;
+    std::string text = name ? name : "?";
+    if (name)
+      il2cpp_free(name);
+    return text;
+  };
+  if (!info || info->parameters_count != 2
+      || type_name(info->parameters[0]) != "Digit.PrimePlatform.Models.EventCategories[]")
     return events;
-  if (type.find("List") != std::string::npos) {
-    for (auto* item : il2cpp::Items(reinterpret_cast<il2cpp::List<il2cpp::Object*>*>(cache)))
-      if (item)
-        events.push_back(item);
-  } else if (type.find("Dictionary") != std::string::npos) {
-    // .NET names the fields _entries and _count, older Mono class libraries entries and count.
-    auto* raw   = cache->Field<"_entries", il2cpp::Object*>();
-    auto  count = cache->Field<"_count", int32_t>();
-    if (!raw) {
-      raw   = cache->Field<"entries", il2cpp::Object*>();
-      count = cache->Field<"count", int32_t>();
-    }
-    auto*            entries = reinterpret_cast<il2cpp::Array<uint8_t>*>(raw);
-    constexpr size_t kStride = 24, kValue = 16;
-    for (int32_t index = 0; entries && index < count; ++index) {
-      const auto offset = static_cast<size_t>(index) * kStride + kValue;
-      if (offset + sizeof(void*) > entries->size() * kStride)
-        break;
-      il2cpp::Object* value = nullptr;
-      std::memcpy(&value, entries->data() + offset, sizeof(value));
-      if (value)
-        events.push_back(value);
-    }
+  auto*    array_class = il2cpp_class_from_type(info->parameters[0]);
+  auto*    element     = array_class ? array_class->element_class : nullptr;
+  uint32_t alignment   = 0;
+  const auto size      = element ? il2cpp_class_value_size(element, &alignment) : 0;
+  auto*      array     = element ? il2cpp::Array<uint8_t>::New(element, 1) : nullptr;
+  if (!array || size == 0 || size > 8)
+    return events;
+  const int64_t milestone = 1;
+  std::memcpy(array->data(), &milestone, size);
+
+  Il2CppObject* list   = nullptr;
+  void*         args[] = {array, &list};
+  auto*         result = il2cpp::detail::InvokeBoxed(info, manager, args);
+  const bool    found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
+  for (auto* item : il2cpp::Items(reinterpret_cast<il2cpp::List<il2cpp::Object*>*>(list)))
+    if (item)
+      events.push_back(item);
+  const auto outcome = std::string(found ? "true" : "false") + ", list "
+                       + (list ? il2cpp::ClassName(list->klass) : std::string("null")) + ", "
+                       + std::to_string(events.size()) + " events";
+  if (outcome != daily_probe_cache) {
+    daily_probe_cache = outcome;
+    spdlog::info("[DailyProbe] TryGetTournaments(Dailymilestone): {}", outcome);
   }
   return events;
 }
 
-std::string DailyProbeLine(il2cpp::Object* event)
+// A getter's value as text, whichever of 64-bit, 32-bit or bool it returns; "?" when it has none of them.
+template <il2cpp::Name N> std::string DailyProbeGet(il2cpp::Object* event)
 {
-  const auto flag = [&](bool value) { return value ? "yes" : "no"; };
+  const auto getter = "get_" + std::string(N.View());
+  if (event->HasMethod<int64_t()>(getter))
+    return std::to_string(event->Get<N, int64_t>());
+  if (event->HasMethod<int32_t()>(getter))
+    return std::to_string(event->Get<N, int32_t>());
+  if (event->HasMethod<bool()>(getter))
+    return event->Get<N, bool>() ? "yes" : "no";
+  return "?";
+}
+
+// The event's chest state; `timer` gets the time to the reset, kept out of the state so it does not log every minute.
+std::string DailyProbeLine(il2cpp::Object* event, std::string& timer_text)
+{
   std::string line = il2cpp::ClassName(event->klass);
-  line += " points " + std::to_string(event->Get<"PointsAccumulated", int64_t>());
-  line += ", chest reached " + std::to_string(event->Get<"MilestoneIndex", int32_t>());
-  line += " of " + std::to_string(event->Get<"MaxMilestoneIndex", int32_t>());
-  line += ", last claimed " + std::to_string(event->Get<"LastClaimedRewardIndex", int32_t>());
-  line += std::string(", reward claimable ") + flag(event->Get<"IsRewardClaimable", bool>());
-  line += std::string(", can claim ") + flag(event->Get<"CanClaim", bool>());
-  line += std::string(", complete ") + flag(event->Get<"IsComplete", bool>());
-  auto* timer = event->Get<"Timer", il2cpp::Object*>();
+  line += " points " + DailyProbeGet<"PointsAccumulated">(event);
+  line += ", chest reached " + DailyProbeGet<"MilestoneIndex">(event);
+  line += " of " + DailyProbeGet<"MaxMilestoneIndex">(event);
+  line += ", last claimed " + DailyProbeGet<"LastClaimedRewardIndex">(event);
+  line += ", reward claimable " + DailyProbeGet<"IsRewardClaimable">(event);
+  line += ", can claim " + DailyProbeGet<"CanClaim">(event);
+  line += ", claimable " + DailyProbeGet<"IsClaimable">(event);
+  line += ", complete " + DailyProbeGet<"IsComplete">(event);
+  line += ", daily milestone " + DailyProbeGet<"IsDailyMilestone">(event);
+  auto* timer = event->HasMethod<il2cpp::Object*()>("get_Timer") ? event->Get<"Timer", il2cpp::Object*>() : nullptr;
   if (timer && timer->HasMethod<unity::TimeSpan()>("get_RemainingTime")) {
     const auto seconds = timer->Get<"RemainingTime", unity::TimeSpan>().ticks / 10'000'000;
-    line += ", reset in " + std::to_string(seconds / 3600) + " h " + std::to_string(seconds / 60 % 60) + " min";
+    timer_text += " reset in " + std::to_string(seconds / 3600) + " h " + std::to_string(seconds / 60 % 60) + " min;";
   } else {
-    line += ", timer " + (timer ? il2cpp::ClassName(timer->klass) : std::string("null"));
+    timer_text += " timer " + (timer ? il2cpp::ClassName(timer->klass) : std::string("null")) + ";";
   }
   return line;
 }
@@ -162,21 +184,13 @@ void DailyProbeFrame()
   auto* manager = DailyProbeFind();
   if (!manager)
     return;
-  const auto events    = DailyProbeEvents(manager);
-  int32_t    dailies   = 0;
-  std::string milestones;
-  for (auto* event : events) {
-    if (event->Get<"IsDailyGoalsEvent", bool>())
-      ++dailies;
-    if (event->Get<"IsDailyMilestone", bool>())
-      milestones += "\n  " + DailyProbeLine(event);
-  }
-  auto summary = std::to_string(events.size()) + " events, " + std::to_string(dailies) + " daily goals, daily milestone:"
-                 + (milestones.empty() ? std::string(" none") : milestones);
-  if (summary == daily_probe_logged)
+  std::string state, timers;
+  for (auto* event : DailyProbeMilestones(manager))
+    state += "\n  " + DailyProbeLine(event, timers);
+  if (state.empty() || state == daily_probe_logged)
     return;
-  daily_probe_logged = summary;
-  spdlog::info("[DailyProbe] {}", summary);
+  daily_probe_logged = state;
+  spdlog::info("[DailyProbe] daily milestone (time to reset:{}){}", timers, state);
 }
 } // namespace
 

@@ -2,7 +2,7 @@
 // changed, they log:
 //   [BuffProbe]      the active buffs with an end time: id, level, name guesses, activator, time left
 //   [ShieldProbe]    the station's peace shield: time left and shield item
-//   [TerritoryProbe] the alliance's territories: owner, tier and the fixed takeover periods
+//   [TerritoryProbe] the alliance's zone territories: tier, fixed takeover periods and the next takeover
 // Game fields are read through their metadata (name, type, offset), so a guessed type cannot misread them. Remove
 // before Release 2.
 
@@ -195,17 +195,49 @@ std::string ReadProbeBuffName(il2cpp::Object* service, int64_t buff_id)
   return name;
 }
 
+// The game's StarbaseService, through the StarbaseManager's service cache.
+il2cpp::Object* ReadProbeStarbaseService()
+{
+  auto* manager = ReadProbeInstance<ReadProbeStarbaseManager>();
+  if (!manager)
+    return nullptr;
+  auto* service = manager->Field<"_starbaseServiceCache", ReadProbeCachedService>().service;
+  return service ? service
+                 : manager->CallOnField<"_starbaseServiceCache", ReadProbeCachedService, "get_Service",
+                                        il2cpp::Object*>();
+}
+
+il2cpp::Object* ReadProbeTerritoryContainer()
+{
+  auto* manager = ReadProbeInstance<ReadProbeTerritoryManager>();
+  if (!manager)
+    return nullptr;
+  auto* service = manager->Field<"_territoryCaptureServiceCache", ReadProbeCachedService>().service;
+  if (!service)
+    service = manager->CallOnField<"_territoryCaptureServiceCache", ReadProbeCachedService, "get_Service",
+                                   il2cpp::Object*>();
+  return ReadProbeRef(service, "_dataContainer");
+}
+
+// The game's BuffService: the StarbaseService's cache, or else the one the territory data holds.
+il2cpp::Object* ReadProbeBuffService()
+{
+  if (auto* starbase = ReadProbeStarbaseService()) {
+    auto* service = starbase->Field<"_buffServiceCache", ReadProbeCachedService>().service;
+    if (!service)
+      service = starbase->CallOnField<"_buffServiceCache", ReadProbeCachedService, "get_Service", il2cpp::Object*>();
+    if (service)
+      return service;
+  }
+  return ReadProbeRef(ReadProbeTerritoryContainer(), "_buffService");
+}
+
 void ReadProbeBuffs()
 {
-  auto* manager = ForbiddenTechManager::Existing();
-  if (!unity::Alive(manager))
-    return;
-  auto* service = manager->Field<"_buffServiceCache", ReadProbeCachedService>().service;
-  if (!service)
-    service = manager->CallOnField<"_buffServiceCache", ReadProbeCachedService, "get_Service", il2cpp::Object*>();
-  auto* response = ReadProbeRef(ReadProbeRef(service, "_dataContainer"), "_globalActiveBuffsResponse");
-  const auto buffs = ReadProbeRepeated(ReadProbeRef(response, "globalActiveBuffs_"));
-  const auto now   = static_cast<int64_t>(std::time(nullptr));
+  auto*      service  = ReadProbeBuffService();
+  auto*      response = ReadProbeRef(ReadProbeRef(service, "_dataContainer"), "_globalActiveBuffsResponse");
+  const auto buffs    = ReadProbeRepeated(ReadProbeRef(response, "globalActiveBuffs_"));
+  const auto now      = static_cast<int64_t>(std::time(nullptr));
 
   // Only buffs with an end time; the permanent ones (research, buildings) are counted.
   std::string key, lines;
@@ -223,24 +255,22 @@ void ReadProbeBuffs()
              + ReadProbeBuffName(service, id) + ", activator " + ReadProbeNumber(active, "activatorId_")
              + ", left " + ReadProbeLeft(expiry - now);
   }
-  key += std::to_string(buffs.size());
+  key += ReadProbeType(service) + ReadProbeType(response) + std::to_string(buffs.size());
   if (key == read_probe_buffs)
     return;
   read_probe_buffs = key;
-  spdlog::info("[BuffProbe] service {}, {} active buffs, {} without end time; with an end time:{}",
-               ReadProbeType(service), buffs.size(), permanent, lines.empty() ? std::string(" none") : lines);
+  spdlog::info("[BuffProbe] service {}, response {}, {} active buffs, {} without end time; with an end time:{}",
+               ReadProbeType(service), ReadProbeType(response), buffs.size(), permanent,
+               lines.empty() ? std::string(" none") : lines);
 }
 
 // --- Peace shield ---
 
 void ReadProbeShield()
 {
-  auto* manager = ReadProbeInstance<ReadProbeStarbaseManager>();
-  if (!manager)
-    return;
-  auto* service = manager->Field<"_starbaseServiceCache", ReadProbeCachedService>().service;
+  auto* service = ReadProbeStarbaseService();
   if (!service)
-    service = manager->CallOnField<"_starbaseServiceCache", ReadProbeCachedService, "get_Service", il2cpp::Object*>();
+    return;
   auto* shield = ReadProbeRef(service, "_shieldData");
   auto* timer  = ReadProbeRef(shield, "_timerDataContext");
   int64_t left = -1;
@@ -259,6 +289,45 @@ void ReadProbeShield()
 
 // --- Territories ---
 
+std::string ReadProbeTypeName(const Il2CppType* type)
+{
+  char*       name = type ? il2cpp_type_get_name(type) : nullptr;
+  std::string text = name ? name : "?";
+  if (name)
+    il2cpp_free(name);
+  return text;
+}
+
+// "TryGetTerritory(System.Int64, Digit.PrimeServer.Models.Territory&)" and the like.
+std::string ReadProbeSignature(const MethodInfo* method)
+{
+  std::string params;
+  for (uint8_t index = 0; index < method->parameters_count; ++index)
+    params += (index ? ", " : "") + ReadProbeTypeName(method->parameters[index]);
+  return std::string(method->name) + "(" + params + ")";
+}
+
+// The method `name` of `klass` whose parameter types are exactly `params`. When there is none, every overload of the
+// name is logged once, so the next read test can use the real signature.
+const MethodInfo* ReadProbeMethod(Il2CppClass* klass, const char* name, const std::vector<std::string>& params)
+{
+  std::string found;
+  void*       iter = nullptr;
+  while (const auto* method = klass ? il2cpp_class_get_methods(klass, &iter) : nullptr) {
+    if (std::strcmp(method->name, name) != 0)
+      continue;
+    bool match = method->parameters_count == params.size();
+    for (uint8_t index = 0; match && index < method->parameters_count; ++index)
+      match = ReadProbeTypeName(method->parameters[index]) == params[index];
+    if (match)
+      return method;
+    found += "\n  " + ReadProbeSignature(method);
+  }
+  spdlog::info("[TerritoryProbe] no {} with the expected parameters; found:{}", name,
+               found.empty() ? std::string(" none") : found);
+  return nullptr;
+}
+
 std::string ReadProbePeriods(il2cpp::Object* territory)
 {
   std::string periods;
@@ -269,40 +338,85 @@ std::string ReadProbePeriods(il2cpp::Object* territory)
   return periods.empty() ? std::string(" none") : periods;
 }
 
+// "2026-12-06 18:00 (kind 1)" for a System.DateTime as stored: kind 1 is UTC, 2 local time, 0 unspecified.
+std::string ReadProbeDateTime(uint64_t date_data)
+{
+  const auto seconds = unity::DateTime{date_data}.UnixSeconds();
+  if (!seconds)
+    return "unset";
+  const auto value = static_cast<std::time_t>(*seconds);
+  std::tm    parts{};
+#if _WIN32
+  gmtime_s(&parts, &value);
+#else
+  gmtime_r(&value, &parts);
+#endif
+  char text[32] = {};
+  std::strftime(text, sizeof(text), "%Y-%m-%d %H:%M", &parts);
+  return std::string(text) + " (kind " + std::to_string(date_data >> 62) + ")";
+}
+
+// For each territory the alliance has a zone slot for: the territory from the game's static data, with tier and
+// takeover periods, and the game's own next takeover, as the zones screen shows it.
+std::string ReadProbeAssigned(il2cpp::Object* manager)
+{
+  auto* ids = reinterpret_cast<il2cpp::Array<int64_t>*>(ReadProbeRef(manager, "_assignedTerritoryIds"));
+  if (!ids)
+    return " null";
+  static const auto* get_territory =
+      ReadProbeMethod(manager->klass, "TryGetTerritory", {"System.Int64", "Digit.PrimeServer.Models.Territory&"});
+  static const auto* next_takeover =
+      ReadProbeMethod(manager->klass, "TryGetNextTerritoryTakeoverPeriod",
+                      {"System.Int64", "Digit.PrimeServer.Models.TerritoryTakeoverPeriod&", "System.DateTime&"});
+  std::string lines;
+  for (int64_t id : il2cpp::Items(ids)) {
+    lines += "\n  territory " + std::to_string(id);
+    if (id == 0)
+      continue;
+    if (get_territory) {
+      Il2CppObject* territory = nullptr;
+      void*         args[]    = {&id, &territory};
+      il2cpp::detail::InvokeBoxed(get_territory, manager, args);
+      lines += territory ? ", tier " + ReadProbeNumber(territory, "tier_") + ", takeover periods:"
+                               + ReadProbePeriods(territory)
+                         : std::string(", no static data");
+    }
+    if (next_takeover) {
+      Il2CppObject* period = nullptr;
+      uint64_t      when   = 0;
+      void*         args[] = {&id, &period, &when};
+      auto*         result = il2cpp::detail::InvokeBoxed(next_takeover, manager, args);
+      const bool    found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
+      lines += "\n    next takeover " + (found ? ReadProbeDateTime(when) : std::string("not known"));
+      if (period)
+        lines += ", weekday " + ReadProbeNumber(period, "weekday_") + ", start hour "
+                 + ReadProbeNumber(period, "startHour_") + ", duration " + ReadProbeNumber(period, "duration_");
+    }
+  }
+  return lines.empty() ? std::string(" none") : lines;
+}
+
 void ReadProbeTerritories()
 {
   auto* manager = ReadProbeInstance<ReadProbeTerritoryManager>();
   if (!manager)
     return;
-  auto* service = manager->Field<"_territoryCaptureServiceCache", ReadProbeCachedService>().service;
-  if (!service)
-    service = manager->CallOnField<"_territoryCaptureServiceCache", ReadProbeCachedService, "get_Service",
-                                   il2cpp::Object*>();
-  auto* container   = ReadProbeRef(service, "_dataContainer");
-  auto* territories = ReadProbeRef(container, "_territories");
-  auto* owners      = ReadProbeRef(container, "_territoryOwners");
-  auto* slots       = ReadProbeRef(container, "_allianceTerritorySlots");
-  auto* assigned    = ReadProbeRef(manager, "_assignedTerritoryIds");
+  auto* container = ReadProbeTerritoryContainer();
+  auto* owners    = ReadProbeRef(container, "_territoryOwners");
+  auto* slots     = ReadProbeRef(container, "_allianceTerritorySlots");
 
-  // The alliance's slots name the alliance; its territories are the ones it owns.
-  const auto alliance   = ReadProbeInt(slots, "allianceId_");
-  const auto all        = ReadProbeValues(territories);
-  const auto all_owners = ReadProbeValues(owners);
+  // The alliance's slots name the alliance; the owner list says which territories it holds right now.
+  const auto  alliance   = ReadProbeInt(slots, "allianceId_");
+  const auto  all_owners = ReadProbeValues(owners);
   std::string own;
-  for (auto* owner : all_owners) {
-    if (!alliance || ReadProbeInt(owner, "ownerId_") != alliance)
-      continue;
-    const auto id = ReadProbeInt(owner, "territoryId_");
-    own += "\n  territory " + (id ? std::to_string(*id) : std::string("?"));
-    for (auto* territory : all)
-      if (ReadProbeInt(territory, "territoryId_") == id)
-        own += ", tier " + ReadProbeNumber(territory, "tier_") + ", takeover periods:" + ReadProbePeriods(territory);
-  }
-  const auto summary = "container " + ReadProbeType(container) + ", territories " + ReadProbeType(territories) + " "
-                       + std::to_string(all.size()) + ", owners " + std::to_string(all_owners.size())
-                       + ", alliance slots " + ReadProbeType(slots) + " (slot size "
-                       + ReadProbeNumber(slots, "slotSize_") + "), assigned ids " + ReadProbeType(assigned)
-                       + ", owned by the alliance:" + (own.empty() ? std::string(" none") : own);
+  for (auto* owner : all_owners)
+    if (alliance && ReadProbeInt(owner, "ownerId_") == alliance)
+      own += " " + ReadProbeNumber(owner, "territoryId_");
+  const auto summary = "container " + ReadProbeType(container) + ", alliance slots " + ReadProbeType(slots)
+                       + " (slot size " + ReadProbeNumber(slots, "slotSize_") + "), owners known "
+                       + std::to_string(all_owners.size()) + ", owned by the alliance:"
+                       + (own.empty() ? std::string(" none") : own) + "\nassigned territories:"
+                       + ReadProbeAssigned(manager);
   if (summary == read_probe_territory)
     return;
   read_probe_territory = summary;
