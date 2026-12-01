@@ -231,6 +231,9 @@ extern const Feature kArtifactExchange;
 // job_notifications.cc
 extern const Feature kJobNotifications;
 
+// refinery_probe.cc (temporary read test)
+extern const Feature kRefineryProbe;
+
 // toasts.cc
 extern const Feature kToasts;
 #if _WIN32
