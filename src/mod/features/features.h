@@ -247,6 +247,9 @@ std::vector<territory_schedule::Entry> DefenseEntries();
 // When the game's territories were last read; 0 before the first read or with defenses_from_game off.
 std::time_t GameTerritoriesReadAt();
 
+// battle_stats_probe.cc (temporary read test)
+extern const Feature kBattleStatsProbe;
+
 // daily_probe.cc (temporary read test)
 extern const Feature kDailyProbe;
 
