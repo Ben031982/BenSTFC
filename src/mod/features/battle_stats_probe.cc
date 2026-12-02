@@ -1,11 +1,13 @@
 // Temporary read test for the battle statistics (Kampf-Statistik), log only. It learns what the profile button and
-// its popup can read:
+// its popup can read. Round 2: round 1 found 300 headers kept, the reports' resource and destroyed unit lists unread,
+// and the own profile not told apart. It logs:
 //   - every 10 s, the battle report headers the game keeps (BattleResultService.GetBattleReportHeaders): once how
 //     many and how far back, then each new battle with every number, flag, enum and time property and the fleet
 //     summaries (hulls, final hull points); the service's LastRaidedInfo when it changes;
-//   - each report the game has fetched (opened in the inbox), once: its fields two levels deep, for loot and cargo;
-//   - when a player profile opens: whether it is the own one, the view's fields, and where the title bar's texts and
-//     buttons sit on screen. Texts are only logged on the own profile.
+//   - every 2 s, the report the game has fetched (the last one opened in the inbox), once: its fields three levels
+//     deep, then its transferred resources, destroyed units and extrapolated resources on their own;
+//   - when a player profile opens: whether it is the own one (the avatar edit button shows only there), the view's
+//     fields, and where the texts and buttons below the profile's frame sit. Texts only on the own profile.
 // Nothing is fetched, sent or changed. Remove before Release 2.
 
 #include "features/features.h"
@@ -44,6 +46,7 @@ using BattleStatsProbeClock = std::chrono::steady_clock;
 BattleStatsProbeClock::time_point battle_stats_probe_last{};
 BattleStatsProbeClock::time_point battle_stats_probe_searched{};
 BattleStatsProbeClock::time_point battle_stats_probe_profile_last{};
+BattleStatsProbeClock::time_point battle_stats_probe_reports_last{};
 auto&       battle_stats_probe_manager = *new il2cpp::GcHandle;
 bool        battle_stats_probe_described = false;
 bool        battle_stats_probe_profile_open = false;
@@ -51,6 +54,7 @@ std::string battle_stats_probe_found, battle_stats_probe_raided;
 auto&       battle_stats_probe_seen    = *new std::set<std::string>;
 auto&       battle_stats_probe_reports = *new std::set<std::string>;
 auto&       battle_stats_probe_classes = *new std::set<Il2CppClass*>;
+auto&       battle_stats_probe_ids     = *new std::vector<std::string>;
 
 // --- Reading any game object through its metadata ---
 
@@ -132,6 +136,36 @@ bool BattleStatsProbeOpaque(const std::string& name)
 
 std::string BattleStatsProbeDump(il2cpp::Object* object, int32_t depth);
 
+// A struct of `klass` held at `data` (unboxed): its instance fields, references dumped `depth` levels deep.
+std::string BattleStatsProbeStruct(Il2CppClass* klass, const char* data, int32_t depth)
+{
+  std::string text  = "{";
+  bool        first = true;
+  void*       iter  = nullptr;
+  while (auto* field = il2cpp_class_get_fields(klass, &iter)) {
+    if (!field->type || (field->type->attrs & FIELD_ATTRIBUTE_STATIC))
+      continue;
+    // Field offsets of a value type count the object header it would have boxed.
+    const auto offset = field->offset - static_cast<int32_t>(sizeof(Il2CppObject));
+    if (offset < 0)
+      continue;
+    auto value = BattleStatsProbeSimple(field->type, data + offset);
+    if (value.empty()) {
+      auto* type_class = il2cpp_class_from_type(field->type);
+      if (type_class && !il2cpp_class_is_valuetype(type_class)) {
+        il2cpp::Object* reference = nullptr;
+        std::memcpy(&reference, data + offset, sizeof(reference));
+        value = BattleStatsProbeDump(reference, depth - 1);
+      } else {
+        value = "(" + BattleStatsProbeTypeName(field->type) + ")";
+      }
+    }
+    text += std::format("{}{}={}", first ? "" : ", ", field->name, value);
+    first = false;
+  }
+  return text + "}";
+}
+
 // The elements of an array (`count` of them at most): numbers as numbers, objects dumped.
 std::string BattleStatsProbeArray(il2cpp::Object* array, int64_t count, int32_t depth)
 {
@@ -145,7 +179,9 @@ std::string BattleStatsProbeArray(il2cpp::Object* array, int64_t count, int32_t 
     if (element && il2cpp_class_is_valuetype(element)) {
       uint32_t   alignment = 0;
       const auto size      = il2cpp_class_value_size(element, &alignment);
-      text += (index ? ", " : "") + BattleStatsProbeSimple(il2cpp_class_get_type(element), bytes + index * size);
+      const auto* at    = bytes + index * size;
+      auto        value = BattleStatsProbeSimple(il2cpp_class_get_type(element), at);
+      text += (index ? ", " : "") + (value.empty() ? BattleStatsProbeStruct(element, at, depth) : value);
     } else {
       il2cpp::Object* item = nullptr;
       std::memcpy(&item, bytes + index * sizeof(item), sizeof(item));
@@ -345,10 +381,10 @@ void BattleStatsProbeBattles()
     spdlog::info("[BattleStatsProbe] {} battle report headers in a {}", headers.size(),
                  list ? il2cpp::ClassName(list->klass) : std::string("null"));
   size_t newer = 0;
-  std::vector<std::string> ids;
+  battle_stats_probe_ids.clear();
   for (auto* header : headers) {
     const auto id = BattleStatsProbeId(header);
-    ids.push_back(id);
+    battle_stats_probe_ids.push_back(id);
     if (id.empty() || !battle_stats_probe_seen.insert(id).second)
       continue;
     ++newer;
@@ -359,9 +395,15 @@ void BattleStatsProbeBattles()
   }
   if (!first && newer)
     spdlog::info("[BattleStatsProbe] {} new, {} headers kept", newer, headers.size());
+}
 
-  // The reports the game has fetched, as the inbox opened them: each once.
-  for (const auto& id : ids) {
+// The reports the game has fetched, as the inbox opened them: each once. The game seems to keep only the last one.
+void BattleStatsProbeReports()
+{
+  auto* manager = battle_stats_probe_manager.Get<BattleResultsManager>();
+  if (!manager)
+    return;
+  for (const auto& id : battle_stats_probe_ids) {
     if (id.empty() || battle_stats_probe_reports.contains(id))
       continue;
     int64_t number = 0;
@@ -372,6 +414,9 @@ void BattleStatsProbeBattles()
       continue;
     battle_stats_probe_reports.insert(id);
     spdlog::info("[BattleStatsProbe] report {}: {}", id, BattleStatsProbeDump(report, 3));
+    for (const char* name : {"_resourcesTransferred", "_destroyedUnits", "_extrapolatedResources"})
+      spdlog::info("[BattleStatsProbe] report {} {}: {}", id, name,
+                   BattleStatsProbeDump(BattleStatsProbeRef(report, name), 4));
   }
 }
 
@@ -382,7 +427,7 @@ void BattleStatsProbeLayout(unity::Transform* transform, unity::Transform* space
                             std::string& out, int32_t& lines)
 {
   auto* object = transform ? transform->gameObject() : nullptr;
-  if (!object || !object->activeInHierarchy() || lines >= 120)
+  if (!object || !object->activeInHierarchy() || lines >= 150)
     return;
   auto* text   = object->GetComponent<unity::TMP_Text>();
   auto* button = object->GetComponent<unity::Selectable>();
@@ -396,7 +441,7 @@ void BattleStatsProbeLayout(unity::Transform* transform, unity::Transform* space
       out += " \"" + text->text() + "\"";
     ++lines;
   }
-  if (depth < 7)
+  if (depth < 9)
     for (auto* child : transform->Children())
       BattleStatsProbeLayout(child, space, depth + 1, texts, out, lines);
 }
@@ -414,29 +459,37 @@ void BattleStatsProbeProfiles()
   if (!open)
     return;
 
-  const auto fields = BattleStatsProbeDump(view, 1);
-  const bool own    = fields.find("_isLocalPlayerBool=yes") != std::string::npos;
-  spdlog::info("[BattleStatsProbe] profile opened, {}: {}", own ? "own" : "not known as own", fields);
+  // The avatar and title edit buttons show only on the own profile.
+  auto shows = [&](const char* name) {
+    auto* button = static_cast<unity::Component*>(BattleStatsProbeRef(view, name));
+    auto* object = unity::Alive(button) ? button->gameObject() : nullptr;
+    return object && object->activeInHierarchy();
+  };
+  const bool avatar = shows("_avatarEditButton");
+  const bool title  = shows("_playerTitleEditButton");
+  const bool own    = avatar;
+  spdlog::info("[BattleStatsProbe] profile opened, {} (avatar edit button {}, title edit button {}): {}",
+               own ? "own" : "another player's", avatar ? "shows" : "hidden", title ? "shows" : "hidden",
+               BattleStatsProbeDump(view, 1));
 
   // The view's parents up to the canvas; the title bar is expected a few levels up, beside the view.
   auto*       transform = view->As<unity::Component>()->transform();
   std::string chain;
-  unity::Transform* top = transform;
   for (int32_t depth = 0; transform && depth < 10; ++depth, transform = transform->parent()) {
     auto* object = transform->gameObject();
     chain += (chain.empty() ? "" : " < ") + (object ? object->Name() : std::string("?"));
-    top = transform;
   }
   spdlog::info("[BattleStatsProbe] profile parents: {}", chain);
 
-  auto* space = top ? top->As<unity::RectTransform>() : nullptr;
-  if (!space)
+  // Boxes in the profile's own space; the walk starts at its frame, one level up, where a title bar is expected.
+  auto* own_transform = view->As<unity::Component>()->transform();
+  auto* space         = own_transform ? own_transform->As<unity::RectTransform>() : nullptr;
+  if (!space) {
+    spdlog::info("[BattleStatsProbe] profile layout: the view has no RectTransform");
     return;
+  }
   const auto screen = space->rect();
-  // Three levels above the view, or the top when there are fewer.
-  auto* root = view->As<unity::Component>()->transform();
-  for (int32_t up = 0; up < 3 && root && root->parent(); ++up)
-    root = root->parent();
+  auto*      root   = own_transform->parent() ? own_transform->parent() : own_transform;
   std::string layout;
   int32_t     lines = 0;
   BattleStatsProbeLayout(root, space, 0, own, layout, lines);
@@ -452,6 +505,10 @@ void BattleStatsProbeFrame()
     battle_stats_probe_profile_last = now;
     BattleStatsProbeProfiles();
   }
+  if (now - battle_stats_probe_reports_last >= std::chrono::seconds(2)) {
+    battle_stats_probe_reports_last = now;
+    BattleStatsProbeReports();
+  }
   if (now - battle_stats_probe_last < std::chrono::seconds(10))
     return;
   battle_stats_probe_last = now;
@@ -466,6 +523,7 @@ void BattleStatsProbeReset()
   battle_stats_probe_searched      = {};
   battle_stats_probe_seen.clear();
   battle_stats_probe_reports.clear();
+  battle_stats_probe_ids.clear();
 }
 
 bool InstallBattleStatsProbe()
