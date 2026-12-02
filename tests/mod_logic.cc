@@ -1025,6 +1025,9 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(Config::Parse(toml::table{}, effective, false)->ui.battle_summary, "the battle summary is on by default");
   Check(!Config::Parse(toml::parse("[ngo]\nbattle_summary = false"), effective, false)->ui.battle_summary,
         "[ngo] battle_summary turns it off");
+  Check(Config::Parse(toml::table{}, effective, false)->ui.refinery_all, "the refinery button is on by default");
+  Check(!Config::Parse(toml::parse("[ngo]\nrefinery_all = false"), effective, false)->ui.refinery_all,
+        "[ngo] refinery_all turns it off");
 
   Check(!Parse("") && !Parse("kaputt\n\nnoch kaputter\n"), "anything else is no report");
   Check(Short(950) == "950" && Short(12'400) == "12 Tsd" && Short(2'920'326) == "2,9 Mio"

@@ -92,6 +92,8 @@ const SettingItem kSettingItems[] = {
      [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
     {false, "Kampfzusammenfassung", "Anzeigen", "battle_summary", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
+    {false, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
     {false, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
     {false, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1, 365, 0, false,
@@ -844,7 +846,7 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
     b.Text(x, y, width, 22,
            read ? "Stand: " + SettingsClock(static_cast<int64_t>(read)) + " aus dem Spiel gelesen · "
                       + std::to_string(zones) + (zones == 1 ? " Zone" : " Zonen")
-                : std::string("Wird nach dem Einloggen aus dem Spiel gelesen (einmal pro Minute)"),
+                : std::string("Wird nach dem Einloggen aus dem Spiel gelesen, danach stündlich"),
            kSettingsText * 0.8f, kSettingsGrey);
     y += 30;
   }

@@ -253,6 +253,9 @@ extern const Feature kDailyProbe;
 // read_probes.cc (temporary read tests)
 extern const Feature kReadProbes;
 
+// refinery_all.cc
+extern const Feature kRefineryAll;
+
 // refinery_probe.cc (temporary read test)
 extern const Feature kRefineryProbe;
 

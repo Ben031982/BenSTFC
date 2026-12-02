@@ -1,9 +1,12 @@
 // Temporary read test for the daily goal chests (the milestone row above the daily goals), for a later reminder
-// before the daily reset. Log only, no hooks. Once a minute it asks the game's TournamentManager for its events
-// (TryGetTournaments) and its daily missions (TryGetDailies, both values of the flag) and logs:
-//   - once per class: every instance property's name and type, so the chest row's fields can be found by name;
-//   - per item: every number, flag, enum and text property, when one changed apart from time values.
-// The first pass also logs how the manager is reached and the signatures of its daily lookups.
+// before the daily reset. Log only. Round 4: round 3 asked for EventCategories value 1, which is Dailygoals, the
+// single daily tasks; the chests are expected under Dailymilestone. Once a minute it asks the game's
+// TournamentManager and logs:
+//   - once: the EventCategories values by name, and the signatures of the daily lookups;
+//   - Dailygoals: only how many tasks the game returns;
+//   - Dailymilestone (TryGetTournaments and TryGetDailies): per item every number, flag, enum and text property, when
+//     one changed apart from time values, and how many milestones of the item are claimable;
+//   - every 5 s while the daily goals screen shows its chests (MissionDailyMilestoneWidget): each chest's bound data.
 // Remove before Release 2.
 
 #include "features/features.h"
@@ -11,11 +14,14 @@
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
+#include <unity/tracker.h>
 
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -27,10 +33,15 @@ namespace
 struct DailyProbeManager : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentManager">;
 };
+// One chest of the daily goals milestone row, while it is bound to its data.
+struct DailyProbeChestWidget : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Missions", "MissionDailyMilestoneWidget">;
+};
 
 using DailyProbeClock = std::chrono::steady_clock;
 
 DailyProbeClock::time_point daily_probe_last{};
+DailyProbeClock::time_point daily_probe_chests_last{};
 bool                        daily_probe_described = false;
 std::string                 daily_probe_found;
 auto&                       daily_probe_outcomes = *new std::map<std::string, std::string>;
@@ -230,9 +241,72 @@ void DailyProbeOutcome(const std::string& call, bool found, il2cpp::Object* coll
   spdlog::info("[DailyProbe] {}: {}", call, outcome);
 }
 
-// TryGetTournaments(EventCategories[] { Dailymilestone }, out List<ITournament>), as round 2: EventCategories.
-// Dailymilestone is 1. The parameters are checked before the call; a managed exception is logged and reads as false.
-std::vector<il2cpp::Object*> DailyProbeTournaments(DailyProbeManager* manager)
+// --- EventCategories ---
+
+// The EventCategories value type, as TryGetDailies takes it; null when the method is missing or changed.
+Il2CppClass* DailyProbeCategoryClass()
+{
+  static const il2cpp::Method method = DailyProbeManager::Class::Method("TryGetDailies", 3);
+  const auto*                 info   = method.Info();
+  if (!info || info->parameters_count != 3
+      || DailyProbeTypeName(info->parameters[0]) != "Digit.PrimePlatform.Models.EventCategories")
+    return nullptr;
+  return il2cpp_class_from_type(info->parameters[0]);
+}
+
+// The value of the EventCategories static field `name` (Standard, Dailygoals, Dailymilestone, ...), read from the
+// game; `fallback` while the class or the field is missing. All values are logged once.
+int64_t DailyProbeCategory(std::string_view name, int64_t fallback)
+{
+  static auto& values = *new std::map<std::string, int64_t, std::less<>>;
+  if (values.empty()) {
+    auto* klass = DailyProbeCategoryClass();
+    if (!klass)
+      return fallback;
+    uint32_t    alignment = 0;
+    const auto  size      = il2cpp_class_value_size(klass, &alignment);
+    std::string text;
+    void*       iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(klass, &iter)) {
+      if (!field->type || !(field->type->attrs & FIELD_ATTRIBUTE_STATIC) || il2cpp_class_from_type(field->type) != klass
+          || size <= 0 || size > 8)
+        continue;
+      uint8_t buffer[16]{};
+      il2cpp_field_static_get_value(field, buffer);
+      int64_t value = 0;
+      std::memcpy(&value, buffer, static_cast<size_t>(size));
+      values[field->name] = value;
+      text += (text.empty() ? "" : ", ") + std::string(field->name) + "=" + std::to_string(value);
+    }
+    spdlog::info("[DailyProbe] event categories (value size {}): {}", size, text.empty() ? "none" : text);
+    // Read once, also when nothing was found.
+    if (values.empty())
+      values[""] = 0;
+  }
+  const auto found = values.find(name);
+  return found != values.end() ? found->second : fallback;
+}
+
+// The number property `name` of `object` (get_<name>), or nullopt.
+std::optional<int64_t> DailyProbeNumber(il2cpp::Object* object, std::string_view name)
+{
+  for (const auto* getter : DailyProbeGetters(object->klass)) {
+    if (name != getter->name + 4)
+      continue;
+    const auto value = DailyProbeValue(object, getter);
+    if (value.empty() || value == "null" || value == "?" || value == "yes" || value == "no" || value[0] == '"')
+      return std::nullopt;
+    return std::stoll(value);
+  }
+  return std::nullopt;
+}
+
+// --- The manager's lookups ---
+
+// TryGetTournaments(EventCategories[] { category }, out List<ITournament>). The parameters are checked before the
+// call; a managed exception is logged and reads as false.
+std::vector<il2cpp::Object*> DailyProbeTournaments(DailyProbeManager* manager, int64_t category,
+                                                   const std::string& label)
 {
   static const il2cpp::Method method = DailyProbeManager::Class::Method("TryGetTournaments", 2);
   const auto*                 info   = method.Info();
@@ -246,42 +320,82 @@ std::vector<il2cpp::Object*> DailyProbeTournaments(DailyProbeManager* manager)
   auto*      array       = element ? il2cpp::Array<uint8_t>::New(element, 1) : nullptr;
   if (!array || size <= 0 || size > 8)
     return {};
-  const int64_t milestone = 1;
-  std::memcpy(array->data(), &milestone, static_cast<size_t>(size));
+  std::memcpy(array->data(), &category, static_cast<size_t>(size));
 
   il2cpp::Object* list   = nullptr;
   void*           args[] = {array, &list};
   auto*           result = il2cpp::detail::InvokeBoxed(info, manager, args);
   const bool      found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
   auto            items  = DailyProbeItems(list);
-  DailyProbeOutcome("TryGetTournaments(Dailymilestone)", found, list, items.size());
+  DailyProbeOutcome("TryGetTournaments(" + label + " = " + std::to_string(category) + ")", found, list, items.size());
   return items;
 }
 
-// TryGetDailies(EventCategories.Dailymilestone, out IList<IMission>, flag). The flag's meaning is not known, so both
-// values are asked. The enum is passed by value; its first bytes hold 1 on a little-endian machine.
-std::vector<il2cpp::Object*> DailyProbeDailies(DailyProbeManager* manager, bool flag)
+// TryGetDailies(category, out IList<IMission>, excludeClosed = false). The value type is passed by value; its first
+// bytes hold the value on a little-endian machine.
+std::vector<il2cpp::Object*> DailyProbeDailies(DailyProbeManager* manager, int64_t category, const std::string& label)
 {
   static const il2cpp::Method method = DailyProbeManager::Class::Method("TryGetDailies", 3);
   const auto*                 info   = method.Info();
-  if (!info || info->parameters_count != 3
-      || DailyProbeTypeName(info->parameters[0]) != "Digit.PrimePlatform.Models.EventCategories"
+  if (!info || info->parameters_count != 3 || !DailyProbeCategoryClass()
       || DailyProbeTypeName(info->parameters[2]) != "System.Boolean")
     return {};
-  int64_t         category = 1;
-  bool            argument = flag;
-  il2cpp::Object* list     = nullptr;
-  void*           args[]   = {&category, &list, &argument};
-  auto*           result   = il2cpp::detail::InvokeBoxed(info, manager, args);
-  const bool      found    = result && *static_cast<bool*>(il2cpp_object_unbox(result));
-  auto            items    = DailyProbeItems(list);
-  DailyProbeOutcome(std::string("TryGetDailies(Dailymilestone, ") + (flag ? "true" : "false") + ")", found, list,
+  int64_t         value  = category;
+  bool            closed = false;
+  il2cpp::Object* list   = nullptr;
+  void*           args[] = {&value, &list, &closed};
+  auto*           result = il2cpp::detail::InvokeBoxed(info, manager, args);
+  const bool      found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
+  auto            items  = DailyProbeItems(list);
+  DailyProbeOutcome("TryGetDailies(" + label + " = " + std::to_string(category) + ", false)", found, list,
                     items.size());
   return items;
 }
 
+// GetClaimableMilestonesCategoryByIdCount(id) for every item with an Id, logged when it changes.
+void DailyProbeClaimable(DailyProbeManager* manager, const std::vector<il2cpp::Object*>& items)
+{
+  static const il2cpp::Method method = DailyProbeManager::Class::Method("GetClaimableMilestonesCategoryByIdCount", 1);
+  const auto*                 info   = method.Info();
+  if (!info || info->parameters_count != 1 || DailyProbeTypeName(info->parameters[0]) != "System.Int64")
+    return;
+  for (auto* item : items) {
+    auto id = DailyProbeNumber(item, "Id");
+    if (!id)
+      id = DailyProbeNumber(item, "EventId");
+    if (!id)
+      continue;
+    int64_t    argument = *id;
+    void*      args[]   = {&argument};
+    auto*      result   = il2cpp::detail::InvokeBoxed(info, manager, args);
+    const auto count    = result ? *static_cast<int32_t*>(il2cpp_object_unbox(result)) : 0;
+    DailyProbeOutcome("claimable milestones of " + std::to_string(*id), result != nullptr, nullptr,
+                      static_cast<size_t>(count < 0 ? 0 : count));
+  }
+}
+
+// --- The chests on the daily goals screen ---
+
+// Every 5 s while chests are bound to their data: each chest's data, when it changed.
+void DailyProbeChests()
+{
+  if (DailyProbeClock::now() - daily_probe_chests_last < std::chrono::seconds(5))
+    return;
+  daily_probe_chests_last = DailyProbeClock::now();
+  std::vector<il2cpp::Object*> contexts;
+  for (auto* widget : unity::Instances<DailyProbeChestWidget>()) {
+    if (!unity::Alive(widget))
+      continue;
+    if (auto* context = widget->Get<"Context", il2cpp::Object*>())
+      contexts.push_back(context);
+  }
+  if (!contexts.empty())
+    DailyProbeLog("chest widget", contexts);
+}
+
 void DailyProbeFrame()
 {
+  DailyProbeChests();
   if (DailyProbeClock::now() - daily_probe_last < std::chrono::minutes(1))
     return;
   daily_probe_last = DailyProbeClock::now();
@@ -291,10 +405,23 @@ void DailyProbeFrame()
   auto* manager = DailyProbeFind();
   if (!manager)
     return;
-  DailyProbeLog("tournament", DailyProbeTournaments(manager));
-  DailyProbeLog("daily (false)", DailyProbeDailies(manager, false));
-  DailyProbeLog("daily (true)", DailyProbeDailies(manager, true));
+  const auto goals     = DailyProbeCategory("Dailygoals", 1);
+  const auto milestone = DailyProbeCategory("Dailymilestone", 2);
+  DailyProbeTournaments(manager, goals, "Dailygoals");
+  const auto tournaments = DailyProbeTournaments(manager, milestone, "Dailymilestone");
+  DailyProbeLog("milestone", tournaments);
+  DailyProbeClaimable(manager, tournaments);
+  const auto dailies = DailyProbeDailies(manager, milestone, "Dailymilestone");
+  DailyProbeLog("milestone daily", dailies);
+  DailyProbeClaimable(manager, dailies);
+}
+
+bool InstallDailyProbe()
+{
+  // Bound and released with their data, so only the chests on screen are found.
+  unity::Track<DailyProbeChestWidget>("OnDidBindContext", "OnAboutToReleaseContext");
+  return true;
 }
 } // namespace
 
-const Feature kDailyProbe{"DailyProbe", nullptr, nullptr, DailyProbeFrame};
+const Feature kDailyProbe{"DailyProbe", nullptr, InstallDailyProbe, DailyProbeFrame};

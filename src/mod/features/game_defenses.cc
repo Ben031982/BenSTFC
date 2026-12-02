@@ -1,6 +1,7 @@
-// Territory defenses and the peace shield from the game itself. Once a minute it reads the alliance's zone
+// Territory defenses and the peace shield from the game itself. Once an hour it reads the alliance's zone
 // territories (TerritoryCaptureManager: the assigned territory ids, each territory's tier and the game's own next
-// takeover), for the defense list the timer, reminders and loading tip use when [ngo] defenses_from_game is on. Every
+// takeover), for the defense list the timer, reminders and loading tip use when [ngo] defenses_from_game is on: at
+// once when the switch goes on, then every minute until the game has them, then hourly. Every
 // 30 seconds it reads the station's peace shield (StarbaseService's shield timer) and sends the [ngo]
 // shield_reminders before it ends. Both were confirmed against the game's screens in the 01.12. read test. Game
 // fields are read through their metadata (name, type, offset), so a guessed layout cannot misread them.
@@ -234,17 +235,28 @@ std::vector<territory_schedule::GameTerritory> GameDefensesTerritories()
 
 void GameDefensesReadTerritories()
 {
-  static Throttle throttle(std::chrono::minutes(1));
+  static bool                                  territories_on = false;
+  static std::chrono::steady_clock::time_point territories_next{};
   if (!Config::Get().ui.defenses_from_game) {
     game_territories.clear();
     game_territories_read = 0;
+    territories_on        = false;
     return;
   }
-  if (!throttle.Due())
+  const auto now = std::chrono::steady_clock::now();
+  // Switched on, or the first frame: read at once.
+  if (!territories_on) {
+    territories_on   = true;
+    territories_next = now;
+  }
+  if (now < territories_next)
     return;
   auto territories = GameDefensesTerritories();
-  if (territories.empty())
+  if (territories.empty()) {
+    territories_next = now + std::chrono::minutes(1);
     return;
+  }
+  territories_next = now + std::chrono::hours(1);
   game_territories      = std::move(territories);
   game_territories_read = std::time(nullptr);
 

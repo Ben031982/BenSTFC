@@ -103,8 +103,9 @@ void ProbeScanCategories(il2cpp::Object* manager)
   probe_last_scan = ProbeClock::now();
   probe_scanning  = true;
 
-  static const il2cpp::Method selected = ShopSceneManager::Method("GetBulkSelectionBundlesInCategoryCount", 1);
-  static const il2cpp::Method ready = ShopSceneManager::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2);
+  static const il2cpp::Method selected = ShopSceneManager::Class::Method("GetBulkSelectionBundlesInCategoryCount", 1);
+  static const il2cpp::Method ready =
+      ShopSceneManager::Class::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2);
 
   auto*       categories = manager->Call<"get_RefineryShopCategories", il2cpp::Object*()>();
   const auto  type       = categories ? il2cpp::ClassName(categories->klass) : std::string("null");
@@ -145,7 +146,7 @@ int32_t ShopSceneManager_GetBulkSelectionBundlesInCategoryCount_Probe(auto origi
                                                                       int64_t category)
 {
   const auto count = original(_this, category);
-  if (!ProbeIs(ShopSceneManager::Raw(), _this))
+  if (!ProbeIs(ShopSceneManager::Class::Raw(), _this))
     return count;
   auto [entry, added] = probe_selected.try_emplace(ProbeCategoryValue(category), count);
   if (added || entry->second != count) {
@@ -161,7 +162,7 @@ int32_t ShopSceneManager_GetBulkSelectionPurchasableBundlesInCategoryCount_Probe
                                                                                  il2cpp::Object** reasons)
 {
   const auto count = original(_this, category, reasons);
-  if (!ProbeIs(ShopSceneManager::Raw(), _this))
+  if (!ProbeIs(ShopSceneManager::Class::Raw(), _this))
     return count;
   auto [entry, added] = probe_ready.try_emplace(ProbeCategoryValue(category), count);
   if (added || entry->second != count) {
@@ -185,7 +186,7 @@ void SelectionHeaderWidget_OnRefineBundlesButtonClicked_Probe(auto original, il2
 
 void ShopSceneManager_BulkClaimSelectionByCategory_Probe(auto original, il2cpp::Object* _this, int64_t category)
 {
-  if (!ProbeIs(ShopSceneManager::Raw(), _this)) {
+  if (!ProbeIs(ShopSceneManager::Class::Raw(), _this)) {
     original(_this, category);
     return;
   }
@@ -207,7 +208,7 @@ bool ShopSceneManager_TryPurchaseMultipleBundles_Probe(auto original, il2cpp::Ob
                                                        il2cpp::Object* quantities)
 {
   const auto sent = original(_this, bundles, quantities);
-  if (!ProbeIs(ShopSceneManager::Raw(), _this))
+  if (!ProbeIs(ShopSceneManager::Class::Raw(), _this))
     return sent;
   int32_t count = -1;
   if (bundles && bundles->HasMethod<int32_t()>("get_Count"))
@@ -251,13 +252,13 @@ bool InstallRefineryProbe()
   // The ShopCategory methods are looked up by name and parameter count: the typed check rejects that enum.
   {
     il2cpp::HookSet hooks("RefineryProbe selection count");
-    IL2CPP_STAGE(hooks, ShopSceneManager::Method("GetBulkSelectionBundlesInCategoryCount", 1),
+    IL2CPP_STAGE(hooks, ShopSceneManager::Class::Method("GetBulkSelectionBundlesInCategoryCount", 1),
                  ShopSceneManager_GetBulkSelectionBundlesInCategoryCount_Probe);
     ProbeCommit(hooks, "selection count");
   }
   {
     il2cpp::HookSet hooks("RefineryProbe ready count");
-    IL2CPP_STAGE(hooks, ShopSceneManager::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2),
+    IL2CPP_STAGE(hooks, ShopSceneManager::Class::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2),
                  ShopSceneManager_GetBulkSelectionPurchasableBundlesInCategoryCount_Probe);
     ProbeCommit(hooks, "ready count");
   }
@@ -269,14 +270,14 @@ bool InstallRefineryProbe()
   }
   {
     il2cpp::HookSet hooks("RefineryProbe claim");
-    IL2CPP_STAGE(hooks, ShopSceneManager::Method("BulkClaimSelectionByCategory", 1),
+    IL2CPP_STAGE(hooks, ShopSceneManager::Class::Method("BulkClaimSelectionByCategory", 1),
                  ShopSceneManager_BulkClaimSelectionByCategory_Probe);
     ProbeCommit(hooks, "claim");
   }
   {
     il2cpp::HookSet hooks("RefineryProbe purchase");
     IL2CPP_STAGE(hooks,
-                 ShopSceneManager::Method<bool(il2cpp::Object*, il2cpp::Object*)>("TryPurchaseMultipleBundles"),
+                 ShopSceneManager::Class::Method<bool(il2cpp::Object*, il2cpp::Object*)>("TryPurchaseMultipleBundles"),
                  ShopSceneManager_TryPurchaseMultipleBundles_Probe);
     ProbeCommit(hooks, "purchase");
   }

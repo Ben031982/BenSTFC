@@ -8,6 +8,9 @@
 #include <il2cpp/il2cpp.h>
 
 #include <cstdint>
+#include <cstring>
+#include <string>
+#include <vector>
 
 struct InterstitialViewController : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Interstitial", "InterstitialViewController">;
@@ -192,8 +195,91 @@ struct AllianceGamesStoreScrollerViewController : ShopListScrollerViewController
   { return Get<"AllianceGamesContext", AllianceGamesSectionContext*>(); }
 };
 
-// Shows the shop's reveal sequences and offer popups. Only hooked.
-using ShopSceneManager = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager">;
+// Digit.Prime.Shop.ShopCategory: a small struct with one _flagValue field, not an enum, so the typed lookups reject
+// it. The methods that take one are found by name and parameter count and called through the runtime with the
+// value's own bytes, which a little-endian int64_t holds in its first four or eight.
+using ShopCategoryClass = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.Prime.Shop", "ShopCategory">;
+
+// Shows the shop's reveal sequences and offer popups, and runs the refinery's bulk refine.
+struct ShopSceneManager : MonoSingleton<ShopSceneManager> {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager">;
+
+  // The size of a ShopCategory value: 4 or 8 bytes, 4 when the class is missing.
+  static uint32_t CategorySize()
+  {
+    static const uint32_t size = [] {
+      uint32_t   alignment = 0;
+      auto*      klass     = ShopCategoryClass::Raw();
+      const auto value     = klass ? il2cpp_class_value_size(klass, &alignment) : 4;
+      return value == 8 ? 8u : 4u;
+    }();
+    return size;
+  }
+
+  // The shop section on screen is a refinery tab.
+  bool IsRefiningCategory()
+  { return Get<"IsRefiningCategory", bool>(); }
+  bool IsBulkClaimFeatureDisabled()
+  { return Call<"IsBulkClaimFeatureDisabled", bool>(); }
+
+  // The refinery tabs as ShopCategory values, also the ones not opened yet. RefineryShopCategories is a
+  // ShopCategory[] or a List<ShopCategory>; the list is read through its backing array and size.
+  std::vector<int64_t> RefineryCategories()
+  {
+    std::vector<int64_t> categories;
+    auto*                collection = Call<"get_RefineryShopCategories", il2cpp::Object*()>();
+    if (!collection)
+      return categories;
+    il2cpp::Object* array = collection;
+    int64_t         size  = -1;
+    if (il2cpp::ClassName(collection->klass).find("List") != std::string::npos) {
+      array = collection->Field<"_items", il2cpp::Object*>();
+      size  = collection->Field<"_size", int32_t>();
+    }
+    if (!array || !il2cpp::ClassName(array->klass).ends_with("ShopCategory[]"))
+      return categories;
+    auto*      bytes  = reinterpret_cast<il2cpp::Array<uint8_t>*>(array);
+    const auto stride = CategorySize();
+    const auto count  = size < 0 ? bytes->size() : static_cast<size_t>(size);
+    for (size_t index = 0; index < count && index < bytes->size(); ++index) {
+      int64_t category = 0;
+      std::memcpy(&category, bytes->data() + index * stride, stride);
+      categories.push_back(stride == 4 ? static_cast<int64_t>(static_cast<int32_t>(category)) : category);
+    }
+    return categories;
+  }
+
+  // How many of the player's selected bundles in `category` can be refined now.
+  int32_t ReadyBundles(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2);
+    if (!method)
+      return 0;
+    Il2CppObject* reasons = nullptr;
+    void*         args[]  = {&category, &reasons, nullptr};
+    return il2cpp::detail::FromBoxed<int32_t>(il2cpp::detail::InvokeBoxed(method.Info(), this, args));
+  }
+
+  // The game's own bulk refine of `category`: one purchase of the player's selected bundles that are ready.
+  void BulkClaim(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("BulkClaimSelectionByCategory", 1);
+    if (!method)
+      return;
+    void* args[] = {&category, nullptr};
+    il2cpp::detail::InvokeBoxed(method.Info(), this, args);
+  }
+};
+
+// Digit.Prime.Shop.RefineSelection.SelectionHeaderWidget: the refinery's header with the game's bulk refine button.
+// The faction claims screen uses it too.
+struct SelectionHeaderWidget : Widget<il2cpp::Object> {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop.RefineSelection", "SelectionHeaderWidget">;
+
+  // The game's bulk refine button.
+  unity::Component* claimButton()
+  { return Field<"_claimBundlesButton", unity::Component*>(); }
+};
 
 // The forbidden tech inventory tiles and the large selected-item panel.
 struct ForbiddenTechInventoryItemWidget : Widget<InventoryItem> {

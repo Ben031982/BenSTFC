@@ -66,11 +66,11 @@ announcement_max_days = 7
 # ein einmaliger Termin geht auch als "TT.MM. HH:MM". level ist optional.
 # Ändern sich die Termine, hier oder im Spiel (ALT-E) anpassen.
 loader_defenses = [
-  { system = "Tazolka", time = "Fr 18:00" },
+  { system = "Nujord", time = "Fr 15:00" },
   { system = "Duportas", time = "Sa 14:00" },
   { system = "Ber'Tho", time = "Sa 19:00" },
   { system = "Brellan", time = "So 13:00" },
-  { system = "Quoda", time = "So 19:00" },
+  { system = "Qoda", time = "So 19:00" },
 ]
 
 # Nächste Verteidigung mit Countdown im HUD
@@ -122,6 +122,10 @@ galaxy_zoom_speed = 5.0
 
 # Kurzfassung im Kampfbericht: Crew, Runden, Schaden, Beute
 battle_summary = true
+
+# Knopf "Alle Reiter raffinieren" in der Raffinerie: raffiniert die ausgewählten, bereiten Pakete aller Reiter
+# nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab.
+refinery_all = true
 
 # --- Mod-Updates ---
 
