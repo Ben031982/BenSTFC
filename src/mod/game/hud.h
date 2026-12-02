@@ -13,6 +13,12 @@
 // Digit.Prime.HUD.ToastJobsObserver: shows the game's banners for started and finished jobs. Only hooked.
 using ToastJobsObserver = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "ToastJobsObserver">;
 
+// Digit.Prime.HUD.JobQueuePanelViewController: the column of running jobs (research, buildings, ships, leases) at the
+// left of the system and galaxy views. It grows with the jobs, and with the game's own UI scale.
+struct JobQueuePanelViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "JobQueuePanelViewController">;
+};
+
 // The Q-Trials, field training, outposts and missions buttons.
 struct MissionsHudViewController : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "MissionsHudViewController">;

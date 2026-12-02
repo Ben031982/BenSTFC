@@ -6,6 +6,7 @@
 #include <il2cpp/il2cpp.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -118,6 +119,8 @@ struct GameObject : il2cpp::Object {
   { return Get<"transform", Transform*>(); }
   void SetActive(bool active)
   { Call<"SetActive">(active); }
+  bool activeInHierarchy()
+  { return Get<"activeInHierarchy", bool>(); }
 
   // Passing System.Type selects the (Type) overloads over the string and generic ones. A null Type would throw in
   // managed code, so a missing class yields null instead.
@@ -166,6 +169,11 @@ struct Transform : il2cpp::Object {
   { Set<"localScale">(value); }
   void SetLocalEulerAngles(Vector3 value)
   { Set<"localEulerAngles">(value); }
+  // A point from this transform's local space to world space, and back.
+  Vector3 TransformPoint(Vector3 point)
+  { return Call<"TransformPoint", Vector3>(point); }
+  Vector3 InverseTransformPoint(Vector3 point)
+  { return Call<"InverseTransformPoint", Vector3>(point); }
 
   Transform* GetChild(int32_t index)
   { return Call<"GetChild", Transform*>(index); }
@@ -231,6 +239,19 @@ struct RectTransform : Transform {
   { Set<"offsetMin">(value); }
   void SetOffsetMax(Vector2 value)
   { Set<"offsetMax">(value); }
+
+  // The box in local space: x and y its lower left corner.
+  Rect rect()
+  { return Get<"rect", Rect>(); }
+  // The box in `space`'s local space, for laying out next to UI elsewhere in the hierarchy. UI is not rotated, so
+  // two corners give the box.
+  Rect RectIn(Transform* space)
+  {
+    const auto box = rect();
+    const auto a   = space->InverseTransformPoint(TransformPoint({box.x, box.y, 0}));
+    const auto b   = space->InverseTransformPoint(TransformPoint({box.x + box.width, box.y + box.height, 0}));
+    return {std::min(a.x, b.x), std::min(a.y, b.y), std::abs(b.x - a.x), std::abs(b.y - a.y)};
+  }
 
   void Place(Vector2 anchor_min, Vector2 anchor_max, Vector2 pivot, Vector2 size, Vector2 position)
   {

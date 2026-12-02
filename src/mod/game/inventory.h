@@ -9,7 +9,9 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct InterstitialViewController : il2cpp::Object {
@@ -275,6 +277,31 @@ struct ShopSceneManager : MonoSingleton<ShopSceneManager> {
     return il2cpp::detail::FromBoxed<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(info, this, args));
   }
 
+  // How many bundles the player has selected in `category`, ready or not, as the header's "x/y" counts them.
+  int32_t SelectedBundles(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionBundlesInCategoryCount", 1);
+    if (!method)
+      return 0;
+    void* args[] = {&category, nullptr};
+    return il2cpp::detail::FromBoxed<int32_t>(il2cpp::detail::InvokeBoxed(method.Info(), this, args));
+  }
+
+  // The shop offers the bundle with this id now; nullopt when the method or its parameter changed.
+  std::optional<bool> BundleAvailable(int64_t bundle_id)
+  {
+    static const il2cpp::Method method = Class::Method("IsBundleAvailable", 1);
+    const auto*                 info   = method.Info();
+    if (!info || info->parameters_count != 1
+        || (info->parameters[0]->type != IL2CPP_TYPE_I8 && info->parameters[0]->type != IL2CPP_TYPE_I4))
+      return std::nullopt;
+    void* args[] = {&bundle_id, nullptr};
+    auto* result = il2cpp::detail::InvokeBoxed(info, this, args);
+    if (!result)
+      return std::nullopt;
+    return *static_cast<bool*>(il2cpp_object_unbox(result));
+  }
+
   // The game's own bulk refine of `category`: one purchase of the player's selected bundles that are ready.
   void BulkClaim(int64_t category)
   {
@@ -294,6 +321,41 @@ struct SelectionHeaderWidget : Widget<il2cpp::Object> {
   // The game's bulk refine button.
   unity::Component* claimButton()
   { return Field<"_claimBundlesButton", unity::Component*>(); }
+  // The header's own controls, by what they are: the selection mode, confirm, close, claim and reset buttons and the
+  // claim cooldown timer. Any can be null or hidden.
+  std::vector<std::pair<const char*, unity::Component*>> Controls()
+  {
+    return {
+        {"selection mode", Field<"_selectionModeButton", unity::Component*>()},
+        {"confirm", Field<"_confirmSelectionButton", unity::Component*>()},
+        {"close", Field<"_closeButton", unity::Component*>()},
+        {"claim", Field<"_claimBundlesButton", unity::Component*>()},
+        {"reset", Field<"_resetSelectionButton", unity::Component*>()},
+        {"cooldown", Field<"_claimBundlesCooldownTimerWidget", unity::Component*>()},
+    };
+  }
+  // The localizer on the "ready x/y" text.
+  unity::Component* selectedText()
+  { return Field<"_selectedBundlesTextLocalizer", unity::Component*>(); }
+};
+
+// Digit.Prime.Factions.FactionsStoreViewController: the faction shop, one faction tab at a time, with the selection
+// header at its bottom.
+struct FactionsStoreViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Factions", "FactionsStoreViewController">;
+
+  // The faction tabs on the left.
+  il2cpp::Object* tabs()
+  { return Field<"_factionsTabController", il2cpp::Object*>(); }
+  SelectionHeaderWidget* header()
+  { return Field<"_selectionHeaderWidget", SelectionHeaderWidget*>(); }
+  // The shop's title ("FOEDERATION SHOP"), naming the faction on screen; empty when it is no text.
+  std::string title()
+  {
+    auto* text = Field<"_storeTitleText", il2cpp::Object*>();
+    auto* tmp  = text ? text->As<unity::TMP_Text>() : nullptr;
+    return tmp ? tmp->text() : std::string();
+  }
 };
 
 // The forbidden tech inventory tiles and the large selected-item panel.

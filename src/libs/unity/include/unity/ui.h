@@ -79,6 +79,11 @@ struct Button : Behaviour {
   { Call<"Press">(); }
 };
 
+// Any UI control a player can press: Button, Toggle and the game's own.
+struct Selectable : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Selectable">;
+};
+
 struct EventSystem : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.EventSystems", "EventSystem">;
 
@@ -146,6 +151,9 @@ struct TMP_Text : Behaviour {
   { Set<"overflowMode">(value); }
   void SetEnableAutoSizing(bool value)
   { Set<"enableAutoSizing">(value); }
+  // The width the text needs on one line, in its own units.
+  float preferredWidth()
+  { return Get<"preferredWidth", float>(); }
   std::string text()
   { return il2cpp::ToUtf8(Get<"text", Il2CppString*>()); }
   void SetText(std::string_view value)
