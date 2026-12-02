@@ -260,6 +260,21 @@ struct ShopSceneManager : MonoSingleton<ShopSceneManager> {
     return il2cpp::detail::FromBoxed<int32_t>(il2cpp::detail::InvokeBoxed(method.Info(), this, args));
   }
 
+  // The player's selected bundles in `category` that can be refined now, at most `limit`: the collection the game
+  // returns, or null when the method or its limit parameter changed.
+  il2cpp::Object* ReadyBundleList(int64_t category, int32_t limit)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionPurchasableBundlesInCategory", 3);
+    const auto*                 info   = method.Info();
+    if (!info || info->parameters_count != 3
+        || (info->parameters[2]->type != IL2CPP_TYPE_I4 && info->parameters[2]->type != IL2CPP_TYPE_I8))
+      return nullptr;
+    Il2CppObject* reasons = nullptr;
+    int64_t       most    = limit;
+    void*         args[]  = {&category, &reasons, &most, nullptr};
+    return il2cpp::detail::FromBoxed<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(info, this, args));
+  }
+
   // The game's own bulk refine of `category`: one purchase of the player's selected bundles that are ready.
   void BulkClaim(int64_t category)
   {

@@ -3,7 +3,9 @@
 // would: per tab one purchase of the player's selected bundles that are ready, through the game's own
 // BulkClaimSelectionByCategory. Before the next tab it waits for the game's answer to the purchase, or for the tab's
 // ready count to drop, so the server gets no more requests than by hand. A second click stops it, and so does
-// leaving the refinery. The faction claims screen, which uses the same header, gets no button.
+// leaving the refinery; the game's own display of what was refined only pauses it, for up to 10 s. A tab that still
+// reports as many ready bundles after a confirmed purchase is left out for the rest of the session, so its bundles are
+// never refined twice by the button. The faction claims screen, which uses the same header, gets no button.
 
 #include "config.h"
 #include "features/features.h"
@@ -23,6 +25,8 @@
 #include <cstdint>
 #include <format>
 #include <string>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -63,6 +67,23 @@ int32_t                      refinery_all_bundles_done = 0;
 // After a run, what it did, until then.
 std::string                  refinery_all_result;
 RefineryAllClock::time_point refinery_all_result_until{};
+// Since when a run has not seen the refinery; the game's display of what was refined covers it for a moment.
+RefineryAllClock::time_point refinery_all_hidden_since{};
+std::string                  refinery_all_hidden_why;
+
+// The last purchase the game confirmed per tab, until the tab's ready count drops below it.
+struct RefineryAllClaim {
+  int32_t                      sent = 0;
+  RefineryAllClock::time_point at;
+};
+auto& refinery_all_claims = *new std::unordered_map<int64_t, RefineryAllClaim>;
+// Tabs whose ready count stayed after a confirmed purchase: left out for the rest of the session.
+auto& refinery_all_stuck = *new std::unordered_set<int64_t>;
+
+// A run pauses this long while the refinery is covered, then stops.
+constexpr auto kRefineryAllPause = std::chrono::seconds(10);
+// A confirmed purchase whose tab still reports as many ready bundles this long after counts as not taken.
+constexpr auto kRefineryAllSettle = std::chrono::seconds(3);
 
 constexpr float kRefineryAllWidth    = 430;
 constexpr float kRefineryAllGap      = 16;
@@ -210,6 +231,52 @@ void PlaceRefineryAll(unity::RectTransform* button, unity::RectTransform* anchor
                  offset_max.y);
 }
 
+// --- Tabs whose bundles stay ready ---
+
+// Logs once which bundles a left-out tab still reports as ready, as the game describes them.
+void LogRefineryAllStuck(ShopSceneManager* manager, int64_t category, int32_t ready, int32_t sent)
+{
+  std::string bundles;
+  auto*       list = manager->ReadyBundleList(category, 20);
+  if (list && il2cpp::ClassName(list->klass).find("List") != std::string::npos) {
+    for (auto* bundle : il2cpp::Items(reinterpret_cast<il2cpp::List<il2cpp::Object*>*>(list))) {
+      if (!bundle)
+        continue;
+      auto text = il2cpp::ToUtf8(il2cpp::ToString(bundle));
+      if (text.size() > 400)
+        text = text.substr(0, 400) + " ...";
+      bundles += "\n  " + il2cpp::ClassName(bundle->klass) + ": " + text;
+    }
+  } else {
+    bundles = std::string(" (") + (list ? il2cpp::ClassName(list->klass) : std::string("none")) + ")";
+  }
+  spdlog::info("[RefineryAll] tab {}: still {} bundles ready after the game confirmed a purchase of {}; the button "
+               "leaves it out for this session. Its ready bundles:{}",
+               category, ready, sent, bundles);
+}
+
+// The tab's ready bundles for the button: 0 for a tab left out. A tab that still reports at least as many as the
+// game confirmed a purchase of, a few seconds after, is left out from then on; one whose count dropped is fine.
+int32_t RefineryAllReady(ShopSceneManager* manager, int64_t category)
+{
+  if (refinery_all_stuck.contains(category))
+    return 0;
+  const auto ready = manager->ReadyBundles(category);
+  const auto claim = refinery_all_claims.find(category);
+  if (claim == refinery_all_claims.end())
+    return ready;
+  if (ready < claim->second.sent) {
+    refinery_all_claims.erase(claim);
+    return ready;
+  }
+  if (RefineryAllClock::now() - claim->second.at < kRefineryAllSettle)
+    return ready;
+  refinery_all_stuck.insert(category);
+  LogRefineryAllStuck(manager, category, ready, claim->second.sent);
+  refinery_all_claims.erase(claim);
+  return 0;
+}
+
 // --- A run over the tabs ---
 
 void CountRefineryAll(ShopSceneManager* manager)
@@ -218,7 +285,7 @@ void CountRefineryAll(ShopSceneManager* manager)
   refinery_all_ready_tabs    = 0;
   refinery_all_ready_bundles = 0;
   for (const auto category : manager->RefineryCategories())
-    if (const auto ready = manager->ReadyBundles(category); ready > 0) {
+    if (const auto ready = RefineryAllReady(manager, category); ready > 0) {
       ++refinery_all_ready_tabs;
       refinery_all_ready_bundles += ready;
     }
@@ -238,7 +305,7 @@ void StartRefineryAll(ShopSceneManager* manager)
 {
   refinery_all_queue.clear();
   for (const auto category : manager->RefineryCategories())
-    if (manager->ReadyBundles(category) > 0)
+    if (RefineryAllReady(manager, category) > 0)
       refinery_all_queue.push_back(category);
   if (refinery_all_queue.empty())
     return;
@@ -266,6 +333,9 @@ void StepRefineryAll(ShopSceneManager* manager)
     if (answered || dropped) {
       refinery_all_waiting  = false;
       refinery_all_timeouts = 0;
+      // Confirmed: RefineryAllReady checks a few seconds later whether the tab's count dropped.
+      if (refinery_all_answered)
+        refinery_all_claims[category] = {refinery_all_sent, refinery_all_claimed_at};
       // Bundles left that are still ready, fewer than before: the same tab once more.
       if (ready <= 0 || ready >= refinery_all_sent || refinery_all_attempts >= kRefineryAllMaxAttempts) {
         ++refinery_all_index;
@@ -287,7 +357,7 @@ void StepRefineryAll(ShopSceneManager* manager)
   }
   while (refinery_all_index < refinery_all_queue.size()) {
     const auto category = refinery_all_queue[refinery_all_index];
-    const auto ready    = manager->ReadyBundles(category);
+    const auto ready    = RefineryAllReady(manager, category);
     if (ready <= 0) {
       ++refinery_all_index;
       refinery_all_attempts = 0;
@@ -341,12 +411,38 @@ void RefineryAllFrame()
   auto* manager = header && unity::Alive(header) ? RefineryAllManager() : nullptr;
   auto* anchor_component = manager ? header->claimButton() : nullptr;
   auto* anchor = unity::Alive(anchor_component) ? anchor_component->transform()->As<unity::RectTransform>() : nullptr;
-  const bool shown = anchor && unity::ActiveAndEnabled(header) && CanvasController::Shows(header)
-                     && manager->IsRefiningCategory() && !manager->IsBulkClaimFeatureDisabled();
-  if (!shown) {
-    StopRefineryAll("Raffinerie verlassen, angehalten");
+  // Why the refinery does not show, for the log of a paused run; empty while it shows.
+  const char* why = !header ? "no header"
+                    : !manager ? "no shop manager"
+                    : !anchor ? "no bulk refine button"
+                    : !unity::ActiveAndEnabled(header) ? "header inactive"
+                    : !CanvasController::Shows(header) ? "canvas hidden"
+                    : !manager->IsRefiningCategory() ? "not a refinery tab"
+                    : manager->IsBulkClaimFeatureDisabled() ? "bulk refine disabled"
+                                                            : "";
+  if (*why) {
     HideRefineryAll();
+    if (!refinery_all_running)
+      return;
+    // The game's display of what was refined covers the refinery for a moment: the run waits for it.
+    const auto now = RefineryAllClock::now();
+    if (refinery_all_hidden_why.empty()) {
+      refinery_all_hidden_since = now;
+      refinery_all_hidden_why   = why;
+      spdlog::info("[RefineryAll] the refinery does not show ({}); the run waits", why);
+    }
+    if (now - refinery_all_hidden_since > kRefineryAllPause) {
+      refinery_all_hidden_why.clear();
+      StopRefineryAll("Raffinerie verlassen, angehalten");
+    }
     return;
+  }
+  if (!refinery_all_hidden_why.empty()) {
+    spdlog::info("[RefineryAll] the refinery shows again after {} ms; the run goes on",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(RefineryAllClock::now()
+                                                                        - refinery_all_hidden_since)
+                     .count());
+    refinery_all_hidden_why.clear();
   }
 
   auto* button = refinery_all_button.Get<unity::RectTransform>();
@@ -393,6 +489,7 @@ void RefineryAllFrame()
 
 void ResetRefineryAll()
 {
+  refinery_all_hidden_why.clear();
   refinery_all_running    = false;
   refinery_all_waiting    = false;
   refinery_all_visible    = false;
