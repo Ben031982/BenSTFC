@@ -25,14 +25,26 @@ struct BattleResultService : il2cpp::Object {
   { return Call<"GetBattleReportHeaders", il2cpp::Object*>(); }
 };
 
+// Digit.Client.UI.CachedService<T>: a struct that holds the service once looked up.
+struct BattleResultsCachedService {
+  il2cpp::Object* service;
+};
+
 struct BattleResultsManager : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.BattleResults", "BattleResultsManager">;
 
   // The game's one manager; null before the game made it. A missing field reads as null and is logged once.
   static BattleResultsManager* Instance()
   { return Class::Field<"s_instance", BattleResultsManager*>(); }
+  // _cachedService is a CachedService<BattleResultService> struct: the service it holds, or the one its Service
+  // getter looks up while it holds none yet.
   BattleResultService* service()
-  { return static_cast<BattleResultService*>(Field<"_cachedService", il2cpp::Object*>()); }
+  {
+    auto* held = Field<"_cachedService", BattleResultsCachedService>().service;
+    if (!held)
+      held = CallOnField<"_cachedService", BattleResultsCachedService, "get_Service", il2cpp::Object*>();
+    return static_cast<BattleResultService*>(held);
+  }
 
   // The fetched report (BattleResultData), or null while it is not fetched.
   il2cpp::Object* Report(int64_t id)
