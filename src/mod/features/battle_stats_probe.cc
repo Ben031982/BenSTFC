@@ -84,8 +84,8 @@ std::string BattleStatsProbeSimple(const Il2CppType* type, const void* data)
   if (kind == IL2CPP_TYPE_VALUETYPE && klass && il2cpp::ClassName(klass) == "System.DateTime") {
     unity::DateTime time{};
     std::memcpy(&time, data, sizeof(time));
-    const auto unix = time.UnixSeconds();
-    return unix ? std::format("unix {} ({} min ago)", *unix, (std::time(nullptr) - *unix) / 60) : "unset";
+    const auto seconds = time.UnixSeconds();
+    return seconds ? std::format("unix {} ({} min ago)", *seconds, (std::time(nullptr) - *seconds) / 60) : "unset";
   }
   const bool number = (kind >= IL2CPP_TYPE_I1 && kind <= IL2CPP_TYPE_U8)
                       || (kind == IL2CPP_TYPE_VALUETYPE && klass && il2cpp_class_is_enum(klass));
@@ -330,7 +330,7 @@ void BattleStatsProbeBattles()
 
   // The last raid on the own station, or by the player: the property's type is not known, so it is read boxed.
   if (const auto* getter = il2cpp_class_get_method_from_name(service->klass, "get_LastRaidedInfo", 0)) {
-    auto* boxed  = il2cpp::detail::InvokeBoxed(getter, service, nullptr);
+    auto* boxed  = static_cast<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(getter, service, nullptr));
     auto  raided = BattleStatsProbeTypeName(getter->return_type) + " " + BattleStatsProbeDump(boxed, 2);
     if (raided != battle_stats_probe_raided) {
       battle_stats_probe_raided = raided;
