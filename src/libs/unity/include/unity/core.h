@@ -188,6 +188,8 @@ struct Transform : il2cpp::Object {
   { Call<"SetParent">(parent, worldPositionStays); }
   void SetAsFirstSibling()
   { Call<"SetAsFirstSibling">(); }
+  void SetAsLastSibling()
+  { Call<"SetAsLastSibling">(); }
   // A descendant by slash-separated path below this one, e.g. "Hint/Background".
   Transform* Find(std::string_view path)
   { return Call<"Find", Transform*>(il2cpp::NewString(path)); }

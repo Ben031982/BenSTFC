@@ -123,6 +123,13 @@ galaxy_zoom_speed = 5.0
 # Kurzfassung im Kampfbericht: Crew, Runden, Schaden, Beute
 battle_summary = true
 
+# Kampf-Statistik: zählt jeden Kampf (Siege, Niederlagen, Raids, eigene Verluste) in eine eigene Datei,
+# community_patch_battle_stats.toml. Knopf "Kampf-Statistik" im eigenen Spielerprofil mit Heute und Woche.
+battle_stats = true
+
+# Stunde des Tagesresets für die Kampf-Statistik, Ortszeit 0 bis 23. Die Woche beginnt montags zu dieser Stunde.
+battle_stats_reset_hour = 5
+
 # Knopf "Alle Reiter raffinieren" in der Raffinerie: raffiniert die ausgewählten, bereiten Pakete aller Reiter
 # nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab.
 refinery_all = true

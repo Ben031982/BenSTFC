@@ -17,8 +17,22 @@ struct BattleReportViewController : unity::Behaviour {
   { return Field<"_logShowing", bool>(); }
 };
 
+// Digit.PrimeServer.Services.BattleResultService: the battle report headers the game keeps, the newest 300. Read on
+// its runtime class.
+struct BattleResultService : il2cpp::Object {
+  // A List<BattleResultHeader>, newest first.
+  il2cpp::Object* Headers()
+  { return Call<"GetBattleReportHeaders", il2cpp::Object*>(); }
+};
+
 struct BattleResultsManager : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.BattleResults", "BattleResultsManager">;
+
+  // The game's one manager; null before the game made it. A missing field reads as null and is logged once.
+  static BattleResultsManager* Instance()
+  { return Class::Field<"s_instance", BattleResultsManager*>(); }
+  BattleResultService* service()
+  { return static_cast<BattleResultService*>(Field<"_cachedService", il2cpp::Object*>()); }
 
   // The fetched report (BattleResultData), or null while it is not fetched.
   il2cpp::Object* Report(int64_t id)

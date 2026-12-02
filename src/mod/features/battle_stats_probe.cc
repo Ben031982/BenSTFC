@@ -13,6 +13,7 @@
 #include "features/features.h"
 
 #include "game/battle.h"
+#include "game/profile.h"
 
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
@@ -36,10 +37,8 @@
 
 namespace
 {
-// Digit.Prime.PlayerProfile.PlayerProfileViewController: a player's profile, own or another's.
-struct BattleStatsProbeProfile : unity::Behaviour {
-  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.PlayerProfile", "PlayerProfileViewController">;
-};
+// The profile, tracked by battle_stats.cc with the same methods.
+using BattleStatsProbeProfile = PlayerProfileViewController;
 
 using BattleStatsProbeClock = std::chrono::steady_clock;
 
@@ -528,7 +527,8 @@ void BattleStatsProbeReset()
 
 bool InstallBattleStatsProbe()
 {
-  // Shown and hidden with the profile, so an instance is found only while a profile is open.
+  // Shown and hidden with the profile, so an instance is found only while a profile is open. Tracking the class a
+  // second time does nothing.
   unity::Track<BattleStatsProbeProfile>("AboutToShow", "AboutToHide");
   return true;
 }

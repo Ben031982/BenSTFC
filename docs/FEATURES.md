@@ -70,6 +70,14 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   `ui.daily_bulk_claim_factions` lists the factions; blank means all three, and `none` by itself excludes all of them. Other dailies stay eligible.
 - Show the alliance leadership's announcements: "!NGO <text>" in alliance chat from the admiral or a commodore becomes a banner below the chat preview and stands out in chat, until "!NGO-ENDE" or `[ngo] announcement_max_days`. `[ngo] announcements`, on by default; ALT-T hides the banner until the next one. The announcement is also the first loading screen's tip and joins the loading tips. Installed with `chatpatches`.
 - Sum up an opened battle report in a panel next to it: result, rounds, hits, crits, damage dealt and taken (with the hull repaired during the battle), hull afterwards, bridge crew and loot; an armada for all players together. On Windows, a button copies it to the clipboard as an image, to paste into Discord. `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed.
+- Count every battle into daily totals: `[ngo] battle_stats`, on by default, reads the battle report headers the game
+  keeps (only the newest 300, so about an hour of hostile fighting) every 10 s, without fetching anything, and adds
+  each new battle once to its game day in `community_patch_battle_stats.toml`: battles, wins and losses against
+  hostiles, players and armadas, raids, attacks on the own station, and own ships destroyed. A game day starts at
+  `[ngo] battle_stats_reset_hour` local time (5 by default), a week on Monday at that hour; 14 days are kept. A
+  "Kampf-Statistik" button in the own profile's title bar, between the title and the close button, opens a panel with
+  today's and this week's totals. No loot, damage or cargo: they are only in the full report. Test build. Always
+  installed.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
   tab, the purchase the tab's own button would send for the selected bundles that are ready, and waits for the

@@ -409,6 +409,10 @@ public:
     int32_t announcement_max_days = 7;
     // A summary of an opened battle report next to it.
     bool battle_summary = true;
+    // Daily totals of every battle, kept in their own file, behind a button in the own profile. A game day starts at
+    // this local hour, a week on Monday at that hour.
+    bool    battle_stats            = true;
+    int32_t battle_stats_reset_hour = 5;
     // A button in the refinery that refines every tab's selected, ready bundles in turn.
     bool refinery_all = true;
     // Look on GitHub for a newer NGO release and say so in the settings panel and on a loading screen.

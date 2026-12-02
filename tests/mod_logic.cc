@@ -8,6 +8,7 @@
 #include "features/ship_shortcut_hint.h"
 #include "features/toast_text.h"
 #include "features/announcements.h"
+#include "features/battle_stats.h"
 #include "features/battle_summary.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
@@ -33,6 +34,7 @@
 #include <limits>
 #include <set>
 #include <source_location>
+#include <sstream>
 #include <utility>
 
 namespace
@@ -1578,6 +1580,61 @@ void MouseNavigationGestures()
           "cancelled gesture does not become a command");
   }
 }
+// [ngo] battle_stats: the kind of a battle, its game day and week, and the daily totals in their own file.
+void BattleStats()
+{
+  using namespace battle_stats;
+  Check(KindOf(2, false, false, false, false) == Kind::kHostile, "a hostile is a hostile");
+  Check(KindOf(0, false, false, false, true) == Kind::kPlayer, "a fleet battle against a player");
+  Check(KindOf(8, false, false, true, false) == Kind::kArmada, "an armada");
+  Check(KindOf(1, false, false, false, true) == Kind::kRaid, "a battle type Base is a raid");
+  Check(KindOf(0, false, true, false, true) == Kind::kRaid, "an enemy station is a raid");
+  Check(KindOf(1, true, false, false, true) == Kind::kStation, "the own station comes first");
+
+  const int64_t dec2 = DaysFromCivil(2026, 12, 2);
+  Check(DayKey(dec2) == "2026-12-02" && DayFromKey("2026-12-02") == dec2, "a day and its key");
+  Check(!DayFromKey("2026-13-02") && !DayFromKey("02.12.2026"), "a broken key is no day");
+  Check(GameDay(dec2 * 86400 + 4 * 3600 + 59 * 60, 5) == dec2 - 1, "04:59 still counts to the day before");
+  Check(GameDay(dec2 * 86400 + 5 * 3600, 5) == dec2, "05:00 starts the day");
+  Check(WeekStart(dec2) == DaysFromCivil(2026, 11, 30), "the week of Wednesday 02.12. starts on Monday 30.11.");
+  Check(WeekStart(DaysFromCivil(2026, 11, 30)) == DaysFromCivil(2026, 11, 30), "a Monday starts its own week");
+  Check(WeekStart(DaysFromCivil(2026, 12, 6)) == DaysFromCivil(2026, 11, 30), "Sunday is still the same week");
+  Check(Number(0) == "0" && Number(999) == "999" && Number(1240) == "1.240" && Number(1234567) == "1.234.567",
+        "German thousands");
+
+  Store store;
+  Check(store.Add({.id = 1, .kind = Kind::kHostile, .won = true}, dec2), "a new battle counts");
+  Check(!store.Add({.id = 1, .kind = Kind::kHostile, .won = true}, dec2), "the same battle counts once");
+  store.Add({.id = 2, .kind = Kind::kPlayer, .won = false, .lost = {"U.S.S. Dauntless"}}, dec2);
+  store.Add({.id = 3, .kind = Kind::kRaid, .won = true}, dec2);
+  store.Add({.id = 4, .kind = Kind::kHostile, .won = true}, dec2 - 1);
+  store.Add({.id = 5, .kind = Kind::kArmada, .won = true, .lost = {""}}, dec2 - 20);
+  const auto today = store.Sum(dec2, dec2);
+  Check(today.Fights().battles == 2 && today.Fights().wins == 1 && today.Fights().losses == 1,
+        "the totals on top leave the stations out");
+  Check(today[Kind::kRaid].battles == 1 && today.lost.at("U.S.S. Dauntless") == 1, "raids and own losses");
+  Check(store.Sum(dec2 - 1, dec2).Fights().battles == 3, "a week sums its days");
+  store.Prune(dec2);
+  Check(!store.Days().contains(dec2 - 20) && store.Days().contains(dec2 - 1), "old days go, recent ones stay");
+  Check(store.Seen(5), "a pruned day's battles are still known");
+
+  std::ostringstream text;
+  text << store.ToToml();
+  const auto read  = Store::FromToml(toml::parse(text.str()));
+  const auto again = read.Sum(dec2, dec2);
+  Check(read.Seen(1) && read.Seen(5) && !read.Seen(6), "the file keeps the counted battles");
+  Check(again.Fights().battles == 2 && again.lost.at("U.S.S. Dauntless") == 1 && again[Kind::kRaid].wins == 1,
+        "the file keeps the totals and the ship names");
+  Check(Summary(today).starts_with("2 Kämpfe (1 Siege, 1 Niederlagen); Feinde 1 (0 verloren)"), "the log line");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.battle_stats && defaults->ui.battle_stats_reset_hour == 5, "on by default, day from 05:00");
+  const auto set =
+      Config::Parse(toml::parse("[ngo]\nbattle_stats = false\nbattle_stats_reset_hour = 7"), effective, false);
+  Check(!set->ui.battle_stats && set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats and its reset hour");
+}
+
 int main()
 {
   ShipHints();
@@ -1599,6 +1656,7 @@ int main()
   NgoSection();
   Announcements();
   BattleSummary();
+  BattleStats();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

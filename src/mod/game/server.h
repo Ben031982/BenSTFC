@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <vector>
 
 struct ByteString : il2cpp::Object {
   using Class = il2cpp::Class<"Google.Protobuf", "Google.Protobuf", "ByteString">;
@@ -467,6 +468,23 @@ enum class BattleType : int32_t {
   PvpChainShot                = 16,
 };
 
+// One side of a battle as the journal sums it up: each ship's hull and its hull points at the end. Read on its runtime
+// class, Digit.PrimeServer.Models.JournalFleetSummaryProto.
+struct JournalFleetSummary : il2cpp::Object {
+  // The hull points each ship had left, in the order of its hulls; a destroyed ship has 0.
+  std::vector<int64_t> FinalHullPoints()
+  {
+    std::vector<int64_t> points;
+    // A protobuf RepeatedField<long>: the values in `array`, the first `count` of them in use.
+    auto*         repeated = Field<"finalShipHps_", il2cpp::Object*>();
+    auto*         values   = repeated ? repeated->Field<"array", il2cpp::Array<int64_t>*>() : nullptr;
+    const int32_t count    = repeated ? repeated->Field<"count", int32_t>() : 0;
+    for (int32_t i = 0; values && i < count && static_cast<size_t>(i) < values->size(); ++i)
+      points.push_back((*values)[static_cast<size_t>(i)]);
+    return points;
+  }
+};
+
 // What a battle toast's Data is.
 struct BattleResultHeader : il2cpp::Object {
   using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "BattleResultHeader">;
@@ -485,6 +503,26 @@ struct BattleResultHeader : il2cpp::Object {
   { return Get<"PlayerShipHullId", int64_t>(); }
   int64_t EnemyShipHullId()
   { return Get<"EnemyShipHullId", int64_t>(); }
+  int64_t Id()
+  { return Get<"ID", int64_t>(); }
+  unity::DateTime StartTime()
+  { return Get<"BattleStartTime", unity::DateTime>(); }
+  int64_t PlayerFleetId()
+  { return Get<"PlayerFleetId", int64_t>(); }
+  bool IsPlayerWinner()
+  { return Get<"IsPlayerWinner", bool>(); }
+  bool IsPlayerStarbase()
+  { return Get<"IsPlayerStarbase", bool>(); }
+  bool IsEnemyStarbase()
+  { return Get<"IsEnemyStarbase", bool>(); }
+  bool IsArmadaBattle()
+  { return Get<"IsArmadaBattle", bool>(); }
+  bool IsPlayerVersusPlayer()
+  { return Get<"IsPlayerVersusPlayer", bool>(); }
+
+  // The player's side as the journal sums it up.
+  JournalFleetSummary* playerFleetSummary()
+  { return static_cast<JournalFleetSummary*>(Field<"_playerFleetSummary", il2cpp::Object*>()); }
 };
 
 // What an ArmadaCreated toast's Data is. These classes are read on their runtime classes: the toast payload types

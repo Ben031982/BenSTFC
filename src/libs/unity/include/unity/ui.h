@@ -122,6 +122,7 @@ struct TMP_Text : Behaviour {
   enum class Alignment : int32_t {
     Left   = 0x201,
     Center = 0x202,
+    Right  = 0x204,
   };
   // TMPro.TextOverflowModes, the ones in use.
   enum class Overflow : int32_t {
