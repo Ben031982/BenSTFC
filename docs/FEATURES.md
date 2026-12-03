@@ -81,13 +81,15 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
   tab, the purchase the tab's own button would send for the selected bundles that are ready, and waits for the
-  game's answer before the next. A second click or leaving the refinery stops it; the game's display of what was
-  refined only pauses it. A tab that still reports as many ready bundles after a confirmed purchase is left out for
-  the rest of the session. The button sits left of whichever of the game's header controls show, measured on screen,
+  game's answer before the next: its display of what was refined, which the run leaves up for 2 s and then closes
+  with the display's own "FERTIG" button, as a click would. Where that does not close it, the run waits for the
+  player to close it and logs why. A second click or leaving the refinery stops it. A tab that still reports as many
+  ready bundles after the display showed is left out for the rest of the session. The button sits left of whichever of the game's header controls show, measured on screen,
   with a shorter text or none where the room is short. The faction shop, which shows one faction at a time, gets a
   button "Alle Fraktionen einfordern" right of its claim button: it opens each faction tab in turn through the
   game's own tab bar and claims there the selected bundles that are ready, the same way, then opens the faction it
-  started from again. The game's display of what was claimed pauses it for as long as the shop is there. German text.
+  started from again. The game's display of what was claimed is closed the same way. Outside a run the display is
+  left alone. German text.
 - Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy and system views. Its first tab switches and steps the `[ngo]` settings, and on Windows opens the settings file in Notepad for the texts; its second edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its third tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
 - Start a new NGO player from the alliance's settings: when there is no settings file yet, the mod writes `docs/configuration/example_community_patch_settings_de-x-ngo.toml`, built in, before it first reads the settings. That is the German example with an `[ngo]` block on top: the current territory defenses, the mining-agreement tips and the recommended defaults, which each player then changes in game (ALT-E). An existing file is never touched.
 - Hear of a newer NGO release: with `[ngo] update_check`, on by default, the mod asks GitHub at game start and every 6 hours for the fork's latest release and whether it has commits the running build lacks. A newer one shows in the settings panel (ALT-E), with a button that opens its download page, and on the first loading screen and among the tips. Nothing of the player's is sent and nothing is downloaded; local builds never check. German text.

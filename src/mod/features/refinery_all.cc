@@ -99,11 +99,29 @@ constexpr float kRefineryAllBriefWide = 260;
 constexpr float kRefineryAllLeast     = 160;
 // A purchase the game has not answered by then counts as lost; two in a row stop the run.
 constexpr auto kRefineryAllTimeout = std::chrono::seconds(8);
-// The least time between two purchases after the game's answer, and after only the ready count dropped.
+// The least time between the game's display of a purchase closing and the next purchase.
 constexpr auto kRefineryAllAnswerGap = std::chrono::milliseconds(700);
-constexpr auto kRefineryAllDropGap   = std::chrono::milliseconds(1500);
 // Purchases of one tab in a row, while each leaves bundles that are still ready.
 constexpr int32_t kRefineryAllMaxAttempts = 5;
+
+// The game's display of what was refined or claimed, which a run waits for after each purchase and closes itself.
+struct RefineryAllDisplay {
+  // It came up since the run's last purchase; it shows now; since when, and since when it closed.
+  bool                         seen  = false;
+  bool                         shows = false;
+  RefineryAllClock::time_point opened{};
+  RefineryAllClock::time_point closed{};
+  // How often the run pressed its button, and when last; it gave up and leaves it to the player.
+  int32_t                      presses = 0;
+  RefineryAllClock::time_point pressed{};
+  bool                         given_up = false;
+};
+auto& refinery_all_display = *new RefineryAllDisplay;
+// The display shows this long before the run closes it, and a press that did not close it is followed by the other
+// way of pressing after this long; after both, the player closes it.
+constexpr auto kRefineryAllDisplayTime = std::chrono::seconds(2);
+// A purchase whose ready count dropped without the display coming up goes on after this long.
+constexpr auto kRefineryAllNoDisplay = std::chrono::seconds(4);
 
 // How much text the room next to the game's controls takes.
 enum RefineryAllRoom : int32_t {
@@ -197,8 +215,9 @@ ShopSceneManager* RefineryAllManager()
 void ShopSceneManager_OnPurchaseMultipleSuccess_Hook(auto original, ShopSceneManager* _this, il2cpp::Object* bundles)
 {
   original(_this, bundles);
-  // The game calls this far more often than the player claims, thousands of times a second at times: only the first
-  // call while a run waits for an answer is logged, the others are counted and the count logged once a minute.
+  // The game calls this far more often than the player claims, thousands of times a second at times, so a run does
+  // not take it as the answer: only the first call while a run waits is logged, the others are counted and the count
+  // logged once a minute.
   if (refinery_all_running && refinery_all_waiting && !refinery_all_answered) {
     refinery_all_answered = true;
     spdlog::info("[RefineryAll] the game confirmed a purchase (refinery run)");
@@ -703,6 +722,100 @@ void RefineryAllCoverProbe(const char* run, RefineryAllClock::duration hidden, b
                added.empty() ? " none" : added, all);
 }
 
+// --- The display of what was refined or claimed ---
+// After each purchase of a run the game shows what it gave in ChestSummary_Canvas, over the shop, with the button
+// "FERTIG" (MiddleButton) that closes it. A run waits for it, leaves it up for a moment, then presses that button as
+// the player's click would; outside a run it is left alone.
+
+constexpr std::string_view kRefineryAllDisplayCanvas = "ChestSummary_Canvas";
+constexpr std::string_view kRefineryAllDisplayButton = "MiddleButton";
+
+// The display's canvas while it shows.
+unity::GameObject* RefineryAllDisplayObject()
+{
+  for (const auto& [canvas, name] : RefineryAllVisibleCanvases())
+    if (name == kRefineryAllDisplayCanvas)
+      return canvas->gameObject();
+  return nullptr;
+}
+
+// Presses the display's close button: the first time through UnityEngine.UI.Button's own press, which checks that the
+// button is active and interactable and calls its listeners; the second time as a pointer click on the control. Says
+// which way it took, or why it could not.
+std::string PressRefineryAllDisplay(unity::GameObject* display, int32_t attempt)
+{
+  auto* controls = display->GetComponentsInChildren<unity::Selectable>(false);
+  for (size_t i = 0; controls && i < controls->size(); ++i) {
+    auto* control = (*controls)[i];
+    auto* owner   = unity::Alive(control) ? control->gameObject() : nullptr;
+    if (!owner || owner->Name() != kRefineryAllDisplayButton)
+      continue;
+    const auto kind = il2cpp::ClassName(control->klass);
+    if (attempt == 0) {
+      if (auto* button = owner->GetComponent<unity::Button>(); unity::Alive(button)) {
+        button->Press();
+        return std::format("pressed {} ({}) as a button", kRefineryAllDisplayButton, kind);
+      }
+    }
+    if (control->HasMethod<void(il2cpp::Object*)>("OnPointerClick")) {
+      if (auto* event = il2cpp::New<unity::PointerEventData>(unity::EventSystem::current())) {
+        control->Call<"OnPointerClick">(event);
+        return std::format("clicked {} ({}) as a pointer would", kRefineryAllDisplayButton, kind);
+      }
+      return std::format("{} ({}) found, but no pointer event could be made", kRefineryAllDisplayButton, kind);
+    }
+    return std::format("{} ({}) found, but it is no button and takes no pointer click", kRefineryAllDisplayButton,
+                       kind);
+  }
+  return std::format("no {} on the display", kRefineryAllDisplayButton);
+}
+
+// Every tick while a run waits for the answer to a purchase: notes the display, and closes it once it showed long
+// enough. `run` names the run for the log.
+void WatchRefineryAllDisplay(const char* run)
+{
+  auto&      display = refinery_all_display;
+  const auto now     = RefineryAllClock::now();
+  auto*      object  = RefineryAllDisplayObject();
+  if (!object) {
+    if (display.shows) {
+      display.shows  = false;
+      display.closed = now;
+      spdlog::info("[RefineryAll] {} run: the display of what the game gave closed after {} ms", run,
+                   std::chrono::duration_cast<std::chrono::milliseconds>(now - display.opened).count());
+    }
+    return;
+  }
+  if (!display.shows) {
+    display.shows  = true;
+    display.opened = now;
+    if (!display.seen)
+      spdlog::info("[RefineryAll] {} run: the display of what the game gave came up", run);
+    display.seen = true;
+  }
+  if (display.given_up || now - display.opened < kRefineryAllDisplayTime
+      || (display.presses > 0 && now - display.pressed < kRefineryAllDisplayTime))
+    return;
+  if (display.presses >= 2) {
+    display.given_up = true;
+    spdlog::info("[RefineryAll] {} run: the display stays up after both ways of pressing {}; the run waits for the "
+                 "player to close it",
+                 run, kRefineryAllDisplayButton);
+    return;
+  }
+  const auto how  = PressRefineryAllDisplay(object, display.presses);
+  display.pressed = now;
+  ++display.presses;
+  spdlog::info("[RefineryAll] {} run: closing the display after {} ms: {}", run,
+               std::chrono::duration_cast<std::chrono::milliseconds>(now - display.opened).count(), how);
+}
+
+// At each purchase of a run: the display has not come up for it yet.
+void ResetRefineryAllDisplay()
+{
+  refinery_all_display = {};
+}
+
 // --- A run over the tabs ---
 
 void CountRefineryAll(ShopSceneManager* manager)
@@ -758,23 +871,28 @@ void StepRefineryAll(ShopSceneManager* manager)
 {
   const auto now = RefineryAllClock::now();
   if (refinery_all_waiting) {
+    // The game's answer is its display of what was refined, closed again, or else a ready count that dropped and no
+    // display for a while. The game's purchase confirmation comes far too often to tell.
+    const auto& display = refinery_all_display;
+    if (display.shows)
+      return;
     const auto category = refinery_all_queue[refinery_all_index];
     const auto ready    = manager->ReadyBundles(category);
     const auto elapsed  = now - refinery_all_claimed_at;
-    const bool answered = refinery_all_answered && elapsed >= kRefineryAllAnswerGap;
-    const bool dropped  = ready < refinery_all_sent && elapsed >= kRefineryAllDropGap;
-    if (answered || dropped) {
+    const bool closed   = display.seen && now - display.closed >= kRefineryAllAnswerGap;
+    const bool dropped  = !display.seen && ready < refinery_all_sent && elapsed >= kRefineryAllNoDisplay;
+    if (closed || dropped) {
       refinery_all_waiting  = false;
       refinery_all_timeouts = 0;
-      // Confirmed: RefineryAllReady checks a few seconds later whether the tab's count dropped.
-      if (refinery_all_answered)
-        refinery_all_claims[category] = {refinery_all_sent, refinery_all_claimed_at};
+      // Answered: RefineryAllReady checks a few seconds later whether the tab's count dropped.
+      if (closed)
+        refinery_all_claims[category] = {refinery_all_sent, now};
       // Bundles left that are still ready, fewer than before: the same tab once more.
       if (ready <= 0 || ready >= refinery_all_sent || refinery_all_attempts >= kRefineryAllMaxAttempts) {
         ++refinery_all_index;
         refinery_all_attempts = 0;
       }
-    } else if (elapsed > kRefineryAllTimeout) {
+    } else if (!display.seen && elapsed > kRefineryAllTimeout) {
       spdlog::info("[RefineryAll] tab {}: no answer to the purchase after {} s", category,
                    std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count());
       refinery_all_waiting = false;
@@ -805,6 +923,7 @@ void StepRefineryAll(ShopSceneManager* manager)
     refinery_all_claimed_at = now;
     spdlog::info("[RefineryAll] tab {}: refining {} bundles", category, ready);
     RefineryAllCanvasSnapshot();
+    ResetRefineryAllDisplay();
     manager->BulkClaim(category);
     return;
   }
@@ -959,8 +1078,8 @@ void RefineryAllFactionProbe(SelectionHeaderWidget* header, ShopSceneManager* ma
 // The faction shop shows one faction at a time; its selection and ready bundles are those of the faction on screen,
 // all in the one category Factions. A run opens each faction tab in turn through the game's own tab bar, as the
 // player's click on the tab would, and claims there what the player selected and is ready, through the game's own
-// claim, as the player's click on its claim button would. The game's display of what was claimed covers the shop for
-// a moment: the run waits for it as long as the shop is open. In the end it opens the faction it started from again.
+// claim, as the player's click on its claim button would. The game's display of what was claimed covers the shop: the
+// run waits for it, closes it after a moment and goes on. In the end it opens the faction it started from again.
 
 // The faction shop, looked for at most every 2 s.
 FactionsStoreViewController* FactionAllStore()
@@ -1100,15 +1219,21 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
     faction_all_since    = now;
     spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
     RefineryAllCanvasSnapshot();
+    ResetRefineryAllDisplay();
     manager->BulkClaim(category);
     return;
   }
 
   case kFactionAllAnswer: {
-    const auto ready    = manager->ReadyBundles(category);
-    const bool answered = faction_all_answered && elapsed >= kRefineryAllAnswerGap;
-    const bool dropped  = ready < faction_all_sent && elapsed >= kRefineryAllDropGap;
-    if (ready < faction_all_sent && (answered || dropped)) {
+    // As in the refinery: the game's display of what was claimed, closed again, or a ready count that dropped and no
+    // display for a while.
+    const auto& display = refinery_all_display;
+    if (display.shows)
+      return;
+    const auto ready   = manager->ReadyBundles(category);
+    const bool closed  = display.seen && now - display.closed >= kRefineryAllAnswerGap;
+    const bool dropped = !display.seen && elapsed >= kRefineryAllNoDisplay;
+    if (ready < faction_all_sent && (closed || dropped)) {
       faction_all_timeouts = 0;
       // Bundles left that are still ready, fewer than before: the same faction once more.
       if (ready > 0 && faction_all_attempts < kRefineryAllMaxAttempts) {
@@ -1119,15 +1244,15 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       }
       return;
     }
-    // Confirmed, yet as many still ready a few seconds after: the faction is left out for this session.
-    if (faction_all_answered) {
+    // Answered, yet as many still ready a few seconds after: the faction is left out for this session.
+    if (display.seen) {
       faction_all_timeouts = 0;
-      if (elapsed >= kRefineryAllSettle) {
+      if (now - display.closed >= kRefineryAllSettle) {
         const auto title = store->title();
         faction_all_stuck.insert(std::format("{}|{}", faction_all_index, title));
         LogRefineryAllBundles(manager, category, ready,
-                              std::format("faction \"{}\" still has as many after the game confirmed a purchase of "
-                                          "{}, so the button leaves it out for this session",
+                              std::format("faction \"{}\" still has as many after the game showed what a claim of {} "
+                                          "gave, so the button leaves it out for this session",
                                           title, faction_all_sent));
         NextFactionAll();
       }
@@ -1159,6 +1284,8 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
                      && !manager->IsRefiningCategory() && !manager->IsBulkClaimFeatureDisabled();
   if (faction_all_running) {
     const auto now = RefineryAllClock::now();
+    if (faction_all_phase == kFactionAllAnswer)
+      WatchRefineryAllDisplay("faction");
     if (!store) {
       FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
     } else if (!shows) {
@@ -1279,6 +1406,9 @@ void RefineryAllFrame()
     return;
   }
 
+  if (refinery_all_running && refinery_all_waiting)
+    WatchRefineryAllDisplay("refinery");
+
   // Why the refinery does not show, for the log of a paused run; empty while it shows.
   const char* why = !header ? "no header"
                     : !manager ? "no shop manager"
@@ -1301,7 +1431,9 @@ void RefineryAllFrame()
       spdlog::info("[RefineryAll] the refinery does not show ({}); the run waits", why);
     }
     RefineryAllCoverProbe("refinery", now - refinery_all_hidden_since, refinery_all_cover_logged);
-    if (now - refinery_all_hidden_since > kRefineryAllPause) {
+    // While the display shows, the run waits for it as long as for the faction shop.
+    const auto pause = refinery_all_display.shows ? kFactionAllAway : kRefineryAllPause;
+    if (now - refinery_all_hidden_since > pause) {
       refinery_all_hidden_why.clear();
       StopRefineryAll("Raffinerie verlassen, angehalten", "Angehalten");
     }
