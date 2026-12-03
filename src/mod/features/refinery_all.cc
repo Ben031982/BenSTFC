@@ -70,6 +70,9 @@ RefineryAllClock::time_point refinery_all_result_until{};
 RefineryAllClock::time_point refinery_all_hidden_since{};
 std::string                  refinery_all_hidden_why;
 bool                         refinery_all_cover_logged = false;
+// Purchases the game confirmed outside a run since the last count logged, and when that was.
+int64_t                      refinery_all_confirmations = 0;
+RefineryAllClock::time_point refinery_all_confirmations_logged{};
 
 // The last purchase the game confirmed per tab, until the tab's ready count drops below it.
 struct RefineryAllClaim {
@@ -194,13 +197,17 @@ ShopSceneManager* RefineryAllManager()
 void ShopSceneManager_OnPurchaseMultipleSuccess_Hook(auto original, ShopSceneManager* _this, il2cpp::Object* bundles)
 {
   original(_this, bundles);
-  spdlog::info("[RefineryAll] the game confirmed a purchase ({})", refinery_all_running ? "refinery run"
-                                                                   : faction_all_running ? "faction run"
-                                                                                         : "no run");
-  if (refinery_all_running && refinery_all_waiting)
+  // The game calls this far more often than the player claims, thousands of times a second at times: only the first
+  // call while a run waits for an answer is logged, the others are counted and the count logged once a minute.
+  if (refinery_all_running && refinery_all_waiting && !refinery_all_answered) {
     refinery_all_answered = true;
-  if (faction_all_running && faction_all_phase == kFactionAllAnswer)
+    spdlog::info("[RefineryAll] the game confirmed a purchase (refinery run)");
+  } else if (faction_all_running && faction_all_phase == kFactionAllAnswer && !faction_all_answered) {
     faction_all_answered = true;
+    spdlog::info("[RefineryAll] the game confirmed a purchase (faction run)");
+  } else {
+    ++refinery_all_confirmations;
+  }
 }
 
 // --- The buttons ---
@@ -1253,6 +1260,13 @@ void RefineryAllFrame()
   static Throttle throttle(std::chrono::milliseconds(100));
   if (!clicked && !faction_clicked && !throttle.Due())
     return;
+  if (RefineryAllClock::now() - refinery_all_confirmations_logged >= std::chrono::minutes(1)) {
+    refinery_all_confirmations_logged = RefineryAllClock::now();
+    if (refinery_all_confirmations > 0)
+      spdlog::info("[RefineryAll] the game confirmed {} more purchases in the last minute",
+                   refinery_all_confirmations);
+    refinery_all_confirmations = 0;
+  }
 
   auto* header  = Config::Get().ui.refinery_all ? unity::Newest<SelectionHeaderWidget>() : nullptr;
   auto* manager = header && unity::Alive(header) ? RefineryAllManager() : nullptr;
