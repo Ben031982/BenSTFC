@@ -348,7 +348,8 @@ battle_stats_reset_hour = 5
 
 # A button next to the refinery's bulk refine button that refines every refinery tab in turn: per tab one purchase of
 # the selected bundles that are ready, as the tab's own button would send, waiting for the game's answer before the
-# next. A second click stops it. German text.
+# next. A second click stops it. The faction shop gets a button right of its claim button that opens each faction in
+# turn and claims the selected bundles that are ready there, the same way. German text.
 refinery_all = true
 
 # Subgroup: Territory defense

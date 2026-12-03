@@ -131,7 +131,9 @@ battle_stats = true
 battle_stats_reset_hour = 5
 
 # Knopf "Alle Reiter raffinieren" in der Raffinerie: raffiniert die ausgewählten, bereiten Pakete aller Reiter
-# nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab.
+# nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab. Im Fraktionsshop steht
+# rechts neben "EINFORDERUNG" der Knopf "Alle Fraktionen einfordern": öffnet jede Fraktion nacheinander und fordert
+# dort die ausgewählten, bereiten Pakete ein.
 refinery_all = true
 
 # --- Mod-Updates ---

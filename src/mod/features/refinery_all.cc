@@ -7,7 +7,9 @@
 // reports as many ready bundles after a confirmed purchase is left out for the rest of the session, so its bundles are
 // never refined twice by the button. Which bundles a tab counts as ready is logged, with whether the shop offers
 // each of them now. The button sits left of the game's controls that show, with a shorter text or none where room is
-// short. The faction shop, which uses the same header at its bottom, gets no button yet, only a read test.
+// short. The faction shop, which uses the same header at its bottom, gets a button "Alle Fraktionen einfordern"
+// right of its claim button: one click opens each faction tab in turn and claims what the player selected there and
+// is ready, the same way; the game's display of what was claimed pauses it for as long as the shop is there.
 
 #include "config.h"
 #include "features/features.h"
@@ -41,22 +43,6 @@
 namespace
 {
 using RefineryAllClock = std::chrono::steady_clock;
-
-// The button and its label, a sibling of the game's bulk refine button. Never destroyed: Unity destroys them with the
-// header.
-auto& refinery_all_button = *new il2cpp::GcHandle;
-auto& refinery_all_image  = *new il2cpp::GcHandle;
-auto& refinery_all_label  = *new il2cpp::GcHandle;
-// The game's button the mod's one was placed next to.
-auto&       refinery_all_anchor = *new il2cpp::GcHandle;
-std::string refinery_all_text;
-int32_t     refinery_all_color = -1;
-// Where the button was placed last, and which of the header's controls showed then.
-unity::Rect refinery_all_placed{};
-std::string refinery_all_layout;
-// The button is on screen; the left mouse button was down at the last frame.
-bool refinery_all_visible    = false;
-bool refinery_all_mouse_down = false;
 
 // What is ready, read once a second while the button shows and no run is going.
 RefineryAllClock::time_point refinery_all_counted{};
@@ -120,13 +106,67 @@ enum RefineryAllRoom : int32_t {
   kRefineryAllBrief,
   kRefineryAllFull,
 };
-RefineryAllRoom refinery_all_room = kRefineryAllFull;
 
 enum RefineryAllColor : int32_t {
   kRefineryAllReady,
   kRefineryAllNothing,
   kRefineryAllBusy,
 };
+
+// One button: the refinery's, left of the game's controls, or the faction shop's, right of them. Never destroyed:
+// Unity destroys it with the header.
+struct RefineryAllUi {
+  il2cpp::GcHandle button;
+  il2cpp::GcHandle image;
+  il2cpp::GcHandle label;
+  // The game's button it was placed next to.
+  il2cpp::GcHandle anchor;
+  std::string      text;
+  int32_t          color = -1;
+  // Where it was placed last, and which of the header's controls showed then.
+  unity::Rect     placed{};
+  std::string     layout;
+  RefineryAllRoom room = kRefineryAllFull;
+  // It is on screen; the left mouse button was down at the last frame.
+  bool visible    = false;
+  bool mouse_down = false;
+};
+auto& refinery_all_ui = *new RefineryAllUi;
+auto& faction_all_ui  = *new RefineryAllUi;
+
+// A run over the faction shop's factions: open a faction's tab, let it settle, claim, wait for the answer.
+enum FactionAllPhase : int32_t {
+  kFactionAllSwitch,
+  kFactionAllSettle,
+  kFactionAllAnswer,
+};
+bool                         faction_all_running = false;
+FactionAllPhase              faction_all_phase   = kFactionAllSwitch;
+int32_t                      faction_all_count   = 0;
+int32_t                      faction_all_index   = 0;
+// The faction tab on screen when the run started, opened again at its end.
+int32_t                      faction_all_return        = -1;
+int32_t                      faction_all_attempts      = 0;
+int32_t                      faction_all_timeouts      = 0;
+int32_t                      faction_all_sent          = 0;
+int32_t                      faction_all_factions_done = 0;
+int32_t                      faction_all_bundles_done  = 0;
+bool                         faction_all_answered      = false;
+RefineryAllClock::time_point faction_all_since{};
+RefineryAllClock::time_point faction_all_hidden_since{};
+std::string                  faction_all_hidden_why;
+std::string                  faction_all_result;
+std::string                  faction_all_result_brief;
+RefineryAllClock::time_point faction_all_result_until{};
+// Factions, by the shop's title, whose ready count stayed after a confirmed claim: left out for the session.
+auto& faction_all_stuck = *new std::unordered_set<std::string>;
+
+// A faction's bundles show this long after its tab is selected; a tab that is not selected by then is skipped.
+constexpr auto kFactionAllSettleTime  = std::chrono::milliseconds(1000);
+constexpr auto kFactionAllOpenTimeout = std::chrono::seconds(5);
+// A run waits this long for the faction shop to show again, as long as the shop is there.
+constexpr auto kFactionAllAway = std::chrono::minutes(2);
+
 
 // The game's shop manager: the MonoSingleton's instance, or else the scene's one, looked for at most every 2 s.
 ShopSceneManager* RefineryAllManager()
@@ -153,18 +193,20 @@ void ShopSceneManager_OnPurchaseMultipleSuccess_Hook(auto original, ShopSceneMan
   original(_this, bundles);
   if (refinery_all_running && refinery_all_waiting)
     refinery_all_answered = true;
+  if (faction_all_running && faction_all_phase == kFactionAllAnswer)
+    faction_all_answered = true;
 }
 
-// --- The button ---
+// --- The buttons ---
 
-void SetRefineryAllLook(const std::string& text, int32_t color)
+void SetRefineryAllLook(RefineryAllUi& ui, const std::string& text, int32_t color)
 {
-  if (auto* label = refinery_all_label.Get<unity::TMP_Text>(); unity::Alive(label) && text != refinery_all_text) {
-    refinery_all_text = text;
+  if (auto* label = ui.label.Get<unity::TMP_Text>(); unity::Alive(label) && text != ui.text) {
+    ui.text = text;
     label->SetText(text);
   }
-  if (auto* image = refinery_all_image.Get<unity::Image>(); unity::Alive(image) && color != refinery_all_color) {
-    refinery_all_color = color;
+  if (auto* image = ui.image.Get<unity::Image>(); unity::Alive(image) && color != ui.color) {
+    ui.color = color;
     if (color == kRefineryAllReady)
       image->SetColor({0.10f, 0.36f, 0.22f, 1});
     else if (color == kRefineryAllBusy)
@@ -174,17 +216,18 @@ void SetRefineryAllLook(const std::string& text, int32_t color)
   }
 }
 
-void HideRefineryAll()
+void HideRefineryAll(RefineryAllUi& ui)
 {
-  if (auto* button = refinery_all_button.Get<unity::RectTransform>(); unity::Alive(button))
+  if (auto* button = ui.button.Get<unity::RectTransform>(); unity::Alive(button))
     if (auto* object = button->gameObject())
       object->SetActive(false);
-  refinery_all_visible = false;
+  ui.visible = false;
 }
 
-// Builds the button next to `anchor`, the game's bulk refine button, in the header's own font. Null while the header
-// has no text up yet; the next tick tries again.
-unity::RectTransform* CreateRefineryAllButton(SelectionHeaderWidget* header, unity::RectTransform* anchor)
+// Builds a button next to `anchor`, the game's bulk refine or claim button, in the header's own font. Null while the
+// header has no text up yet; the next tick tries again.
+unity::RectTransform* CreateRefineryAllButton(RefineryAllUi& ui, SelectionHeaderWidget* header,
+                                              unity::RectTransform* anchor, const char* name)
 {
   auto* component = header->As<unity::Component>();
   auto* object    = component ? component->gameObject() : nullptr;
@@ -195,7 +238,7 @@ unity::RectTransform* CreateRefineryAllButton(SelectionHeaderWidget* header, uni
     return nullptr;
 
   il2cpp::GcHandle button, text;
-  auto*            button_rect = unity::CreateUiObject("CommunityMod_RefineryAll", parent, button);
+  auto*            button_rect = unity::CreateUiObject(name, parent, button);
   if (!button_rect)
     return nullptr;
   auto* button_object = button.Get<unity::GameObject>();
@@ -221,15 +264,15 @@ unity::RectTransform* CreateRefineryAllButton(SelectionHeaderWidget* header, uni
   label_rect->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-12, 0}, {0, 0});
   text.Get<unity::GameObject>()->SetActive(true);
 
-  refinery_all_button = il2cpp::GcHandle::Strong(button_rect);
-  refinery_all_image  = image ? il2cpp::GcHandle::Strong(image) : il2cpp::GcHandle();
-  refinery_all_label  = il2cpp::GcHandle::Strong(label);
-  refinery_all_anchor = il2cpp::GcHandle::Strong(anchor);
-  refinery_all_text.clear();
-  refinery_all_color = -1;
-  refinery_all_placed = {};
-  refinery_all_layout.clear();
-  spdlog::info("[RefineryAll] button added next to the game's bulk refine button");
+  ui.button = il2cpp::GcHandle::Strong(button_rect);
+  ui.image  = image ? il2cpp::GcHandle::Strong(image) : il2cpp::GcHandle();
+  ui.label  = il2cpp::GcHandle::Strong(label);
+  ui.anchor = il2cpp::GcHandle::Strong(anchor);
+  ui.text.clear();
+  ui.color  = -1;
+  ui.placed = {};
+  ui.layout.clear();
+  spdlog::info("[RefineryAll] button {} added next to the game's button", name);
   return button_rect;
 }
 
@@ -269,17 +312,31 @@ float RefineryAllTextEnd(SelectionHeaderWidget* header, unity::RectTransform* sp
   return limit;
 }
 
-// Places the button left of the leftmost of the header's controls that show, as tall as the tallest of them, and
-// right of where the header's "ready x/y" text ends. Measured anew every tick, so it holds at any resolution and
-// while the game's controls come and go. Returns how much text fits; with no room the button hides.
-RefineryAllRoom PlaceRefineryAll(SelectionHeaderWidget* header, unity::RectTransform* button,
-                                 unity::RectTransform* anchor)
+// The header's right edge in `space`, where the faction shop's free room ends.
+float RefineryAllHeaderEnd(SelectionHeaderWidget* header, unity::RectTransform* space)
+{
+  auto* self = header->As<unity::Component>();
+  auto* own  = self ? self->transform() : nullptr;
+  auto* rect = own ? own->As<unity::RectTransform>() : nullptr;
+  if (!rect)
+    return -std::numeric_limits<float>::max();
+  const auto box = rect->RectIn(space);
+  return box.x + box.width;
+}
+
+// Places the button as tall as the tallest of the header's controls that show. In the refinery it goes left of the
+// leftmost of them and right of where the header's "ready x/y" text ends; in the faction shop, whose header sits in
+// the middle at the bottom, right of the rightmost of them and left of the header's right edge. Measured anew every
+// tick, so it holds at any resolution and while the game's controls come and go. Returns how much text fits; with no
+// room the button hides.
+RefineryAllRoom PlaceRefineryAll(RefineryAllUi& ui, SelectionHeaderWidget* header, unity::RectTransform* button,
+                                 unity::RectTransform* anchor, bool right_side)
 {
   auto* parent = anchor->parent();
   auto* space  = parent ? parent->As<unity::RectTransform>() : nullptr;
   if (!space)
     return kRefineryAllNoRoom;
-  float       left = 0, bottom = 0, top = 0;
+  float       left = 0, right_end = 0, bottom = 0, top = 0;
   bool        found = false;
   std::string names, layout;
   for (const auto& [name, control] : header->Controls()) {
@@ -288,6 +345,8 @@ RefineryAllRoom PlaceRefineryAll(SelectionHeaderWidget* header, unity::RectTrans
       continue;
     if (!found || box->x < left)
       left = box->x;
+    if (!found || box->x + box->width > right_end)
+      right_end = box->x + box->width;
     if (!found || box->height > top - bottom) {
       bottom = box->y;
       top    = box->y + box->height;
@@ -299,17 +358,18 @@ RefineryAllRoom PlaceRefineryAll(SelectionHeaderWidget* header, unity::RectTrans
   if (!found)
     return kRefineryAllNoRoom;
 
-  const float limit = RefineryAllTextEnd(header, space);
-  const float right = left - kRefineryAllGap;
-  const float room  = right - (limit + kRefineryAllGap);
+  const float limit = right_side ? RefineryAllHeaderEnd(header, space) : RefineryAllTextEnd(header, space);
+  const float from  = right_side ? right_end + kRefineryAllGap : limit + kRefineryAllGap;
+  const float to    = right_side ? limit - kRefineryAllGap : left - kRefineryAllGap;
+  const float room  = to - from;
   const auto  fits  = room >= kRefineryAllFullRoom ? kRefineryAllFull
                       : room >= kRefineryAllLeast  ? kRefineryAllBrief
                                                    : kRefineryAllNoRoom;
   // Logged when the controls that show change, not while they move.
-  if (names + std::to_string(fits) != refinery_all_layout) {
-    refinery_all_layout = names + std::to_string(fits);
-    spdlog::info("[RefineryAll] the header's controls in the button's space: {}text ends at {:.0f}: {}", layout,
-                 limit,
+  if (names + std::to_string(fits) != ui.layout) {
+    ui.layout = names + std::to_string(fits);
+    spdlog::info("[RefineryAll] {}the header's controls in the button's space: {}{} at {:.0f}: {}",
+                 right_side ? "faction shop: " : "", layout, right_side ? "header ends" : "text ends", limit,
                  fits == kRefineryAllFull    ? "full text"
                  : fits == kRefineryAllBrief ? "short text"
                                              : "no room, hidden");
@@ -317,13 +377,14 @@ RefineryAllRoom PlaceRefineryAll(SelectionHeaderWidget* header, unity::RectTrans
   if (fits == kRefineryAllNoRoom)
     return fits;
 
-  const float       width = std::min(room, fits == kRefineryAllFull ? kRefineryAllWidth : kRefineryAllBriefWide);
-  const auto        own   = space->rect();
-  const unity::Rect place{right - width / 2 - (own.x + own.width / 2), (bottom + top) / 2 - (own.y + own.height / 2),
-                          width, top - bottom};
-  if (place.x != refinery_all_placed.x || place.y != refinery_all_placed.y
-      || place.width != refinery_all_placed.width || place.height != refinery_all_placed.height) {
-    refinery_all_placed = place;
+  const float       width  = std::min(room, fits == kRefineryAllFull ? kRefineryAllWidth : kRefineryAllBriefWide);
+  const float       middle = right_side ? from + width / 2 : to - width / 2;
+  const auto        own    = space->rect();
+  const unity::Rect place{middle - (own.x + own.width / 2), (bottom + top) / 2 - (own.y + own.height / 2), width,
+                          top - bottom};
+  if (place.x != ui.placed.x || place.y != ui.placed.y || place.width != ui.placed.width
+      || place.height != ui.placed.height) {
+    ui.placed = place;
     button->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {place.width, place.height}, {place.x, place.y});
   }
   return fits;
@@ -685,7 +746,8 @@ void StopRefineryAll(const char* why, const char* brief)
 
 // --- Read test: the faction shop. Removed with the other probes before release 2. ---
 // The faction shop has the same selection header, at its bottom, for one category (Factions) and one faction tab at
-// a time. Nothing is claimed or switched here: it logs what a button there would need.
+// a time. Nothing is claimed or switched here: it logs what the faction button sees. RefineryAllCategoryValue stays
+// when the read test goes.
 
 // The value of the ShopCategory called `name`, or `fallback`.
 int64_t RefineryAllCategoryValue(std::string_view name, int64_t fallback)
@@ -816,34 +878,320 @@ void RefineryAllFactionProbe(SelectionHeaderWidget* header, ShopSceneManager* ma
                  RefineryAllCategoryName(category), selected);
 }
 
-// --- Frame ---
+// --- A run over the factions ---
+// The faction shop shows one faction at a time; its selection and ready bundles are those of the faction on screen,
+// all in the one category Factions. A run opens each faction tab in turn through the game's own tab bar, as the
+// player's click on the tab would, and claims there what the player selected and is ready, through the game's own
+// claim, as the player's click on its claim button would. The game's display of what was claimed covers the shop for
+// a moment: the run waits for it as long as the shop is open. In the end it opens the faction it started from again.
 
-// Every frame while the button shows, as a click is shorter than the tick: the frame the left button goes down
-// over it.
-bool RefineryAllClicked()
+// The faction shop, looked for at most every 2 s.
+FactionsStoreViewController* FactionAllStore()
 {
-  if (!refinery_all_visible) {
-    refinery_all_mouse_down = false;
+  static auto&                        held     = *new il2cpp::GcHandle;
+  static RefineryAllClock::time_point searched = {};
+  if (auto* store = held.Get<FactionsStoreViewController>(); unity::Alive(store))
+    return store;
+  if (RefineryAllClock::now() - searched < std::chrono::seconds(2))
+    return nullptr;
+  searched = RefineryAllClock::now();
+  auto* store = unity::FindObject<FactionsStoreViewController>();
+  if (store)
+    held = il2cpp::GcHandle::Strong(store);
+  return store;
+}
+
+TabBar* FactionAllBar(FactionsStoreViewController* store)
+{
+  auto* tabs = static_cast<TabBarViewController*>(store->tabs());
+  return tabs ? tabs->tabBar() : nullptr;
+}
+
+int64_t FactionAllCategory()
+{
+  static const int64_t category = RefineryAllCategoryValue("Factions", 5);
+  return category;
+}
+
+void FinishFactionAll(std::string result, std::string brief)
+{
+  spdlog::info("[RefineryAll] faction run: {} ({} factions, {} bundles)", result, faction_all_factions_done,
+               faction_all_bundles_done);
+  faction_all_running      = false;
+  faction_all_result       = std::move(result);
+  faction_all_result_brief = std::move(brief);
+  faction_all_result_until = RefineryAllClock::now() + std::chrono::seconds(5);
+  faction_all_hidden_why.clear();
+}
+
+// Opens the faction the run started from again.
+void ReturnFactionAll(TabBar* bar)
+{
+  if (bar && faction_all_return >= 0 && faction_all_return < bar->Count() && bar->SelectedIndex() != faction_all_return)
+    bar->RequestSelect(faction_all_return);
+}
+
+void StartFactionAll(FactionsStoreViewController* store)
+{
+  auto* bar = FactionAllBar(store);
+  faction_all_count = bar ? bar->Count() : 0;
+  if (faction_all_count <= 0) {
+    spdlog::info("[RefineryAll] faction run: no faction tabs found");
+    faction_all_result       = "Keine Fraktionen gefunden";
+    faction_all_result_brief = "Keine Fraktionen";
+    faction_all_result_until = RefineryAllClock::now() + std::chrono::seconds(5);
+    return;
+  }
+  faction_all_running       = true;
+  faction_all_return        = bar->SelectedIndex();
+  faction_all_index         = 0;
+  faction_all_attempts      = 0;
+  faction_all_timeouts      = 0;
+  faction_all_factions_done = 0;
+  faction_all_bundles_done  = 0;
+  faction_all_phase         = kFactionAllSwitch;
+  faction_all_hidden_why.clear();
+  faction_all_result.clear();
+  spdlog::info("[RefineryAll] the player started a faction run over {} factions, from tab {}", faction_all_count,
+               faction_all_return);
+}
+
+void NextFactionAll()
+{
+  ++faction_all_index;
+  faction_all_attempts = 0;
+  faction_all_phase    = kFactionAllSwitch;
+}
+
+// One step of a faction run, every tick while the shop shows.
+void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manager)
+{
+  auto* bar = FactionAllBar(store);
+  if (!bar) {
+    FinishFactionAll("Fraktionsleiste nicht gefunden, angehalten", "Angehalten");
+    return;
+  }
+  const auto now      = RefineryAllClock::now();
+  const auto elapsed  = now - faction_all_since;
+  const auto category = FactionAllCategory();
+  switch (faction_all_phase) {
+  case kFactionAllSwitch:
+    if (faction_all_index >= faction_all_count) {
+      ReturnFactionAll(bar);
+      FinishFactionAll(std::format("{} Fraktionen eingefordert, {} Pakete", faction_all_factions_done,
+                                   faction_all_bundles_done),
+                       std::format("{} Pakete eingefordert", faction_all_bundles_done));
+      return;
+    }
+    if (bar->SelectedIndex() != faction_all_index)
+      bar->RequestSelect(faction_all_index);
+    faction_all_phase = kFactionAllSettle;
+    faction_all_since = now;
+    return;
+
+  case kFactionAllSettle: {
+    if (bar->SelectedIndex() != faction_all_index) {
+      if (elapsed > kFactionAllOpenTimeout) {
+        spdlog::info("[RefineryAll] faction tab {} did not open; the run goes on", faction_all_index);
+        NextFactionAll();
+      }
+      return;
+    }
+    // The shop shows the faction's bundles a moment after its tab is selected.
+    if (elapsed < kFactionAllSettleTime)
+      return;
+    const auto title = store->title();
+    if (faction_all_stuck.contains(title)) {
+      NextFactionAll();
+      return;
+    }
+    const auto ready = manager->ReadyBundles(category);
+    if (ready <= 0) {
+      spdlog::info("[RefineryAll] faction tab {} (\"{}\"): {} selected, 0 ready", faction_all_index, title,
+                   manager->SelectedBundles(category));
+      NextFactionAll();
+      return;
+    }
+    LogRefineryAllBundles(manager, category, ready, std::format("faction tab {} (\"{}\"), claimed now",
+                                                                faction_all_index, title));
+    if (faction_all_attempts++ == 0)
+      ++faction_all_factions_done;
+    faction_all_bundles_done += ready;
+    faction_all_sent     = ready;
+    faction_all_answered = false;
+    faction_all_phase    = kFactionAllAnswer;
+    faction_all_since    = now;
+    spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
+    manager->BulkClaim(category);
+    return;
+  }
+
+  case kFactionAllAnswer: {
+    const auto ready    = manager->ReadyBundles(category);
+    const bool answered = faction_all_answered && elapsed >= kRefineryAllAnswerGap;
+    const bool dropped  = ready < faction_all_sent && elapsed >= kRefineryAllDropGap;
+    if (ready < faction_all_sent && (answered || dropped)) {
+      faction_all_timeouts = 0;
+      // Bundles left that are still ready, fewer than before: the same faction once more.
+      if (ready > 0 && faction_all_attempts < kRefineryAllMaxAttempts) {
+        faction_all_phase = kFactionAllSettle;
+        faction_all_since = now;
+      } else {
+        NextFactionAll();
+      }
+      return;
+    }
+    // Confirmed, yet as many still ready a few seconds after: the faction is left out for this session.
+    if (faction_all_answered) {
+      faction_all_timeouts = 0;
+      if (elapsed >= kRefineryAllSettle) {
+        const auto title = store->title();
+        faction_all_stuck.insert(title);
+        LogRefineryAllBundles(manager, category, ready,
+                              std::format("faction \"{}\" still has as many after the game confirmed a purchase of "
+                                          "{}, so the button leaves it out for this session",
+                                          title, faction_all_sent));
+        NextFactionAll();
+      }
+      return;
+    }
+    if (elapsed > kRefineryAllTimeout) {
+      spdlog::info("[RefineryAll] faction tab {}: no answer to the claim after {} s", faction_all_index,
+                   std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count());
+      NextFactionAll();
+      if (++faction_all_timeouts >= 2) {
+        ReturnFactionAll(bar);
+        FinishFactionAll("Keine Antwort vom Spiel, angehalten", "Keine Antwort");
+      }
+    }
+    return;
+  }
+  }
+}
+
+// The faction shop's part of the frame: its button and a run. True while it takes the frame, so the refinery's part
+// leaves the shop alone.
+bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, unity::RectTransform* anchor,
+                     bool clicked)
+{
+  auto*      store = Config::Get().ui.refinery_all ? FactionAllStore() : nullptr;
+  const bool open  = store && unity::ActiveAndEnabled(store);
+  const bool shows = open && header && manager && anchor && store->header() == header
+                     && unity::ActiveAndEnabled(header) && CanvasController::Shows(header)
+                     && !manager->IsRefiningCategory() && !manager->IsBulkClaimFeatureDisabled();
+  if (faction_all_running) {
+    const auto now = RefineryAllClock::now();
+    if (!store) {
+      FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
+    } else if (!shows) {
+      // The game's display of what was claimed covers the shop: the run waits while the shop is there, and stops
+      // only when it is gone or stays away for long.
+      HideRefineryAll(faction_all_ui);
+      if (faction_all_hidden_why.empty()) {
+        faction_all_hidden_since = now;
+        faction_all_hidden_why   = !open     ? "shop hidden"
+                                   : !header ? "no header"
+                                   : !anchor ? "no claim button"
+                                             : "covered";
+        spdlog::info("[RefineryAll] the faction shop does not show ({}); the run waits", faction_all_hidden_why);
+      }
+      if (now - faction_all_hidden_since <= kFactionAllAway)
+        return true;
+      FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
+    } else if (!faction_all_hidden_why.empty()) {
+      spdlog::info("[RefineryAll] the faction shop shows again after {} ms; the run goes on",
+                   std::chrono::duration_cast<std::chrono::milliseconds>(RefineryAllClock::now()
+                                                                          - faction_all_hidden_since)
+                       .count());
+      faction_all_hidden_why.clear();
+    }
+  }
+  if (!shows) {
+    HideRefineryAll(faction_all_ui);
     return false;
   }
-  const bool down         = unity::Input::GetMouseButton(0);
-  const bool click        = down && !refinery_all_mouse_down;
-  refinery_all_mouse_down = down;
-  auto* button            = click ? refinery_all_button.Get<unity::RectTransform>() : nullptr;
+  RefineryAllFactionProbe(header, manager);
+
+  auto* button = faction_all_ui.button.Get<unity::RectTransform>();
+  if (!unity::Alive(button) || faction_all_ui.anchor.Get<unity::RectTransform>() != anchor)
+    button = CreateRefineryAllButton(faction_all_ui, header, anchor, "CommunityMod_FactionAll");
+  if (!button)
+    return true;
+  faction_all_ui.room = PlaceRefineryAll(faction_all_ui, header, button, anchor, true);
+  if (auto* object = button->gameObject())
+    object->SetActive(faction_all_ui.room != kRefineryAllNoRoom);
+  faction_all_ui.visible = faction_all_ui.room != kRefineryAllNoRoom;
+
+  if (clicked) {
+    if (faction_all_running) {
+      spdlog::info("[RefineryAll] the player stopped the faction run");
+      ReturnFactionAll(FactionAllBar(store));
+      FinishFactionAll(std::format("Abgebrochen nach {} Fraktionen", faction_all_factions_done), "Abgebrochen");
+    } else {
+      StartFactionAll(store);
+    }
+  }
+  if (faction_all_running)
+    StepFactionAll(store, manager);
+
+  const bool brief = faction_all_ui.room == kRefineryAllBrief;
+  if (faction_all_running) {
+    const auto shown = std::min(faction_all_index + 1, faction_all_count);
+    SetRefineryAllLook(faction_all_ui,
+                       brief ? std::format("Fraktion {}/{} … abbrechen", shown, faction_all_count)
+                             : std::format("Fordere Fraktion {} von {} ein … abbrechen", shown, faction_all_count),
+                       kRefineryAllBusy);
+    return true;
+  }
+  if (!faction_all_result.empty() && RefineryAllClock::now() < faction_all_result_until) {
+    SetRefineryAllLook(faction_all_ui, brief ? faction_all_result_brief : faction_all_result, kRefineryAllNothing);
+    return true;
+  }
+  // Only the faction on screen tells what is ready; the others show it when their tab opens.
+  auto*      bar   = FactionAllBar(store);
+  const auto count = bar ? bar->Count() : 0;
+  SetRefineryAllLook(faction_all_ui,
+                     brief ? std::string("Alle einfordern")
+                           : std::format("Alle Fraktionen einfordern · {} Fraktionen", count),
+                     count > 0 ? kRefineryAllReady : kRefineryAllNothing);
+  return true;
+}
+
+// --- Frame ---
+
+// Every frame while a button shows, as a click is shorter than the tick: the frame the left button goes down over it.
+bool RefineryAllClicked(RefineryAllUi& ui)
+{
+  if (!ui.visible) {
+    ui.mouse_down = false;
+    return false;
+  }
+  const bool down = unity::Input::GetMouseButton(0);
+  const bool click = down && !ui.mouse_down;
+  ui.mouse_down    = down;
+  auto* button     = click ? ui.button.Get<unity::RectTransform>() : nullptr;
   return unity::Alive(button) && MouseOver(button);
 }
 
 void RefineryAllFrame()
 {
-  const bool clicked = RefineryAllClicked();
+  const bool clicked         = RefineryAllClicked(refinery_all_ui);
+  const bool faction_clicked = RefineryAllClicked(faction_all_ui);
   static Throttle throttle(std::chrono::milliseconds(100));
-  if (!clicked && !throttle.Due())
+  if (!clicked && !faction_clicked && !throttle.Due())
     return;
 
   auto* header  = Config::Get().ui.refinery_all ? unity::Newest<SelectionHeaderWidget>() : nullptr;
   auto* manager = header && unity::Alive(header) ? RefineryAllManager() : nullptr;
   auto* anchor_component = manager ? header->claimButton() : nullptr;
   auto* anchor = unity::Alive(anchor_component) ? anchor_component->transform()->As<unity::RectTransform>() : nullptr;
+
+  if (FactionAllFrame(header, manager, anchor, faction_clicked)) {
+    HideRefineryAll(refinery_all_ui);
+    StopRefineryAll("Raffinerie verlassen, angehalten", "Angehalten");
+    return;
+  }
+
   // Why the refinery does not show, for the log of a paused run; empty while it shows.
   const char* why = !header ? "no header"
                     : !manager ? "no shop manager"
@@ -853,11 +1201,8 @@ void RefineryAllFrame()
                     : !manager->IsRefiningCategory() ? "not a refinery tab"
                     : manager->IsBulkClaimFeatureDisabled() ? "bulk refine disabled"
                                                             : "";
-  // The faction shop has the same header: read test only, no button there yet.
-  if (header && manager && !manager->IsRefiningCategory() && unity::ActiveAndEnabled(header))
-    RefineryAllFactionProbe(header, manager);
   if (*why) {
-    HideRefineryAll();
+    HideRefineryAll(refinery_all_ui);
     if (!refinery_all_running)
       return;
     // The game's display of what was refined covers the refinery for a moment: the run waits for it.
@@ -881,16 +1226,16 @@ void RefineryAllFrame()
     refinery_all_hidden_why.clear();
   }
 
-  auto* button = refinery_all_button.Get<unity::RectTransform>();
-  if (!unity::Alive(button) || refinery_all_anchor.Get<unity::RectTransform>() != anchor)
-    button = CreateRefineryAllButton(header, anchor);
+  auto* button = refinery_all_ui.button.Get<unity::RectTransform>();
+  if (!unity::Alive(button) || refinery_all_ui.anchor.Get<unity::RectTransform>() != anchor)
+    button = CreateRefineryAllButton(refinery_all_ui, header, anchor, "CommunityMod_RefineryAll");
   if (!button)
     return;
   // Without room next to the game's controls the button hides; a run goes on.
-  refinery_all_room = PlaceRefineryAll(header, button, anchor);
+  refinery_all_ui.room = PlaceRefineryAll(refinery_all_ui, header, button, anchor, false);
   if (auto* object = button->gameObject())
-    object->SetActive(refinery_all_room != kRefineryAllNoRoom);
-  refinery_all_visible = refinery_all_room != kRefineryAllNoRoom;
+    object->SetActive(refinery_all_ui.room != kRefineryAllNoRoom);
+  refinery_all_ui.visible = refinery_all_ui.room != kRefineryAllNoRoom;
 
   if (clicked) {
     if (refinery_all_running) {
@@ -904,26 +1249,29 @@ void RefineryAllFrame()
   if (refinery_all_running) {
     StepRefineryAll(manager);
   }
-  const bool brief = refinery_all_room == kRefineryAllBrief;
+  const bool brief = refinery_all_ui.room == kRefineryAllBrief;
   if (refinery_all_running) {
     const auto shown_tab = std::min(refinery_all_index + 1, refinery_all_queue.size());
-    SetRefineryAllLook(brief ? std::format("Reiter {}/{} … abbrechen", shown_tab, refinery_all_queue.size())
+    SetRefineryAllLook(refinery_all_ui,
+                       brief ? std::format("Reiter {}/{} … abbrechen", shown_tab, refinery_all_queue.size())
                              : std::format("Raffiniere Reiter {} von {} … abbrechen", shown_tab,
                                            refinery_all_queue.size()),
                        kRefineryAllBusy);
     return;
   }
   if (!refinery_all_result.empty() && RefineryAllClock::now() < refinery_all_result_until) {
-    SetRefineryAllLook(brief ? refinery_all_result_brief : refinery_all_result, kRefineryAllNothing);
+    SetRefineryAllLook(refinery_all_ui, brief ? refinery_all_result_brief : refinery_all_result, kRefineryAllNothing);
     return;
   }
   if (RefineryAllClock::now() - refinery_all_counted >= std::chrono::seconds(1))
     CountRefineryAll(manager);
   if (refinery_all_ready_tabs == 0)
-    SetRefineryAllLook(brief ? "Alle raffinieren · nichts" : "Alle Reiter raffinieren · nichts bereit",
+    SetRefineryAllLook(refinery_all_ui,
+                       brief ? "Alle raffinieren · nichts" : "Alle Reiter raffinieren · nichts bereit",
                        kRefineryAllNothing);
   else
-    SetRefineryAllLook(brief ? std::format("Alle raffinieren · {}", refinery_all_ready_bundles)
+    SetRefineryAllLook(refinery_all_ui,
+                       brief ? std::format("Alle raffinieren · {}", refinery_all_ready_bundles)
                              : std::format("Alle Reiter raffinieren · {} Reiter, {} Pakete", refinery_all_ready_tabs,
                                            refinery_all_ready_bundles),
                        kRefineryAllReady);
@@ -932,13 +1280,19 @@ void RefineryAllFrame()
 void ResetRefineryAll()
 {
   refinery_all_hidden_why.clear();
-  refinery_all_running    = false;
-  refinery_all_waiting    = false;
-  refinery_all_visible    = false;
-  refinery_all_mouse_down = false;
+  refinery_all_running = false;
+  refinery_all_waiting = false;
   refinery_all_result.clear();
   refinery_all_result_brief.clear();
   refinery_all_counted = {};
+  faction_all_running  = false;
+  faction_all_hidden_why.clear();
+  faction_all_result.clear();
+  faction_all_result_brief.clear();
+  for (auto* ui : {&refinery_all_ui, &faction_all_ui}) {
+    ui->visible    = false;
+    ui->mouse_down = false;
+  }
 }
 
 bool InstallRefineryAll()

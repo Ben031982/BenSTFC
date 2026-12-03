@@ -165,6 +165,15 @@ std::string BattleStatsShipName(int64_t fleet_id)
   return {};
 }
 
+// The name of the own ship's hull in the battle, as the game shows it; empty when the hull is not known.
+std::string BattleStatsHullName(BattleResultHeader* header)
+{
+  auto* specs = header->specService();
+  auto* hull  = specs ? specs->GetHull(header->PlayerShipHullId()) : nullptr;
+  auto* ids   = hull ? hull->idRefs() : nullptr;
+  return ids ? LocalizedShipName(ids->locaId()) : std::string();
+}
+
 battle_stats::Battle BattleStatsBattle(BattleResultHeader* header)
 {
   battle_stats::Battle battle;
@@ -178,8 +187,16 @@ battle_stats::Battle BattleStatsBattle(BattleResultHeader* header)
   if (battle.kind != battle_stats::Kind::kStation)
     if (auto* summary = header->playerFleetSummary()) {
       const auto points = summary->FinalHullPoints();
-      if (!points.empty() && std::ranges::all_of(points, [](int64_t value) { return value <= 0; }))
-        battle.lost.push_back(BattleStatsShipName(header->PlayerFleetId()));
+      if (!points.empty() && std::ranges::all_of(points, [](int64_t value) { return value <= 0; })) {
+        // The fleet bar may no longer list a destroyed ship's fleet; the hull in the report names it then.
+        auto name = BattleStatsShipName(header->PlayerFleetId());
+        if (name.empty()) {
+          name = BattleStatsHullName(header);
+          spdlog::info("[BattleStats] fleet {} of battle {} is not in the fleet bar; named by its hull: \"{}\"",
+                       header->PlayerFleetId(), header->Id(), name);
+        }
+        battle.lost.push_back(name);
+      }
     }
   return battle;
 }
