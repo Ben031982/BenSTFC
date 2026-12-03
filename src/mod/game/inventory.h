@@ -349,12 +349,18 @@ struct FactionsStoreViewController : unity::Behaviour {
   { return Field<"_factionsTabController", il2cpp::Object*>(); }
   SelectionHeaderWidget* header()
   { return Field<"_selectionHeaderWidget", SelectionHeaderWidget*>(); }
-  // The shop's title ("FOEDERATION SHOP"), naming the faction on screen; empty when it is no text.
+  // The shop's title ("FOEDERATION SHOP"), naming the faction on screen; empty when it has no text.
   std::string title()
   {
     auto* text = Field<"_storeTitleText", il2cpp::Object*>();
-    auto* tmp  = text ? text->As<unity::TMP_Text>() : nullptr;
-    return tmp ? tmp->text() : std::string();
+    if (auto* tmp = text ? text->As<unity::TMP_Text>() : nullptr)
+      if (auto title = tmp->text(); !title.empty())
+        return title;
+    // A localizer or another component on the title: the text drawn on its object.
+    auto* component = text ? text->As<unity::Component>() : nullptr;
+    auto* object    = component ? component->gameObject() : nullptr;
+    auto* label     = object ? object->GetComponentInChildren<unity::TMP_Text>() : nullptr;
+    return label ? label->text() : std::string();
   }
 };
 

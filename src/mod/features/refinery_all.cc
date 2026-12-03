@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <initializer_list>
 #include <limits>
 #include <optional>
 #include <set>
@@ -68,6 +69,7 @@ RefineryAllClock::time_point refinery_all_result_until{};
 // Since when a run has not seen the refinery; the game's display of what was refined covers it for a moment.
 RefineryAllClock::time_point refinery_all_hidden_since{};
 std::string                  refinery_all_hidden_why;
+bool                         refinery_all_cover_logged = false;
 
 // The last purchase the game confirmed per tab, until the tab's ready count drops below it.
 struct RefineryAllClaim {
@@ -155,10 +157,11 @@ bool                         faction_all_answered      = false;
 RefineryAllClock::time_point faction_all_since{};
 RefineryAllClock::time_point faction_all_hidden_since{};
 std::string                  faction_all_hidden_why;
+bool                         faction_all_cover_logged = false;
 std::string                  faction_all_result;
 std::string                  faction_all_result_brief;
 RefineryAllClock::time_point faction_all_result_until{};
-// Factions, by the shop's title, whose ready count stayed after a confirmed claim: left out for the session.
+// Factions, by tab and the shop's title, whose ready count stayed after a confirmed claim: left out for the session.
 auto& faction_all_stuck = *new std::unordered_set<std::string>;
 
 // A faction's bundles show this long after its tab is selected; a tab that is not selected by then is skipped.
@@ -191,6 +194,9 @@ ShopSceneManager* RefineryAllManager()
 void ShopSceneManager_OnPurchaseMultipleSuccess_Hook(auto original, ShopSceneManager* _this, il2cpp::Object* bundles)
 {
   original(_this, bundles);
+  spdlog::info("[RefineryAll] the game confirmed a purchase ({})", refinery_all_running ? "refinery run"
+                                                                   : faction_all_running ? "faction run"
+                                                                                         : "no run");
   if (refinery_all_running && refinery_all_waiting)
     refinery_all_answered = true;
   if (faction_all_running && faction_all_phase == kFactionAllAnswer)
@@ -630,6 +636,66 @@ int32_t RefineryAllReady(ShopSceneManager* manager, int64_t category)
   return 0;
 }
 
+// --- Read test: what covers the shop while a run waits. Removed with the other probes before release 2. ---
+// A run that waits for the game's display of what was refined or claimed logs which canvases came up since its last
+// purchase and their buttons, to find how that display closes.
+
+// The names of the canvases on screen, taken at each purchase of a run.
+auto& refinery_all_canvases = *new std::set<std::string>;
+
+std::vector<std::pair<CanvasController*, std::string>> RefineryAllVisibleCanvases()
+{
+  std::vector<std::pair<CanvasController*, std::string>> visible;
+  for (auto* canvas : il2cpp::Items(unity::FindObjectsOfType<CanvasController>()))
+    if (unity::Alive(canvas) && canvas->Visible())
+      if (auto* object = canvas->gameObject())
+        visible.emplace_back(canvas, object->Name());
+  return visible;
+}
+
+void RefineryAllCanvasSnapshot()
+{
+  refinery_all_canvases.clear();
+  for (const auto& [canvas, name] : RefineryAllVisibleCanvases())
+    refinery_all_canvases.insert(name);
+}
+
+// The buttons that show on a canvas, with the text on each, at most 15.
+std::string RefineryAllButtons(unity::GameObject* object)
+{
+  std::string text;
+  auto*       buttons = object->GetComponentsInChildren<unity::Selectable>(false);
+  for (size_t i = 0, shown = 0; buttons && i < buttons->size() && shown < 15; ++i) {
+    auto* button = (*buttons)[i];
+    auto* owner  = unity::Alive(button) ? button->gameObject() : nullptr;
+    if (!owner)
+      continue;
+    auto* label = owner->GetComponentInChildren<unity::TMP_Text>();
+    text += std::format("\n    button {} \"{}\"", owner->Name(), label ? label->text() : std::string());
+    ++shown;
+  }
+  return text.empty() ? " no buttons" : text;
+}
+
+// Once per wait, after it lasted a moment: the canvases that came up since the run's last purchase.
+void RefineryAllCoverProbe(const char* run, RefineryAllClock::duration hidden, bool& logged)
+{
+  if (logged || hidden < std::chrono::milliseconds(600))
+    return;
+  logged = true;
+  std::string added, all;
+  for (const auto& [canvas, name] : RefineryAllVisibleCanvases()) {
+    all += (all.empty() ? "" : ", ") + name;
+    if (refinery_all_canvases.contains(name))
+      continue;
+    auto* context = canvas->Context();
+    added += std::format("\n  {} (context {}):{}", name, context ? il2cpp::ClassName(context->klass) : "none",
+                         RefineryAllButtons(canvas->gameObject()));
+  }
+  spdlog::info("[RefineryAll] cover read test ({} run): canvases up since the last purchase:{}\n  all visible: {}", run,
+               added.empty() ? " none" : added, all);
+}
+
 // --- A run over the tabs ---
 
 void CountRefineryAll(ShopSceneManager* manager)
@@ -731,6 +797,7 @@ void StepRefineryAll(ShopSceneManager* manager)
     refinery_all_waiting    = true;
     refinery_all_claimed_at = now;
     spdlog::info("[RefineryAll] tab {}: refining {} bundles", category, ready);
+    RefineryAllCanvasSnapshot();
     manager->BulkClaim(category);
     return;
   }
@@ -790,9 +857,9 @@ std::string RefineryAllFields(il2cpp::Object* object)
   return text.size() > 3000 ? text.substr(0, 3000) + " ..." : text;
 }
 
-// The methods of an object's class and its bases up to Unity's that select or switch something, with their
+// The methods of an object's class and its bases up to Unity's whose names hold one of `words`, with their
 // parameters' types.
-std::string RefineryAllSwitchMethods(il2cpp::Object* object)
+std::string RefineryAllMethods(il2cpp::Object* object, std::initializer_list<std::string_view> words)
 {
   std::string text;
   for (auto* klass = object ? object->klass : nullptr; klass; klass = il2cpp_class_get_parent(klass)) {
@@ -802,8 +869,8 @@ std::string RefineryAllSwitchMethods(il2cpp::Object* object)
     void* iter = nullptr;
     while (const auto* method = il2cpp_class_get_methods(klass, &iter)) {
       const std::string_view method_name = method->name;
-      if (method_name.find("Select") == std::string_view::npos && method_name.find("Tab") == std::string_view::npos
-          && method_name.find("Index") == std::string_view::npos)
+      const auto named = [&](std::string_view word) { return method_name.find(word) != std::string_view::npos; };
+      if (std::ranges::none_of(words, named))
         continue;
       std::string params;
       for (uint8_t index = 0; index < method->parameters_count; ++index)
@@ -839,7 +906,10 @@ void RefineryAllFactionProbe(SelectionHeaderWidget* header, ShopSceneManager* ma
   if (!described) {
     described = true;
     spdlog::info("[RefineryAll] faction shop read test: tab controller {}; its switch methods:{}",
-                 RefineryAllFields(tabs), RefineryAllSwitchMethods(tabs));
+                 RefineryAllFields(tabs), RefineryAllMethods(tabs, {"Select", "Tab", "Index"}));
+    // How the shop claims and purchases, to see whether the faction shop's claim button takes another way.
+    spdlog::info("[RefineryAll] faction shop read test: the shop manager's claim and purchase methods:{}",
+                 RefineryAllMethods(manager, {"Claim", "Purchase"}));
   }
 
   // Where the bottom header's controls sit, in the header's own space, once per header.
@@ -1001,7 +1071,7 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
     if (elapsed < kFactionAllSettleTime)
       return;
     const auto title = store->title();
-    if (faction_all_stuck.contains(title)) {
+    if (faction_all_stuck.contains(std::format("{}|{}", faction_all_index, title))) {
       NextFactionAll();
       return;
     }
@@ -1022,6 +1092,7 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
     faction_all_phase    = kFactionAllAnswer;
     faction_all_since    = now;
     spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
+    RefineryAllCanvasSnapshot();
     manager->BulkClaim(category);
     return;
   }
@@ -1046,7 +1117,7 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       faction_all_timeouts = 0;
       if (elapsed >= kRefineryAllSettle) {
         const auto title = store->title();
-        faction_all_stuck.insert(title);
+        faction_all_stuck.insert(std::format("{}|{}", faction_all_index, title));
         LogRefineryAllBundles(manager, category, ready,
                               std::format("faction \"{}\" still has as many after the game confirmed a purchase of "
                                           "{}, so the button leaves it out for this session",
@@ -1093,8 +1164,10 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
                                    : !header ? "no header"
                                    : !anchor ? "no claim button"
                                              : "covered";
+        faction_all_cover_logged = false;
         spdlog::info("[RefineryAll] the faction shop does not show ({}); the run waits", faction_all_hidden_why);
       }
+      RefineryAllCoverProbe("faction", now - faction_all_hidden_since, faction_all_cover_logged);
       if (now - faction_all_hidden_since <= kFactionAllAway)
         return true;
       FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
@@ -1210,8 +1283,10 @@ void RefineryAllFrame()
     if (refinery_all_hidden_why.empty()) {
       refinery_all_hidden_since = now;
       refinery_all_hidden_why   = why;
+      refinery_all_cover_logged = false;
       spdlog::info("[RefineryAll] the refinery does not show ({}); the run waits", why);
     }
+    RefineryAllCoverProbe("refinery", now - refinery_all_hidden_since, refinery_all_cover_logged);
     if (now - refinery_all_hidden_since > kRefineryAllPause) {
       refinery_all_hidden_why.clear();
       StopRefineryAll("Raffinerie verlassen, angehalten", "Angehalten");
