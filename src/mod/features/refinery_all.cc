@@ -17,7 +17,6 @@
 #include "game/inventory.h"
 #include "game/ui.h"
 
-#include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/input.h>
@@ -56,7 +55,6 @@ std::vector<int64_t>         refinery_all_queue;
 size_t                       refinery_all_index    = 0;
 int32_t                      refinery_all_attempts = 0;
 bool                         refinery_all_waiting  = false;
-bool                         refinery_all_answered = false;
 int32_t                      refinery_all_sent     = 0;
 int32_t                      refinery_all_timeouts = 0;
 RefineryAllClock::time_point refinery_all_claimed_at{};
@@ -70,9 +68,6 @@ RefineryAllClock::time_point refinery_all_result_until{};
 RefineryAllClock::time_point refinery_all_hidden_since{};
 std::string                  refinery_all_hidden_why;
 bool                         refinery_all_cover_logged = false;
-// Purchases the game confirmed outside a run since the last count logged, and when that was.
-int64_t                      refinery_all_confirmations = 0;
-RefineryAllClock::time_point refinery_all_confirmations_logged{};
 
 // The last purchase the game confirmed per tab, until the tab's ready count drops below it.
 struct RefineryAllClaim {
@@ -174,7 +169,6 @@ int32_t                      faction_all_timeouts      = 0;
 int32_t                      faction_all_sent          = 0;
 int32_t                      faction_all_factions_done = 0;
 int32_t                      faction_all_bundles_done  = 0;
-bool                         faction_all_answered      = false;
 RefineryAllClock::time_point faction_all_since{};
 RefineryAllClock::time_point faction_all_hidden_since{};
 std::string                  faction_all_hidden_why;
@@ -208,25 +202,6 @@ ShopSceneManager* RefineryAllManager()
   if (manager)
     found = il2cpp::GcHandle::Strong(manager);
   return manager;
-}
-
-// --- The answer to a purchase ---
-
-void ShopSceneManager_OnPurchaseMultipleSuccess_Hook(auto original, ShopSceneManager* _this, il2cpp::Object* bundles)
-{
-  original(_this, bundles);
-  // The game calls this far more often than the player claims, thousands of times a second at times, so a run does
-  // not take it as the answer: only the first call while a run waits is logged, the others are counted and the count
-  // logged once a minute.
-  if (refinery_all_running && refinery_all_waiting && !refinery_all_answered) {
-    refinery_all_answered = true;
-    spdlog::info("[RefineryAll] the game confirmed a purchase (refinery run)");
-  } else if (faction_all_running && faction_all_phase == kFactionAllAnswer && !faction_all_answered) {
-    faction_all_answered = true;
-    spdlog::info("[RefineryAll] the game confirmed a purchase (faction run)");
-  } else {
-    ++refinery_all_confirmations;
-  }
 }
 
 // --- The buttons ---
@@ -893,8 +868,17 @@ void StepRefineryAll(ShopSceneManager* manager)
         refinery_all_attempts = 0;
       }
     } else if (!display.seen && elapsed > kRefineryAllTimeout) {
-      spdlog::info("[RefineryAll] tab {}: no answer to the purchase after {} s", category,
-                   std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count());
+      // No display and no drop: nothing was refined. The tab is left out for the rest of the session, as one the
+      // game keeps reporting ready but does not refine (tab 18 on 03.12.), and not counted as refined.
+      refinery_all_stuck.insert(category);
+      if (refinery_all_attempts == 1)
+        --refinery_all_tabs_done;
+      refinery_all_bundles_done -= refinery_all_sent;
+      LogRefineryAllBundles(manager, category, ready,
+                            std::format("no display and still as many {} s after a purchase of {}, so the button "
+                                        "leaves the tab out for this session",
+                                        std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count(),
+                                        refinery_all_sent));
       refinery_all_waiting = false;
       ++refinery_all_index;
       refinery_all_attempts = 0;
@@ -918,7 +902,6 @@ void StepRefineryAll(ShopSceneManager* manager)
       ++refinery_all_tabs_done;
     refinery_all_bundles_done += ready;
     refinery_all_sent       = ready;
-    refinery_all_answered   = false;
     refinery_all_waiting    = true;
     refinery_all_claimed_at = now;
     spdlog::info("[RefineryAll] tab {}: refining {} bundles", category, ready);
@@ -1214,7 +1197,6 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       ++faction_all_factions_done;
     faction_all_bundles_done += ready;
     faction_all_sent     = ready;
-    faction_all_answered = false;
     faction_all_phase    = kFactionAllAnswer;
     faction_all_since    = now;
     spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
@@ -1259,8 +1241,18 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       return;
     }
     if (elapsed > kRefineryAllTimeout) {
-      spdlog::info("[RefineryAll] faction tab {}: no answer to the claim after {} s", faction_all_index,
-                   std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count());
+      // As in the refinery: nothing was claimed, so the faction is left out for the session and not counted.
+      const auto title = store->title();
+      faction_all_stuck.insert(std::format("{}|{}", faction_all_index, title));
+      if (faction_all_attempts == 1)
+        --faction_all_factions_done;
+      faction_all_bundles_done -= faction_all_sent;
+      LogRefineryAllBundles(manager, category, ready,
+                            std::format("faction \"{}\": no display and still as many {} s after a claim of {}, so "
+                                        "the button leaves it out for this session",
+                                        title,
+                                        std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count(),
+                                        faction_all_sent));
       NextFactionAll();
       if (++faction_all_timeouts >= 2) {
         ReturnFactionAll(bar);
@@ -1387,13 +1379,6 @@ void RefineryAllFrame()
   static Throttle throttle(std::chrono::milliseconds(100));
   if (!clicked && !faction_clicked && !throttle.Due())
     return;
-  if (RefineryAllClock::now() - refinery_all_confirmations_logged >= std::chrono::minutes(1)) {
-    refinery_all_confirmations_logged = RefineryAllClock::now();
-    if (refinery_all_confirmations > 0)
-      spdlog::info("[RefineryAll] the game confirmed {} more purchases in the last minute",
-                   refinery_all_confirmations);
-    refinery_all_confirmations = 0;
-  }
 
   auto* header  = Config::Get().ui.refinery_all ? unity::Newest<SelectionHeaderWidget>() : nullptr;
   auto* manager = header && unity::Alive(header) ? RefineryAllManager() : nullptr;
@@ -1520,10 +1505,7 @@ bool InstallRefineryAll()
 {
   // Bound and released with its data, so only a header on screen is found.
   unity::Track<SelectionHeaderWidget>("OnDidBindContext", "OnAboutToReleaseContext");
-  il2cpp::HookSet hooks("RefineryAll");
-  IL2CPP_STAGE(hooks, ShopSceneManager::Class::Method<void(il2cpp::Object*)>("OnPurchaseMultipleSuccess"),
-               ShopSceneManager_OnPurchaseMultipleSuccess_Hook);
-  return hooks.Commit();
+  return true;
 }
 } // namespace
 

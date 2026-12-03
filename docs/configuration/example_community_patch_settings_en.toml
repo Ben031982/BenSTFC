@@ -377,9 +377,10 @@ defense_timer_scale = 1.5
 # Only the closest reminder is sent when the game starts late. Windows only; the text is German.
 defense_reminders = ""
 
-# Also take the alliance's zone territories and their takeover times from the game, read once an hour, at once when
-# this is switched on, and every minute until the first read works. An entry of loader_defenses on the same weekday
-# and time gives a territory its name; the other entries stay as they are.
+# Also take the alliance's zone territories, their names and takeover times from the game, read once an hour, at
+# once when this is switched on, and every minute until the first read works and every territory has its name. An
+# entry of loader_defenses on the same weekday and time is not listed twice and names a territory only where the game
+# has no name for it; the other entries stay as they are.
 defenses_from_game = true
 
 # Minutes before your station's peace shield ends to send a Windows notification (comma separated; empty for none).

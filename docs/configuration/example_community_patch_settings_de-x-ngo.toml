@@ -82,8 +82,9 @@ defense_timer_scale = 1.5
 # Windows-Erinnerung so viele Minuten vorher (mit Komma getrennt)
 defense_reminders = "30, 10"
 
-# Gebiete und Übernahme-Zeiten der Allianz aus dem Spiel übernehmen. Ein Eintrag oben am selben Tag zur selben
-# Uhrzeit gibt dem Gebiet seinen Namen; die übrigen Einträge gelten weiter
+# Gebiete, Namen und Übernahme-Zeiten der Allianz aus dem Spiel übernehmen. Ein Eintrag oben am selben Tag zur
+# selben Uhrzeit wird nicht doppelt gezeigt und gibt nur einem Gebiet ohne Namen im Spiel seinen Namen; die übrigen
+# Einträge gelten weiter
 defenses_from_game = true
 
 # --- Ladebildschirm ---

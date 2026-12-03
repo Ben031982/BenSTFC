@@ -1,8 +1,8 @@
 // Territory defenses and the peace shield from the game itself. Once an hour it reads the alliance's zone
 // territories (TerritoryCaptureManager: the assigned territory ids, each territory's tier and the game's own next
-// takeover), for the defense list the timer, reminders and loading tip use when [ngo] defenses_from_game is on: at
-// once when the switch goes on, then every minute until the game has them, then hourly. Every
-// 30 seconds it reads the station's peace shield (StarbaseService's shield timer) and sends the [ngo]
+// takeover and its name), for the defense list the timer, reminders and loading tip use when [ngo] defenses_from_game
+// is on: at once when the switch goes on, then every minute until the game has them, then hourly. Every 30 seconds
+// it reads the station's peace shield (StarbaseService's shield timer) and sends the [ngo]
 // shield_reminders before it ends. Both were confirmed against the game's screens in the 01.12. read test. Game
 // fields are read through their metadata (name, type, offset), so a guessed layout cannot misread them.
 
@@ -26,6 +26,7 @@
 #include <ctime>
 #include <format>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -299,6 +300,27 @@ void GameDefensesNamesFromScreen()
 
 // --- Territories ---
 
+// A territory's name as the zones screens show it: they look up "title_{0}" in the category "entity" with the
+// territory's id (read test of 03.12.). Empty when the game has no text for it; an unknown identifier localizes to
+// itself. Logged when a territory's name is first known or changes.
+std::string GameDefensesName(int64_t id)
+{
+  const auto identifier = "title_" + std::to_string(id);
+  auto*      context    = il2cpp::New<LocaleTextContext>(il2cpp::NewString(identifier), il2cpp::NewString("entity"));
+  auto       name       = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
+  if (name == identifier)
+    name.clear();
+  static auto& logged = *new std::map<int64_t, std::string>;
+  if (auto [known, added] = logged.try_emplace(id, name); added || known->second != name) {
+    known->second = name;
+    if (name.empty())
+      spdlog::info("[GameDefenses] territory {}: the game has no name for it ({} in entity)", id, identifier);
+    else
+      spdlog::info("[GameDefenses] territory {} is called \"{}\" in the game", id, name);
+  }
+  return name;
+}
+
 // The alliance's zone territories with tier and next takeover; empty before the game has them.
 std::vector<territory_schedule::GameTerritory> GameDefensesTerritories()
 {
@@ -318,7 +340,7 @@ std::vector<territory_schedule::GameTerritory> GameDefensesTerritories()
   for (int64_t id : il2cpp::Items(ids)) {
     if (id == 0)
       continue;
-    territory_schedule::GameTerritory territory{.id = id};
+    territory_schedule::GameTerritory territory{.id = id, .name = GameDefensesName(id)};
     if (get_territory) {
       il2cpp::Object* data   = nullptr;
       void*           args[] = {&id, &data};
@@ -362,7 +384,9 @@ void GameDefensesReadTerritories()
     territories_next = now + std::chrono::minutes(1);
     return;
   }
-  territories_next = now + std::chrono::hours(1);
+  // Names come from the game's texts, which may load after the territories: read again in a minute until all have one.
+  const bool named = std::ranges::all_of(territories, [](const auto& territory) { return !territory.name.empty(); });
+  territories_next = now + (named ? std::chrono::minutes(60) : std::chrono::minutes(1));
   game_territories      = std::move(territories);
   game_territories_read = std::time(nullptr);
 

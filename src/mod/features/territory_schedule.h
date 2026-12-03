@@ -22,6 +22,8 @@ struct GameTerritory {
   int32_t tier = 0;
   // The next takeover, in Unix seconds; 0 when the game does not know it.
   int64_t next_takeover = 0;
+  // The name the game's zones screens show; empty when the game has none.
+  std::string name;
 };
 
 // One line of the defense list: from the game or the player's own, and for an own one or a game one named by it,
@@ -30,9 +32,11 @@ struct Entry {
   LoaderDefense defense;
   bool          from_game = false;
   int32_t       own_row   = -1;
+  // A game territory with the game's own name.
+  bool named_by_game = false;
 };
 
-// The name a game territory gets when no own defense names it.
+// The name a game territory gets when neither the game nor an own defense names it.
 inline constexpr const char* kUnnamed = "Gebiet";
 
 // A weekly defense on the local weekday and time of `time`.
@@ -42,9 +46,10 @@ inline LoaderDefense WeeklyAt(std::time_t time)
   return {.hour = local.tm_hour, .minute = local.tm_min, .weekday = local.tm_wday};
 }
 
-// The game's territories first, soonest takeover first, then the own defenses that name none of them, in their
-// order. A game territory takes the name of the first own weekly defense on its day and time, which is then not listed
-// again; without one it is kUnnamed. Each has the territory's tier as its level.
+// The game's territories first, soonest takeover first, then the own defenses that match none of them, in their
+// order. A game territory is matched by the first own weekly defense on its day and time, which is then not listed
+// again. Its name is the game's; without one the matching own defense's, else kUnnamed. Each has the territory's tier
+// as its level.
 inline std::vector<Entry> Merge(std::span<const GameTerritory> game, const std::vector<LoaderDefense>& own)
 {
   std::vector<GameTerritory> sorted;
@@ -68,6 +73,10 @@ inline std::vector<Entry> Merge(std::span<const GameTerritory> game, const std::
       entry.defense.system = candidate.system;
       entry.own_row        = static_cast<int32_t>(row);
       break;
+    }
+    if (!territory.name.empty()) {
+      entry.defense.system = territory.name;
+      entry.named_by_game  = true;
     }
     merged.push_back(std::move(entry));
   }

@@ -866,10 +866,12 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
     const auto& entry = entries[index];
     if (!entry.from_game)
       continue;
-    // A game territory: its name from an own defense on the same day and time, which stays editable here; its day
-    // and time come from the game.
+    // A game territory: its name from the game, else from an own defense on the same day and time, which stays
+    // editable here; its day and time come from the game.
     const auto& game = entry.defense;
-    if (entry.own_row >= 0) {
+    if (entry.named_by_game) {
+      b.Text(x, y + 1, 250, 26, game.system, kSettingsText, kSettingsWhite);
+    } else if (entry.own_row >= 0) {
       auto* name = b.Input(x, y, 250, 28, game.system, 40, true);
       settings_names[static_cast<size_t>(entry.own_row)] = il2cpp::GcHandle::Strong(name);
     } else {

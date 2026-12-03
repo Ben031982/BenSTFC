@@ -84,7 +84,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   game's answer before the next: its display of what was refined, which the run leaves up for 2 s and then closes
   with the display's own "FERTIG" button, as a click would. Where that does not close it, the run waits for the
   player to close it and logs why. A second click or leaving the refinery stops it. A tab that still reports as many
-  ready bundles after the display showed is left out for the rest of the session. The button sits left of whichever of the game's header controls show, measured on screen,
+  ready bundles after the display showed, or that shows no display and keeps its count for 8 s, is left out for the
+  rest of the session and not counted as refined; the faction run does the same per faction. The button sits left of whichever of the game's header controls show, measured on screen,
   with a shorter text or none where the room is short. The faction shop, which shows one faction at a time, gets a
   button "Alle Fraktionen einfordern" right of its claim button: it opens each faction tab in turn through the
   game's own tab bar and claims there the selected bundles that are ready, the same way, then opens the faction it
@@ -109,7 +110,7 @@ Other options show the newest Haven help-history entries first, limit ads to the
 - Hide selected banner types or use the experimental global banner switch.
 - Send desktop notifications for selected banners on Windows.
 - Send Windows reminders before territory defenses, at the minutes listed in `[ngo] defense_reminders`.
-- With `[ngo] defenses_from_game`, on by default, the defense timer, reminders and loading tip also take the alliance's zone territories and their takeover times from the game; an own defense on the same weekday and time gives a territory its name.
+- With `[ngo] defenses_from_game`, on by default, the defense timer, reminders and loading tip also take the alliance's zone territories and their takeover times from the game, with the territory's name as the game's zones screens show it; an own defense on the same weekday and time names a territory the game has no name for and is not listed twice.
 - Send a Windows notification before the station's peace shield ends, at the minutes listed in `[ngo] shield_reminders` (30 and 5 by default).
 - Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.

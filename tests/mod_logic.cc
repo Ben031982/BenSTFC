@@ -554,6 +554,18 @@ void TerritorySchedule()
             && !merged[3].from_game && merged[3].own_row == 2,
         "own defenses that name no territory stay, with their rows");
   Check(territory_schedule::Defenses(merged).size() == 4, "the merged list feeds the timer and reminders");
+  const std::vector<GameTerritory> named{
+      {.id = 1, .tier = 4, .next_takeover = at(6, 19), .name = "Qoda"},
+      {.id = 2, .tier = 1, .next_takeover = at(4, 15), .name = "Nujord"},
+  };
+  const auto by_game = territory_schedule::Merge(named, own);
+  Check(by_game.size() == 4 && by_game[0].defense.system == "Nujord" && by_game[0].named_by_game
+            && by_game[0].own_row == -1,
+        "a territory the game names has the game's name");
+  Check(by_game.size() == 4 && by_game[1].defense.system == "Qoda" && by_game[1].named_by_game
+            && by_game[1].own_row == 1 && !by_game[2].from_game && by_game[2].defense.system == "Tazolka",
+        "the game's name wins over an own defense on the same day and time, which is not listed again");
+  Check(!merged[1].named_by_game && merged[1].defense.system == "Qoda", "without the game's name the own one stays");
   const auto own_only = territory_schedule::Merge({}, own);
   Check(own_only.size() == 3 && !own_only[0].from_game && own_only[1].own_row == 1,
         "without game territories the own defenses stay as they are");
