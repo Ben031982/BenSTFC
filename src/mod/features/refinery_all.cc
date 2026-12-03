@@ -117,6 +117,8 @@ auto& refinery_all_display = *new RefineryAllDisplay;
 constexpr auto kRefineryAllDisplayTime = std::chrono::seconds(2);
 // A purchase whose ready count dropped without the display coming up goes on after this long.
 constexpr auto kRefineryAllNoDisplay = std::chrono::seconds(4);
+// The game closed the shop after a purchase when it stays away this long with no display: its error message.
+constexpr auto kRefineryAllErrorTime = std::chrono::milliseconds(1500);
 
 // How much text the room next to the game's controls takes.
 enum RefineryAllRoom : int32_t {
@@ -173,6 +175,8 @@ RefineryAllClock::time_point faction_all_since{};
 RefineryAllClock::time_point faction_all_hidden_since{};
 std::string                  faction_all_hidden_why;
 bool                         faction_all_cover_logged = false;
+// The faction shop's title at the last claim, for a faction left out after it.
+std::string                  faction_all_title;
 std::string                  faction_all_result;
 std::string                  faction_all_result_brief;
 RefineryAllClock::time_point faction_all_result_until{};
@@ -841,6 +845,22 @@ void StartRefineryAll(ShopSceneManager* manager)
   spdlog::info("[RefineryAll] the player started a run over {} tabs", refinery_all_queue.size());
 }
 
+// The purchase the run waits for refined nothing: the tab is left out for the rest of the session, as one the game
+// reports ready but does not refine (tab 18 on 03.12.), and not counted as refined. The run goes on with the next tab.
+void LeaveOutRefineryAll(const std::string& why)
+{
+  const auto category = refinery_all_queue[refinery_all_index];
+  refinery_all_stuck.insert(category);
+  if (refinery_all_attempts == 1)
+    --refinery_all_tabs_done;
+  refinery_all_bundles_done -= refinery_all_sent;
+  spdlog::info("[RefineryAll] tab {} ({}): {} after a purchase of {}; the button leaves the tab out for this session",
+               category, RefineryAllCategoryName(category), why, refinery_all_sent);
+  refinery_all_waiting = false;
+  ++refinery_all_index;
+  refinery_all_attempts = 0;
+}
+
 // One step of a run, every tick: waits for the answer to the last purchase, else sends the next one.
 void StepRefineryAll(ShopSceneManager* manager)
 {
@@ -868,20 +888,9 @@ void StepRefineryAll(ShopSceneManager* manager)
         refinery_all_attempts = 0;
       }
     } else if (!display.seen && elapsed > kRefineryAllTimeout) {
-      // No display and no drop: nothing was refined. The tab is left out for the rest of the session, as one the
-      // game keeps reporting ready but does not refine (tab 18 on 03.12.), and not counted as refined.
-      refinery_all_stuck.insert(category);
-      if (refinery_all_attempts == 1)
-        --refinery_all_tabs_done;
-      refinery_all_bundles_done -= refinery_all_sent;
-      LogRefineryAllBundles(manager, category, ready,
-                            std::format("no display and still as many {} s after a purchase of {}, so the button "
-                                        "leaves the tab out for this session",
-                                        std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count(),
-                                        refinery_all_sent));
-      refinery_all_waiting = false;
-      ++refinery_all_index;
-      refinery_all_attempts = 0;
+      // No display and no drop: nothing was refined.
+      LeaveOutRefineryAll(std::format("no display and still {} ready {} s", ready,
+                                      std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count()));
       if (++refinery_all_timeouts >= 2) {
         FinishRefineryAll("Keine Antwort vom Spiel, angehalten", "Keine Antwort");
         return;
@@ -1142,6 +1151,19 @@ void NextFactionAll()
   faction_all_phase    = kFactionAllSwitch;
 }
 
+// As LeaveOutRefineryAll, for the faction the run waits for: left out for the session, not counted as claimed.
+void LeaveOutFactionAll(const std::string& why)
+{
+  faction_all_stuck.insert(std::format("{}|{}", faction_all_index, faction_all_title));
+  if (faction_all_attempts == 1)
+    --faction_all_factions_done;
+  faction_all_bundles_done -= faction_all_sent;
+  spdlog::info("[RefineryAll] faction tab {} (\"{}\"): {} after a claim of {}; the button leaves it out for this "
+               "session",
+               faction_all_index, faction_all_title, why, faction_all_sent);
+  NextFactionAll();
+}
+
 // One step of a faction run, every tick while the shop shows.
 void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manager)
 {
@@ -1197,6 +1219,7 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       ++faction_all_factions_done;
     faction_all_bundles_done += ready;
     faction_all_sent     = ready;
+    faction_all_title    = title;
     faction_all_phase    = kFactionAllAnswer;
     faction_all_since    = now;
     spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
@@ -1241,19 +1264,9 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
       return;
     }
     if (elapsed > kRefineryAllTimeout) {
-      // As in the refinery: nothing was claimed, so the faction is left out for the session and not counted.
-      const auto title = store->title();
-      faction_all_stuck.insert(std::format("{}|{}", faction_all_index, title));
-      if (faction_all_attempts == 1)
-        --faction_all_factions_done;
-      faction_all_bundles_done -= faction_all_sent;
-      LogRefineryAllBundles(manager, category, ready,
-                            std::format("faction \"{}\": no display and still as many {} s after a claim of {}, so "
-                                        "the button leaves it out for this session",
-                                        title,
-                                        std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count(),
-                                        faction_all_sent));
-      NextFactionAll();
+      // As in the refinery: nothing was claimed.
+      LeaveOutFactionAll(std::format("no display and still {} ready {} s", ready,
+                                     std::chrono::duration_cast<std::chrono::seconds>(kRefineryAllTimeout).count()));
       if (++faction_all_timeouts >= 2) {
         ReturnFactionAll(bar);
         FinishFactionAll("Keine Antwort vom Spiel, angehalten", "Keine Antwort");
@@ -1278,7 +1291,11 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
     const auto now = RefineryAllClock::now();
     if (faction_all_phase == kFactionAllAnswer)
       WatchRefineryAllDisplay("faction");
+    // The game closed the shop after a claim without showing what it gave: its error message.
+    const bool error = faction_all_phase == kFactionAllAnswer && !refinery_all_display.seen;
     if (!store) {
+      if (error && now - faction_all_since >= kRefineryAllErrorTime)
+        LeaveOutFactionAll("the game closed the faction shop without showing what it gave");
       FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
     } else if (!shows) {
       // The game's display of what was claimed covers the shop: the run waits while the shop is there, and stops
@@ -1294,6 +1311,8 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
         spdlog::info("[RefineryAll] the faction shop does not show ({}); the run waits", faction_all_hidden_why);
       }
       RefineryAllCoverProbe("faction", now - faction_all_hidden_since, faction_all_cover_logged);
+      if (error && now - faction_all_hidden_since >= kRefineryAllErrorTime)
+        LeaveOutFactionAll("the game closed the faction shop without showing what it gave");
       if (now - faction_all_hidden_since <= kFactionAllAway)
         return true;
       FinishFactionAll("Fraktionsshop verlassen, angehalten", "Angehalten");
@@ -1416,6 +1435,10 @@ void RefineryAllFrame()
       spdlog::info("[RefineryAll] the refinery does not show ({}); the run waits", why);
     }
     RefineryAllCoverProbe("refinery", now - refinery_all_hidden_since, refinery_all_cover_logged);
+    // The game closed the refinery after a purchase without showing what it gave: its error message for a tab it
+    // reports ready but cannot refine. The run goes on with the next tab if the refinery shows again in time.
+    if (refinery_all_waiting && !refinery_all_display.seen && now - refinery_all_hidden_since >= kRefineryAllErrorTime)
+      LeaveOutRefineryAll("the game closed the refinery without showing what it gave");
     // While the display shows, the run waits for it as long as for the faction shop.
     const auto pause = refinery_all_display.shows ? kFactionAllAway : kRefineryAllPause;
     if (now - refinery_all_hidden_since > pause) {

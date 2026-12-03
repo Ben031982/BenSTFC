@@ -350,7 +350,8 @@ battle_stats_reset_hour = 5
 # the selected bundles that are ready, as the tab's own button would send, waiting for the game's answer before the
 # next. A second click stops it. The faction shop gets a button right of its claim button that opens each faction in
 # turn and claims the selected bundles that are ready there, the same way. The game's display of what was given is
-# closed by the button after 2 s ("FERTIG"). German text.
+# closed by the button after 2 s ("FERTIG"). A tab or faction the game reports ready but does not refine (an error
+# message or no answer) is left out until the next game start. German text.
 refinery_all = true
 
 # Subgroup: Territory defense

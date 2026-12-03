@@ -84,9 +84,12 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   game's answer before the next: its display of what was refined, which the run leaves up for 2 s and then closes
   with the display's own "FERTIG" button, as a click would. Where that does not close it, the run waits for the
   player to close it and logs why. A second click or leaving the refinery stops it. A tab that still reports as many
-  ready bundles after the display showed, or that shows no display and keeps its count for 8 s, is left out for the
-  rest of the session and not counted as refined; the faction run does the same per faction. The button sits left of whichever of the game's header controls show, measured on screen,
-  with a shorter text or none where the room is short. The faction shop, which shows one faction at a time, gets a
+  ready bundles after the display showed, that shows no display and keeps its count for 8 s, or after whose purchase
+  the game closes the refinery without a display (its error message, tab 18 on 03.12.), is left out for the rest of
+  the session and not counted as refined; each game start tries it once more. Where the refinery shows again within
+  10 s, the run goes on with the next tab. The faction run does the same per faction. The button sits left of
+  whichever of the game's header controls show, measured on screen, with a shorter text or none where the room is
+  short. The faction shop, which shows one faction at a time, gets a
   button "Alle Fraktionen einfordern" right of its claim button: it opens each faction tab in turn through the
   game's own tab bar and claims there the selected bundles that are ready, the same way, then opens the faction it
   started from again. The game's display of what was claimed is closed the same way. Outside a run the display is
