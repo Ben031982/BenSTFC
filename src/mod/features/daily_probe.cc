@@ -326,7 +326,7 @@ il2cpp::Object* DailyProbeObject(il2cpp::Object* object, std::string_view name)
         || (type->type != IL2CPP_TYPE_CLASS && type->type != IL2CPP_TYPE_OBJECT
             && type->type != IL2CPP_TYPE_GENERICINST))
       return nullptr;
-    return il2cpp::detail::InvokeBoxed(getter, object, nullptr);
+    return static_cast<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(getter, object, nullptr));
   }
   return nullptr;
 }
