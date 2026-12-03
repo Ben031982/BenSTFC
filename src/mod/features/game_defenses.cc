@@ -11,10 +11,12 @@
 #include "features/features.h"
 #include "features/ngo_settings.h"
 #include "features/territory_schedule.h"
+#include "game/ui.h"
 
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
+#include <unity/ui.h>
 
 #include <algorithm>
 #include <chrono>
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <format>
 #include <limits>
 #include <optional>
 #include <set>
@@ -192,6 +195,108 @@ void GameDefensesDescribeManager(Il2CppClass* klass)
   spdlog::info("[GameDefenses] territory manager methods about names:{}", methods.empty() ? std::string(" none") : methods);
 }
 
+// --- Read test: the territories' names. Removed with the other probes before release 2. ---
+// Two ways to the names the zones screens show. A: the systems in each of the alliance's territories, by id, once per
+// territory. B: while the alliance territory's takeover schedule shows, each territory tile once: its territory id,
+// the localizer of its name (identifier, category, arguments, text) and the tile's texts.
+
+// The ids of the systems in a territory, once per territory.
+void GameDefensesSystemsOf(il2cpp::Object* manager, int64_t id)
+{
+  static auto& listed = *new std::set<int64_t>;
+  if (!manager || !listed.insert(id).second)
+    return;
+  static const auto* systems_of = GameDefensesMethod(
+      manager->klass, "TryGetSystemIdsInTerritory", {"System.Int64", "System.Collections.Generic.List<System.Int64>&"});
+  if (!systems_of)
+    return;
+  il2cpp::Object* list   = nullptr;
+  void*           args[] = {&id, &list};
+  auto*           result = il2cpp::detail::InvokeBoxed(systems_of, manager, args);
+  const bool      found  = result && *static_cast<bool*>(il2cpp_object_unbox(result));
+  auto*      items = reinterpret_cast<il2cpp::Array<int64_t>*>(GameDefensesRef(list, "_items"));
+  const auto size  = GameDefensesInt(list, "_size").value_or(0);
+  std::string text;
+  for (int64_t index = 0; items && index < size && static_cast<size_t>(index) < items->size(); ++index)
+    text += (index ? ", " : "") + std::to_string((*items)[static_cast<size_t>(index)]);
+  spdlog::info("[GameDefenses] names read test A: territory {}: {}, systems {}", id, found ? "found" : "not found",
+               text.empty() ? std::string("none") : text);
+}
+
+struct GameDefensesScheduleTile : unity::Component {
+  using Class =
+      il2cpp::Class<"Assembly-CSharp", "Digit.Prime.TerritoryCapture", "TerritoryScheduleListItemWidget">;
+};
+
+std::string GameDefensesText(il2cpp::Object* value)
+{
+  if (!value)
+    return "null";
+  if (il2cpp::ClassName(value->klass) == "System.String")
+    return "\"" + il2cpp::ToUtf8(reinterpret_cast<Il2CppString*>(value)) + "\"";
+  if (il2cpp_class_is_valuetype(value->klass) && il2cpp::ClassName(value->klass) == "System.Int64")
+    return std::to_string(*static_cast<int64_t*>(il2cpp_object_unbox(value)));
+  return "(" + il2cpp::ClassName(value->klass) + ")";
+}
+
+// A name localizer of the tile's info widget: what it looks up and what it shows.
+std::string GameDefensesLocalizer(il2cpp::Object* info, const char* name)
+{
+  auto* localizer = static_cast<TextLocalizer*>(GameDefensesRef(info, name));
+  if (!unity::Alive(localizer))
+    return std::string("\n    ") + name + ": none";
+  auto*       target = localizer->Target();
+  auto*       label  = target ? target->As<unity::TMP_Text>() : nullptr;
+  std::string args;
+  auto*       raw = GameDefensesRef(localizer, "m_args");
+  if (raw && il2cpp::ClassName(raw->klass).ends_with("[]")) {
+    auto* array = reinterpret_cast<il2cpp::Array<il2cpp::Object*>*>(raw);
+    for (size_t index = 0; index < array->size() && index < 6; ++index)
+      args += (index ? ", " : "") + GameDefensesText((*array)[index]);
+  } else {
+    args = GameDefensesText(raw);
+  }
+  return std::format("\n    {}: identifier \"{}\", category {}, args [{}], shows \"{}\"", name,
+                     il2cpp::ToUtf8(localizer->identifier()), GameDefensesText(GameDefensesRef(localizer,
+                                                                                             "m_categoryName")),
+                     args, label ? label->text() : std::string());
+}
+
+// Every 2 s: the takeover schedule's tiles not logged yet.
+void GameDefensesNamesFromScreen()
+{
+  static Throttle throttle(std::chrono::seconds(2));
+  if (!throttle.Due())
+    return;
+  static auto& logged = *new std::set<int64_t>;
+  std::string  text;
+  int32_t      shown = 0;
+  for (auto* tile : il2cpp::Items(unity::FindObjectsOfType<GameDefensesScheduleTile>())) {
+    if (!unity::Alive(tile))
+      continue;
+    ++shown;
+    auto* context = tile->Get<"Context", il2cpp::Object*>();
+    if (!context)
+      continue;
+    const auto id = context->Get<"TerritoryId", int64_t>();
+    if (!logged.insert(id).second)
+      continue;
+    auto*       info  = GameDefensesRef(tile, "_territoryInfoWidget");
+    auto*       owner = tile->gameObject();
+    auto*       texts = owner ? owner->GetComponentsInChildren<unity::TMP_Text>(false) : nullptr;
+    std::string shows;
+    for (size_t index = 0; texts && index < texts->size() && index < 8; ++index)
+      if (auto* label = (*texts)[index]; unity::Alive(label))
+        shows += (shows.empty() ? "" : " | ") + label->text();
+    text += std::format("\n  territory {} (context {}): texts \"{}\"{}{}{}", id, il2cpp::ClassName(context->klass),
+                        shows, GameDefensesLocalizer(info, "_nameLocalizer"),
+                        GameDefensesLocalizer(info, "_customNameLocalizer"),
+                        GameDefensesLocalizer(info, "_nameAndTierLocalizer"));
+  }
+  if (!text.empty())
+    spdlog::info("[GameDefenses] names read test B: the takeover schedule shows {} tiles; new:{}", shown, text);
+}
+
 // --- Territories ---
 
 // The alliance's zone territories with tier and next takeover; empty before the game has them.
@@ -221,6 +326,7 @@ std::vector<territory_schedule::GameTerritory> GameDefensesTerritories()
       territory.tier = static_cast<int32_t>(GameDefensesInt(data, "tier_").value_or(0));
       GameDefensesDescribe(id, data);
     }
+    GameDefensesSystemsOf(manager, id);
     il2cpp::Object* period = nullptr;
     uint64_t        when   = 0;
     void*           args[] = {&id, &period, &when};
@@ -329,6 +435,7 @@ void GameDefensesFrame()
 {
   GameDefensesShield();
   GameDefensesReadTerritories();
+  GameDefensesNamesFromScreen();
 }
 } // namespace
 
