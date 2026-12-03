@@ -1,6 +1,7 @@
 // Temporary read tests for Release 2 candidates, log only and without hooks. Once a minute, and only when something
 // changed, they log:
-//   [BuffProbe]      the active buffs with an end time: id, level, name guesses, activator, time left
+//   [BuffProbe]      the active buffs with an end time: id, level, name guesses with the value filled in, the
+//                    spec's values and codes, activator, time left
 //   [ShieldProbe]    the station's peace shield: time left and shield item
 //   [TerritoryProbe] the alliance's zone territories: tier, fixed takeover periods and the next takeover
 // Game fields are read through their metadata (name, type, offset), so a guessed type cannot misread them. Remove
@@ -15,10 +16,13 @@
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <format>
 #include <map>
 #include <optional>
 #include <string>
@@ -159,21 +163,71 @@ struct ReadProbeStarbaseManager {
 
 // --- Buffs ---
 
-// The buff's localisation ids from its spec (BuffSpec.idRefs_), and its name in the player's language when one of a
-// few identifier patterns translates. Cached per buff.
-std::string ReadProbeBuffName(il2cpp::Object* service, int64_t buff_id)
+// The numbers in a protobuf RepeatedField of float or double, with the element type; empty for anything else.
+std::pair<std::string, std::vector<double>> ReadProbeNumbers(il2cpp::Object* repeated)
 {
-  if (auto found = read_probe_names.find(buff_id); found != read_probe_names.end())
+  std::vector<double> values;
+  auto*      array = ReadProbeRef(repeated, "array");
+  const auto type  = ReadProbeType(array);
+  const auto count = static_cast<size_t>(std::max<int64_t>(ReadProbeInt(repeated, "count").value_or(0), 0));
+  if (type == "System.Single[]") {
+    auto* floats = reinterpret_cast<il2cpp::Array<float>*>(array);
+    for (size_t index = 0; index < count && index < floats->size(); ++index)
+      values.push_back(floats->data()[index]);
+  } else if (type == "System.Double[]") {
+    auto* doubles = reinterpret_cast<il2cpp::Array<double>*>(array);
+    for (size_t index = 0; index < count && index < doubles->size(); ++index)
+      values.push_back(doubles->data()[index]);
+  }
+  return {type, values};
+}
+
+// "0.25" for a number, without trailing zeros.
+std::string ReadProbeDecimal(double value)
+{
+  auto text = std::format("{:.4f}", value);
+  text.erase(text.find_last_not_of('0') + 1);
+  if (text.ends_with('.'))
+    text.pop_back();
+  return text;
+}
+
+// The name with its "{0}" placeholders filled from the buff's value as the game formats them: "{0:P0}" as a percent
+// ("100 %" for 1.0), any other as the plain number.
+std::string ReadProbeFillName(std::string name, double value)
+{
+  for (auto start = name.find("{0"); start != std::string::npos; start = name.find("{0", start)) {
+    const auto end = name.find('}', start);
+    if (end == std::string::npos)
+      break;
+    const auto format = name.substr(start, end - start + 1);
+    const auto text   = format.starts_with("{0:P") ? std::format("{} %", std::lround(value * 100))
+                                                   : ReadProbeDecimal(value);
+    name.replace(start, end - start + 1, text);
+    start += text.size();
+  }
+  return name;
+}
+
+// The buff's localisation ids from its spec (BuffSpec.idRefs_), and its name in the player's language when one of a
+// few identifier patterns translates, with its value filled in. Also the spec's value list and codes, to tell the
+// buffs without a name apart. Cached per buff and level.
+std::string ReadProbeBuffName(il2cpp::Object* service, int64_t buff_id, int64_t level)
+{
+  const auto cache = buff_id * 1000 + level;
+  if (auto found = read_probe_names.find(cache); found != read_probe_names.end())
     return found->second;
   auto* data = service->HasMethod<il2cpp::Object*(int64_t)>("GetBuffDataById")
                    ? service->Call<"GetBuffDataById", il2cpp::Object*(int64_t)>(buff_id)
                    : nullptr;
-  auto*      refs   = ReadProbeRef(ReadProbeRef(data, "_spec"), "idRefs_");
+  auto*      spec   = ReadProbeRef(data, "_spec");
+  auto*      refs   = ReadProbeRef(spec, "idRefs_");
   const auto loca   = ReadProbeInt(refs, "locaId_");
   auto*      text_id = ReadProbeRef(refs, "_locaStringId");
   std::string name  = "data " + ReadProbeType(data) + ", loca " + (loca ? std::to_string(*loca) : std::string("?"))
                      + ", loca string \"" + (text_id ? il2cpp::ToUtf8(reinterpret_cast<Il2CppString*>(text_id)) : "")
                      + "\"";
+  std::string found_name;
   if (loca) {
     const auto id = std::to_string(*loca);
     const std::pair<std::string, const char*> tries[] = {
@@ -187,11 +241,28 @@ std::string ReadProbeBuffName(il2cpp::Object* service, int64_t buff_id)
       auto  text    = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
       if (!text.empty() && text != identifier) {
         name += ", name \"" + text + "\" (" + identifier + ")";
+        found_name = text;
         break;
       }
     }
   }
-  read_probe_names[buff_id] = name;
+  // The value at the buff's level: the spec's ranked values hold one per level, the first for level 1.
+  const auto [type, values] = ReadProbeNumbers(ReadProbeRef(spec, "rankedValues_"));
+  const auto index = values.empty() ? 0 : static_cast<size_t>(std::clamp<int64_t>(level - 1, 0,
+                                                                                    std::ssize(values) - 1));
+  std::string list;
+  for (size_t at = 0; at < values.size(); ++at)
+    if (at < 3 || at + 3 >= values.size() || at == index)
+      list += (list.empty() ? "" : ", ") + std::string(at == index ? "*" : "") + ReadProbeDecimal(values[at]);
+  name += ", values " + type + " (" + std::to_string(values.size()) + ": " + list + "), show percentage "
+          + ReadProbeNumber(spec, "showPercentage_") + ", value type " + ReadProbeNumber(spec, "rankedValueType_")
+          + ", op " + ReadProbeNumber(spec, "op_") + ", modifier " + ReadProbeNumber(spec, "modifierCode_")
+          + ", target " + ReadProbeNumber(spec, "targetCode_") + ", trigger " + ReadProbeNumber(spec, "triggerCode_")
+          + ", art " + ReadProbeNumber(refs, "artId_") + ", ranked buff values "
+          + ReadProbeNumber(ReadProbeRef(spec, "rankedBuffValues_"), "count");
+  if (!found_name.empty() && !values.empty())
+    name += ", shown as \"" + ReadProbeFillName(found_name, values[index]) + "\"";
+  read_probe_names[cache] = name;
   return name;
 }
 
@@ -263,8 +334,9 @@ void ReadProbeBuffs()
     }
     const auto id = ReadProbeInt(buff, "buffId_").value_or(0);
     key += std::to_string(id) + "@" + std::to_string(expiry) + ";";
-    lines += "\n  buff " + std::to_string(id) + " level " + ReadProbeNumber(buff, "level_") + ", "
-             + ReadProbeBuffName(service, id) + ", activator " + ReadProbeNumber(active, "activatorId_")
+    const auto level = ReadProbeInt(buff, "level_").value_or(0);
+    lines += "\n  buff " + std::to_string(id) + " level " + std::to_string(level) + ", "
+             + ReadProbeBuffName(service, id, level) + ", activator " + ReadProbeNumber(active, "activatorId_")
              + ", left " + ReadProbeLeft(expiry - now);
   }
   const auto item_type = buffs.empty() ? std::string("none") : ReadProbeType(buffs.front());

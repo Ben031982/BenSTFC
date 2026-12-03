@@ -6,7 +6,9 @@
 //   - Dailygoals: only how many tasks the game returns;
 //   - Dailymilestone (TryGetTournaments and TryGetDailies): per item every number, flag, enum and text property, when
 //     one changed apart from time values, and how many milestones of the item are claimable;
-//   - every 5 s while the daily goals screen shows its chests (MissionDailyMilestoneWidget): each chest's bound data.
+//   - every 5 s while the daily goals screen shows its chests (MissionDailyMilestoneWidget): each chest's bound data;
+//   - round 5: the chest row in one line (points, last claimed chest, claimable flags) with the time values of its
+//     timers, for the time to the daily reset, when one of them changes and at least once an hour.
 // Remove before Release 2.
 
 #include "features/features.h"
@@ -19,6 +21,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <optional>
@@ -48,6 +51,8 @@ auto&                       daily_probe_outcomes = *new std::map<std::string, st
 auto&                       daily_probe_logged   = *new std::map<std::string, std::string>;
 auto&                       daily_probe_classes  = *new std::set<Il2CppClass*>;
 auto& daily_probe_getters = *new std::map<Il2CppClass*, std::vector<const MethodInfo*>>;
+auto& daily_probe_rows    = *new std::map<std::string, std::string>;
+DailyProbeClock::time_point daily_probe_rows_logged{};
 
 // "A : B : C", the class and its parents.
 std::string DailyProbeParents(Il2CppClass* klass)
@@ -301,6 +306,110 @@ std::optional<int64_t> DailyProbeNumber(il2cpp::Object* object, std::string_view
   return std::nullopt;
 }
 
+// A property's value as text (see DailyProbeValue), "?" when `object` has no such getter.
+std::string DailyProbeText(il2cpp::Object* object, std::string_view name)
+{
+  for (const auto* getter : DailyProbeGetters(object->klass))
+    if (name == getter->name + 4)
+      return DailyProbeValue(object, getter);
+  return "?";
+}
+
+// The reference property `name` of `object` (get_<name>), or null.
+il2cpp::Object* DailyProbeObject(il2cpp::Object* object, std::string_view name)
+{
+  for (const auto* getter : DailyProbeGetters(object->klass)) {
+    if (name != getter->name + 4)
+      continue;
+    const auto* type = getter->return_type;
+    if (!type || type->byref
+        || (type->type != IL2CPP_TYPE_CLASS && type->type != IL2CPP_TYPE_OBJECT
+            && type->type != IL2CPP_TYPE_GENERICINST))
+      return nullptr;
+    return il2cpp::detail::InvokeBoxed(getter, object, nullptr);
+  }
+  return nullptr;
+}
+
+// "5 h 12 min" for seconds, "over" for none left.
+std::string DailyProbeSpan(int64_t seconds)
+{
+  if (seconds <= 0)
+    return "over";
+  return std::to_string(seconds / 3600) + " h " + std::to_string(seconds / 60 % 60) + " min";
+}
+
+// "04.12. 07:00" in local time for unix seconds, "none" for an unset date.
+std::string DailyProbeLocal(int64_t unix_seconds)
+{
+  if (unix_seconds <= 0)
+    return "none";
+  const auto time = static_cast<std::time_t>(unix_seconds);
+  std::tm    local{};
+#ifdef _WIN32
+  localtime_s(&local, &time);
+#else
+  localtime_r(&time, &local);
+#endif
+  char text[32]{};
+  std::strftime(text, sizeof(text), "%d.%m. %H:%M", &local);
+  return text;
+}
+
+// A timer object's time values: each TimeSpan property as time left and each DateTime property in local time.
+std::string DailyProbeTimes(il2cpp::Object* timer)
+{
+  if (!timer)
+    return "null";
+  std::string text = il2cpp::ClassName(timer->klass);
+  for (const auto* getter : DailyProbeGetters(timer->klass)) {
+    const auto* type = getter->return_type;
+    if (!type || type->byref || type->type != IL2CPP_TYPE_VALUETYPE)
+      continue;
+    auto*      klass = il2cpp_class_from_type(type);
+    const auto name  = klass ? il2cpp::ClassName(klass) : std::string();
+    const bool span  = name == "System.TimeSpan";
+    if (!span && name != "System.DateTime")
+      continue;
+    auto* result = il2cpp::detail::InvokeBoxed(getter, timer, nullptr);
+    if (!result)
+      continue;
+    int64_t ticks = 0;
+    std::memcpy(&ticks, il2cpp_object_unbox(result), sizeof(ticks));
+    // A DateTime keeps its kind in the top two bits; its ticks count from the year 1.
+    text += ", " + std::string(getter->name + 4) + " "
+            + (span ? DailyProbeSpan(ticks / 10'000'000)
+                    : DailyProbeLocal(((ticks & 0x3FFF'FFFF'FFFF'FFFF) - 621'355'968'000'000'000) / 10'000'000));
+  }
+  return text;
+}
+
+// The chest row in one line, with its timers: logged when its points, claims or claimable flags change, and at least
+// once an hour for the time to the daily reset.
+void DailyProbeChestRow(const std::vector<il2cpp::Object*>& items)
+{
+  const bool hourly = DailyProbeClock::now() - daily_probe_rows_logged >= std::chrono::hours(1);
+  for (auto* item : items) {
+    if (DailyProbeText(item, "IsDailyMilestone") != "yes")
+      continue;
+    const auto id    = DailyProbeText(item, "Id");
+    const auto state = "points " + DailyProbeText(item, "PointsAccumulated") + ", last claimed chest index "
+                       + DailyProbeText(item, "LastClaimedRewardIndex") + ", reward claimable "
+                       + DailyProbeText(item, "IsRewardClaimable") + ", can claim "
+                       + DailyProbeText(item, "CanClaim") + ", claimable " + DailyProbeText(item, "IsClaimable")
+                       + ", reached " + DailyProbeText(item, "IsReachedMilestone") + ", next chest at "
+                       + DailyProbeText(item, "NextRewardScorePosition") + ", last chest at "
+                       + DailyProbeText(item, "HighestRewardHighScorePosition");
+    if (!hourly && daily_probe_rows[id] == state)
+      continue;
+    daily_probe_rows[id]    = state;
+    daily_probe_rows_logged = DailyProbeClock::now();
+    spdlog::info("[DailyProbe] chest row {}: {}; Timer {}; ExpiryTimer {}", id, state,
+                 DailyProbeTimes(DailyProbeObject(item, "Timer")),
+                 DailyProbeTimes(DailyProbeObject(item, "ExpiryTimer")));
+  }
+}
+
 // --- The manager's lookups ---
 
 // TryGetTournaments(EventCategories[] { category }, out List<ITournament>). The parameters are checked before the
@@ -410,6 +519,7 @@ void DailyProbeFrame()
   DailyProbeTournaments(manager, goals, "Dailygoals");
   const auto tournaments = DailyProbeTournaments(manager, milestone, "Dailymilestone");
   DailyProbeLog("milestone", tournaments);
+  DailyProbeChestRow(tournaments);
   DailyProbeClaimable(manager, tournaments);
   const auto dailies = DailyProbeDailies(manager, milestone, "Dailymilestone");
   DailyProbeLog("milestone daily", dailies);
