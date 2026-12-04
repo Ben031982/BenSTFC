@@ -70,16 +70,11 @@ announcement_max_days = 7
 
 # --- Gebietsverteidigung ---
 
-# Termine in deiner Ortszeit, wiederholen sich jede Woche. time = "Fr 13:00" (Mo bis So);
-# ein einmaliger Termin geht auch als "TT.MM. HH:MM". level ist optional.
-# Ändern sich die Termine, hier oder im Spiel (ALT-E) anpassen.
-loader_defenses = [
-  { system = "Nujord", time = "Fr 15:00" },
-  { system = "Duportas", time = "Sa 14:00" },
-  { system = "Ber'Tho", time = "Sa 19:00" },
-  { system = "Brellan", time = "So 13:00" },
-  { system = "Qoda", time = "So 19:00" },
-]
+# Die Gebiete der Allianz liest die Mod mit Zeit, Stufe und Namen aus dem Spiel (defenses_from_game).
+# Hier nur eigene Termine eintragen, z. B. { system = "Armada", time = "Mi 20:00" }. Termine in deiner Ortszeit,
+# wiederholen sich jede Woche. time = "Fr 13:00" (Mo bis So); ein einmaliger Termin geht auch als "TT.MM. HH:MM".
+# level ist optional. Auch im Spiel änderbar (ALT-E, Reiter Allianz).
+loader_defenses = []
 
 # Nächste Verteidigung mit Countdown im HUD
 defense_timer = true
@@ -275,6 +270,10 @@ queue_enabled = true
 # Auf true setzen, um die Hotkeys von Scopely zu verwenden
 use_scopely_hotkeys = false
 
+# Nur Mac: Wischgesten für Zurück/Vor (auch von Maustreibern und waagerecht auf dem Trackpad) werden zu MOUSE3/MOUSE4.
+# Ein Klick aufs Mausrad bleibt MOUSE2. Braucht die Tastenkürzel der Mod
+macos_navigation_mouse = false
+
 # Subgroup: Optionen
 # ------------------
 
@@ -388,6 +387,9 @@ free_resize = true
 # Show the remaining Galactic Anomaly time below Help All, Engage, and Claim
 galactic_anomaly_timer = false
 
+# Countdown des frühesten Spiegeluniversum-Schiffs im angesehenen System, im selben Kasten wie die Anomalie-Zeit
+mirror_space_timer = false
+
 # Diese Zoom-Voreinstellung wird als Standard-Zoom festgelegt
 use_presets_as_default = true
 
@@ -438,6 +440,10 @@ zoom = 5000.0
 
 # Enable recovery of interrupted action queues.
 actionqueuerecoveryhooks = true
+
+# Reparatur: Forschungs-Aktionen, Währungen und Zeilen im Allianzspiele-Shop wie im Spiel selbst (wirkt nach Neustart)
+alliancegamesstorehooks = true
+
 artifactexchangehooks = true
 audioeventhooks = true
 
@@ -626,11 +632,24 @@ quit = "F10"
 # F9
 restart = "F9"
 
+# Strg+Umschalt+F6: Einstellungsdatei sofort neu lesen. Selten nötig, die Mod liest sie etwa eine Sekunde nach dem
+# Speichern von selbst; Änderungen unter [patches] brauchen weiter einen Neustart
+reload_settings = "CTRL-SHIFT-F6"
+
 # STRG-ALT-MINUS
 set_hotkeys_disabled = "CTRL-ALT-MINUS"
 
 # STRG-ALT-=
 set_hotkeys_enabled = "CTRL-ALT-="
+
+# F11: zwischen Fenster und randlosem Vollbild wechseln (nur Windows, passt zu borderless_fullscreen = true)
+toggle_borderless = "F11"
+
+# ALT-T: Flottenleiste und NGO-Ankündigung ein- oder ausblenden
+toggle_fleet_bar = "ALT-T"
+
+# ALT-E: NGO-Einstellungen öffnen oder schließen (in Galaxie, System und Station)
+toggle_settings = "ALT-E"
 
 # Tastenkürzel-Hinweise ein- oder ausblenden
 toggle_shortcut_hints = "HOME"
@@ -881,9 +900,6 @@ disable_escape_exit = true
 # Maximum gap in milliseconds between Escape presses that opens the exit prompt; 0 disables double-tap exit
 disable_escape_exit_timer = 0
 
-# ⚠️ EXPERIMENTELL: Verhindert das Erscheinen des ersten Werbe-Pop-ups
-disable_first_popup = false
-
 # ⚠️ EXPERIMENTELL: Verhindert die Funktion der standardmäßigen Bewegungstasten
 disable_move_keys = false
 
@@ -1090,6 +1106,9 @@ buffs = true
 
 # Gebäudedaten synchronisieren?
 buildings = true
+
+# Live-Flottenstatus (Bergbau, angedockt, Warp ...) an den Sync-Server senden? Bleibt aus: jede Änderung geht raus
+fleets = false
 
 # Do you want to sync Haven data?
 haven = true

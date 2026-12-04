@@ -105,8 +105,9 @@ inline std::string ChestBody(int32_t unclaimed, int64_t points, std::time_t rese
   const auto chests = unclaimed == 1  ? std::string("1 Truhe ist erreicht")
                       : unclaimed > 1 ? std::to_string(unclaimed) + " Truhen sind erreicht"
                                       : std::string("Mindestens eine Truhe ist erreicht");
+  // Left() ends with the period of "Min." or "Std.", which also ends the sentence.
   return chests + ", aber noch nicht abgeholt (" + std::to_string(points) + " Punkte). Neustart um "
-         + defense_schedule::Clock(reset) + ", noch " + Left(reset - now) + ".";
+         + defense_schedule::Clock(reset) + ", noch " + Left(reset - now);
 }
 
 // --- Buffs ---

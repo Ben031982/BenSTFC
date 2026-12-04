@@ -9,7 +9,7 @@
 //   - every 5 s while the daily goals screen shows its chests (MissionDailyMilestoneWidget): each chest's bound data;
 //   - round 5: the chest row in one line (points, last claimed chest, claimable flags) with the time values of its
 //     timers, for the time to the daily reset, when one of them changes and at least once an hour.
-// Remove before Release 2.
+// The lookups start 90 s after the game does, when the TournamentManager no longer throws. Remove before Release 2.
 
 #include "features/features.h"
 
@@ -43,6 +43,9 @@ struct DailyProbeChestWidget : il2cpp::Object {
 
 using DailyProbeClock = std::chrono::steady_clock;
 
+// The game's TournamentManager throws right after the start; the lookups wait as long as daily_reminders.cc does.
+constexpr auto              kDailyProbeStartDelay = std::chrono::seconds(90);
+DailyProbeClock::time_point daily_probe_first{};
 DailyProbeClock::time_point daily_probe_last{};
 DailyProbeClock::time_point daily_probe_chests_last{};
 bool                        daily_probe_described = false;
@@ -505,9 +508,12 @@ void DailyProbeChests()
 void DailyProbeFrame()
 {
   DailyProbeChests();
-  if (DailyProbeClock::now() - daily_probe_last < std::chrono::minutes(1))
+  const auto now = DailyProbeClock::now();
+  if (daily_probe_first == DailyProbeClock::time_point{})
+    daily_probe_first = now;
+  if (now - daily_probe_first < kDailyProbeStartDelay || now - daily_probe_last < std::chrono::minutes(1))
     return;
-  daily_probe_last = DailyProbeClock::now();
+  daily_probe_last = now;
   if (!daily_probe_described)
     DailyProbeDescribe();
 

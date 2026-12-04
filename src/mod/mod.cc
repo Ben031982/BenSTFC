@@ -198,12 +198,8 @@ constexpr const Feature* kFeatures[] = {
     &kDailyReminders,
     // daily_probe.cc (temporary read test)
     &kDailyProbe,
-    // read_probes.cc (temporary read tests)
-    &kReadProbes,
     // refinery_all.cc
     &kRefineryAll,
-    // refinery_probe.cc (temporary read test)
-    &kRefineryProbe,
     // ui_scale.cc
     &kUiScale,
 // window.cc

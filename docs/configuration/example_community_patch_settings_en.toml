@@ -656,7 +656,7 @@ toggle_borderless = "F11"
 # Hide or show the mod's overlays: the fleet list of [ngo] fleet_bar and the banner of [ngo] announcements
 toggle_fleet_bar = "ALT-T"
 
-# Open or close the NGO settings panel in the galaxy and system views: it changes the [ngo] settings in this file
+# Open or close the NGO settings panel in the galaxy, system and station views: it changes the [ngo] settings in this file
 toggle_settings = "ALT-E"
 
 # Show or hide shortcut hints

@@ -632,6 +632,8 @@ void DailyReminders()
                    == "2 Truhen sind erreicht, aber noch nicht abgeholt (200 Punkte). Neustart um " + ends
                           + ", noch 1 Std."
             && ChestBody(1, 50, reset, reset - 1800).starts_with("1 Truhe ist erreicht,")
+            && ChestBody(1, 50, reset, reset - 1800).ends_with(", noch 30 Min.")
+            && !ChestBody(1, 50, reset, reset - 1800).contains("..")
             && ChestBody(-1, 200, reset, reset - 3600).starts_with("Mindestens eine Truhe ist erreicht,"),
         "the chest notification says how many wait, or at least one");
 
@@ -1086,7 +1088,8 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(Describe(*loss)
             == "NIEDERLAGE: PRAEFORTIS gegen Föderations-Polaron-Prototyp-∃ (70) in Xerionis ∃, 22.11.2026 17:54:38; "
                "Runden 1; Treffer 2 raus / 3 rein; Crits 2 raus / 1 rein; Schaden raus 358 Mrd Hülle + 455 Mrd Schild; "
-               "Schaden rein 1,3 Mrd Hülle + 0 Schild; Hülle danach 0 %; Brücke: Planetfall Kirk, Planetfall Scotty, "
+               "Schaden rein 1,3 Mrd Hülle + 0 Schild; Hülle danach 0 %; Verluste 1 – PRAEFORTIS; Brücke: Planetfall "
+               "Kirk, Planetfall Scotty, "
                "Planetfall Uhura; Unter Deck: B'Elanna Torres, Neelix; Tech: Quanten-Windschattenantrieb; Beute: "
                "keine",
         "the loss's summary line");
@@ -1094,6 +1097,11 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("<pos=50%><color=#8FA3B8>Beute</color>")
             && loss_panel.contains("<pos=50%>keine"),
         "the panel shows a loss in red, without loot");
+  Check(loss->lost == std::vector<std::string>{"PRAEFORTIS"}
+            && loss_panel.contains("<color=#8FA3B8>Verluste</color><pos=22%><color=#FF6B6B><noparse>1 – PRAEFORTIS"
+                                   "</noparse></color>"),
+        "the destroyed own ship is named as lost, in red");
+  Check(summary->lost.empty() && !PanelText(*summary).contains("Verluste"), "no losses line without a loss");
   Check(DescribeDamage(*loss)
             == "Schaden nach Art, raus / rein: Isolytisch 23 Bio / 0; Infusion 358 Mrd / 0; Polaron 0 / 9,6 Mrd; "
                "Abgemildert 1,5 Bio / 0; "
@@ -1186,6 +1194,29 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                                  "<noparse>3 Spieler</noparse> gegen <noparse>Ungewöhnliches klingonisches "
                                  "Garnison</noparse> (<noparse>71</noparse>)"),
         "the armada's panel: the players together against the armada");
+  Check(armada->lost.empty() && !armada_panel.contains("Verluste"), "an armada without losses");
+
+  // The same armada with one player's ship destroyed, reported twice, and the armada's own end, which is no loss.
+  const auto destroyed = [](std::string_view name, std::string_view ship, std::string_view in_armada) {
+    std::string row = std::string("
+1	58	Kämpfer vernichtet	") + std::string(name) + "	Allianz	"
+                      + std::string(ship) + "	" + std::string(in_armada) + "	Spieler	Allianz	" + std::string(ship)
+                      + "	NEIN";
+    for (int cell = 0; cell < 18; ++cell)
+      row += "	--";
+    return row;
+  };
+  const auto lost_armada = Parse(std::string(kArmadaReport) + destroyed("Mitspieler A", "USS VENGEANCE", "JA")
+                                 + destroyed("Mitspieler A", "USS VENGEANCE", "JA")
+                                 + destroyed("Ungewöhnliches klingonisches Garnison",
+                                             "Ungewöhnliches klingonisches Garnison", "NEIN"));
+  Check(lost_armada && lost_armada->lost == std::vector<std::string>{"USS VENGEANCE"}
+            && lost_armada->hits_out == armada->hits_out && lost_armada->hits_in == armada->hits_in,
+        "an armada's lost ships come from the battle log, each once, without the armada's own end");
+  Check(Describe(*lost_armada).contains("; Armada-Hülle danach 0 %; Verluste 1 – USS VENGEANCE; Beute:")
+            && PanelText(*lost_armada).contains("<color=#FF6B6B><noparse>1 – USS VENGEANCE</noparse></color>"),
+        "the armada's summary names the lost ship");
+  Check(Lost({"KOS'KARII", "SNAKEHEAD"}) == "2 – KOS'KARII, SNAKEHEAD", "two lost ships are listed together");
   Check(armada_panel.contains("<color=#8FA3B8>Armada-Hülle</color><pos=22%>0 % übrig")
             && armada_panel.contains("<color=#8FA3B8>Armada-Schild</color><pos=22%>98 % übrig")
             && armada_panel.contains("<pos=87%><color=#8FA3B8>von euch</color>")
@@ -1374,9 +1405,13 @@ void NgoSettingsTemplate()
   for (const auto& message : rejected)
     std::cerr << "rejected: " << message << '\n';
   Check(rejected.empty(), "the NGO settings parse without warnings");
-  Check(config->graphics.loader_defenses.size() == 5 && config->graphics.loader_tips_replace
-            && !config->graphics.loader_tips.empty() && config->ui.fleet_bar && config->ui.announcements,
-        "the NGO settings carry the defenses, tips and defaults");
+  Check(config->graphics.loader_defenses.empty() && config->ui.defenses_from_game
+            && config->graphics.loader_tips_replace && !config->graphics.loader_tips.empty() && config->ui.fleet_bar && config->ui.announcements,
+        "the NGO settings read the defenses from the game and carry the tips and defaults");
+  Check(file["shortcuts"]["toggle_settings"].value<std::string>() == "ALT-E"
+            && file["shortcuts"]["toggle_fleet_bar"].value<std::string>() == "ALT-T"
+            && file["sync"]["fleets"].value<bool>() == false && !file["ui"]["disable_first_popup"],
+        "the NGO settings name the NGO shortcuts, keep fleet sync off and leave out the unread popup setting");
   const auto target = ngo_settings::FindSpocksTarget(file);
   Check(target.name == "nextspocksclub" && target.has_url && !target.has_token,
         "the NGO settings hold an empty next.spocks.club target for the panel");
