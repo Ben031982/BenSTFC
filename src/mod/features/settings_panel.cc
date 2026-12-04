@@ -1,7 +1,8 @@
 // The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy, system and station
 // views.
-// Its first tab switches and steps the [ngo] settings, its second edits the territory defenses and, for the admiral
-// and a commodore, posts the alliance announcement, its third takes the next.spocks.club sync token. Every change
+// Its first tab switches and steps the [ngo] settings for what the mod shows, its second the Windows notifications and
+// reminders, its third edits the territory defenses and, for the admiral and a commodore, posts the alliance
+// announcement, its fourth takes the next.spocks.club sync token. Every change
 // rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
 // clicks each frame; Unity work runs on the frame tick.
 
@@ -28,6 +29,7 @@
 #include <unity/ui.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -63,8 +65,16 @@ enum class SettingKind : uint8_t {
   kLeadChoice,
 };
 
+// Where a setting stands: the tab (general or notifications) and the column.
+enum class SettingSpot : uint8_t {
+  kGeneralLeft,
+  kGeneralRight,
+  kNotifyLeft,
+  kNotifyRight,
+};
+
 struct SettingItem {
-  bool        right;
+  SettingSpot spot;
   const char* group;
   const char* label;
   // The key in [ngo].
@@ -86,72 +96,82 @@ struct SettingItem {
 };
 
 const SettingItem kSettingItems[] = {
-    {false, "Flottenleiste", "Anzeigen", "fleet_bar", SettingKind::kBool, 0, 0, 0, 0, false,
+    // General, left: what the mod draws over the game.
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Anzeigen", "fleet_bar", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Seite", "fleet_bar_side", SettingKind::kSide, 0, 0, 0, 0, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Seite", "fleet_bar_side", SettingKind::kSide, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar_side == FleetBarSide::kRight ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Kompakt", "fleet_bar_compact", SettingKind::kBool, 0, 0, 0, 0, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Kompakt", "fleet_bar_compact", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar_compact ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Größe", "fleet_bar_scale", SettingKind::kNumber, 0.1, 0.5, 2.5, 1, false,
-     [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_scale); }},
-    {false, "Verteidigungs-Timer", "Anzeigen", "defense_timer", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.graphics.defense_timer ? 1.0 : 0.0; }},
-    {false, "Verteidigungs-Timer", "Größe", "defense_timer_scale", SettingKind::kNumber, 0.1, 0.5, 3.0, 1, false,
-     [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
-    {false, "Kampfzusammenfassung", "Anzeigen", "battle_summary", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
-    {false, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
-    {false, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
-    {false, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1, 365, 0, false,
-     [](const Config& c) { return static_cast<double>(c.ui.announcement_max_days); }},
-    {false, "Galaxie-Zoom", "Weite", "galaxy_zoom", SettingKind::kNumber, 0.5, 1, 10, 1, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Größe", "fleet_bar_scale", SettingKind::kNumber, 0.1, 0.5, 2.5, 1,
+     false, [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_scale); }},
+    {SettingSpot::kGeneralLeft, "Verteidigungs-Timer", "Anzeigen", "defense_timer", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.graphics.defense_timer ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Verteidigungs-Timer", "Größe", "defense_timer_scale", SettingKind::kNumber, 0.1, 0.5,
+     3.0, 1, false, [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
+    {SettingSpot::kGeneralLeft, "Galaxie-Zoom", "Weite", "galaxy_zoom", SettingKind::kNumber, 0.5, 1, 10, 1, false,
      [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom); }},
-    {false, "Galaxie-Zoom", "Tempo", "galaxy_zoom_speed", SettingKind::kNumber, 0.5, 0.5, 10, 1, false,
-     [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom_speed); }},
-    {true, "Benachrichtigungen", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
+    {SettingSpot::kGeneralLeft, "Galaxie-Zoom", "Tempo", "galaxy_zoom_speed", SettingKind::kNumber, 0.5, 0.5, 10, 1,
+     false, [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom_speed); }},
+    {SettingSpot::kGeneralLeft, "Fenster und Updates", "Position und Größe merken", "remember_window",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Fenster und Updates", "Auf neue NGO-Version prüfen", "update_check",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
+    // General, right: buttons and panels the mod adds to the game's screens.
+    {SettingSpot::kGeneralRight, "Kampf", "Kampfzusammenfassung", "battle_summary", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Kampf", "Kampf-Statistik (Knopf im Profil)", "battle_stats", SettingKind::kBool, 0, 0,
+     0, 0, false, [](const Config& c) { return c.ui.battle_stats ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0,
+     0, false, [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1,
+     365, 0, false, [](const Config& c) { return static_cast<double>(c.ui.announcement_max_days); }},
+    {SettingSpot::kGeneralRight, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share",
+     SettingKind::kNumber, 0.1, 0, 1, 1, true,
+     [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
+    // Notifications, left: the ones sent when something happens.
+    {SettingSpot::kNotifyLeft, "Allgemein", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.notify_only_in_background ? 1.0 : 0.0; }},
-    {true, "Benachrichtigungen", "Reparatur fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::repaired},
-    {true, "Benachrichtigungen", "Angekommen", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::arrived},
-    {true, "Benachrichtigungen", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::cargo_full},
-    {true, "Benachrichtigungen", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::mining_done},
-    {true, "Benachrichtigungen", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::destroyed},
-    {true, "Benachrichtigungen", "Bau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::building},
-    {true, "Benachrichtigungen", "Forschung fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::research},
-    {true, "Benachrichtigungen", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::ship_built},
-    {true, "Benachrichtigungen", "Friedensschild läuft ab", "shield_reminders", SettingKind::kShieldSwitch, 0, 0, 0, 0,
-     false, [](const Config& c) { return c.ui.shield_reminders.empty() ? 0.0 : 1.0; }},
-    {true, "Benachrichtigungen", "Friedensschild erinnern", "shield_reminders", SettingKind::kShieldChoice, 0, 0, 0, 0,
-     false, [](const Config& c) { return static_cast<double>(territory_schedule::ShieldChoice(c.ui.shield_reminders)); }},
-    {true, "Benachrichtigungen", "Tagestruhen nicht abgeholt", "chest_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0,
-     false, [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr,
-     daily_reminders::kChestChoices, daily_reminders::kChestDefault},
-    {true, "Benachrichtigungen", "Vorlauf", "chest_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
+    {SettingSpot::kNotifyLeft, "Flotte", "Reparatur fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::repaired},
+    {SettingSpot::kNotifyLeft, "Flotte", "Angekommen", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::arrived},
+    {SettingSpot::kNotifyLeft, "Flotte", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::cargo_full},
+    {SettingSpot::kNotifyLeft, "Flotte", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::mining_done},
+    {SettingSpot::kNotifyLeft, "Flotte", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::destroyed},
+    {SettingSpot::kNotifyLeft, "Station", "Bau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::building},
+    {SettingSpot::kNotifyLeft, "Station", "Forschung fertig", "fleet_notifications", SettingKind::kNotification, 0, 0,
+     0, 0, false, nullptr, &FleetNotifications::research},
+    {SettingSpot::kNotifyLeft, "Station", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0,
+     0, 0, false, nullptr, &FleetNotifications::ship_built},
+    // Notifications, right: the reminders with a lead time, each followed by its lead time.
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Friedensschild läuft ab", "shield_reminders",
+     SettingKind::kShieldSwitch, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.shield_reminders.empty() ? 0.0 : 1.0; }},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Erinnern", "shield_reminders", SettingKind::kShieldChoice, 0, 0, 0, 0,
+     false,
+     [](const Config& c) { return static_cast<double>(territory_schedule::ShieldChoice(c.ui.shield_reminders)); }},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Tagestruhen nicht abgeholt", "chest_reminder",
+     SettingKind::kLeadSwitch, 0, 0, 0, 0, false,
      [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr, daily_reminders::kChestChoices,
      daily_reminders::kChestDefault},
-    {true, "Benachrichtigungen", "Buff läuft ab", "buff_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0, false,
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Vorlauf", "chest_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr,
+     daily_reminders::kChestChoices, daily_reminders::kChestDefault},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Buff läuft ab", "buff_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr,
+     daily_reminders::kBuffChoices, daily_reminders::kBuffDefault},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Vorlauf", "buff_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
      [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
      daily_reminders::kBuffDefault},
-    {true, "Benachrichtigungen", "Vorlauf", "buff_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
-     [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
-     daily_reminders::kBuffDefault},
-    {true, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace", SettingKind::kBool, 0, 0,
-     0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
-    {true, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share", SettingKind::kNumber, 0.1, 0, 1, 1,
-     true, [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
-    {false, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
-    {false, "Mod-Updates", "Auf neue NGO-Version prüfen", "update_check", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
 };
 
 double SettingValue(const SettingItem& item, const Config& config)
@@ -521,8 +541,9 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
     if (action != SettingsAction::kStep || config.ui.shield_reminders.empty())
       break;
     const auto minutes = territory_schedule::StepShieldChoice(config.ui.shield_reminders, direction);
+    // The row above names the reminder: "Friedensschild läuft ab 30 und 5 Min."
     WriteSetting(item.key, ngo_settings::Quoted(territory_schedule::ReminderSetting(minutes)),
-                 what + " " + territory_schedule::ShieldLeadText(minutes));
+                 std::string(kSettingItems[index - 1].label) + " " + territory_schedule::ShieldLeadText(minutes));
     break;
   }
   case SettingKind::kLeadSwitch: {
@@ -727,8 +748,12 @@ void CommitDefenseName(int32_t row)
   WriteDefenses(defenses, old + " heißt jetzt " + name);
 }
 
-// The first tab: two columns of groups, and what stays in the file.
-float BuildGeneral(SettingsBuilder& b, const Config& config)
+// Text in the panel's grey, for a label inside a line.
+std::string SettingsGreyText(std::string_view text)
+{ return "<color=#8FA3B8>" + std::string(text) + "</color>"; }
+
+// The first two tabs: the settings of `notify`'s tab in two columns, then what only the file holds.
+float BuildSettingItems(SettingsBuilder& b, const Config& config, bool notify)
 {
   float       bottom = kSettingsTop;
   const float columns[] = {kSettingsPadding, kSettingsPadding + kSettingsColumn + 44};
@@ -737,9 +762,11 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
     const float end   = x + kSettingsColumn;
     float       y     = kSettingsTop;
     const char* group = nullptr;
+    const auto  spot  = notify ? (right ? SettingSpot::kNotifyRight : SettingSpot::kNotifyLeft)
+                               : (right ? SettingSpot::kGeneralRight : SettingSpot::kGeneralLeft);
     for (int32_t index = 0; index < static_cast<int32_t>(std::size(kSettingItems)); ++index) {
       const auto& item = kSettingItems[index];
-      if (item.right != right)
+      if (item.spot != spot)
         continue;
       if (!group || std::string_view(group) != item.group) {
         if (group)
@@ -749,7 +776,11 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
         b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
         y += kSettingsHeader;
       }
-      b.Text(x, y, kSettingsColumn - 150, kSettingsRow - 4, item.label, kSettingsText, kSettingsWhite);
+      // A reminder's lead time is indented below its switch.
+      const bool  lead   = item.kind == SettingKind::kShieldChoice || item.kind == SettingKind::kLeadChoice;
+      const float indent = lead ? 16.0f : 0.0f;
+      b.Text(x + indent, y, kSettingsColumn - 150 - indent, kSettingsRow - 4, item.label, kSettingsText,
+             kSettingsWhite);
       const double value = SettingValue(item, config);
       const float  top   = y + 2;
       switch (item.kind) {
@@ -793,7 +824,7 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
       }
       y += kSettingsRow;
     }
-    if (right) {
+    if (right && !notify) {
       y += 10;
       b.Text(x, y, kSettingsColumn, 28, "In der Datei (Texte)", kSettingsText, kSettingsGrey);
       b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
@@ -801,17 +832,27 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
       int32_t words = 0;
       for (const auto& word : StrSplit(config.ui.chat_highlight_words, ','))
         words += StripAsciiWhitespace(word).empty() ? 0 : 1;
-      const auto grey = [](std::string_view text) { return "<color=#8FA3B8>" + std::string(text) + "</color>"; };
-      b.Text(x, y, kSettingsColumn, 24, grey("Eigene Tipps: ") + std::to_string(config.graphics.loader_tips.size()),
+      b.Text(x, y, kSettingsColumn, 24,
+             SettingsGreyText("Eigene Tipps: ") + std::to_string(config.graphics.loader_tips.size()) + " · "
+                 + SettingsGreyText("Chat-Wörter: ") + std::to_string(words) + " · " + SettingsGreyText("Farbe: ")
+                 + "<color=" + config.ui.chat_highlight_color + ">" + config.ui.chat_highlight_color + "</color>",
              kSettingsText, kSettingsWhite);
-      b.Text(x, y + 24, kSettingsColumn, 24,
-             grey("Erinnerungen: ") + ngo_settings::ReminderText(config.ui.defense_reminders), kSettingsText,
-             kSettingsWhite);
-      b.Text(x, y + 48, kSettingsColumn, 24,
-             grey("Chat-Wörter: ") + std::to_string(words) + "  ·  " + grey("Farbe: ") + "<color="
-                 + config.ui.chat_highlight_color + ">" + config.ui.chat_highlight_color + "</color>",
+      y += 32;
+#if _WIN32
+      b.Button(x, y, 130, 32, "Datei öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kOpenFile);
+      y += 40;
+#endif
+    }
+    if (right && notify) {
+      // The territory defenses' reminders are a list only the file holds.
+      y += 10;
+      b.Text(x, y, kSettingsColumn, 28, "Gebietsverteidigung (in der Datei)", kSettingsText, kSettingsGrey);
+      b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
+      y += kSettingsHeader;
+      b.Text(x, y, kSettingsColumn, 24,
+             SettingsGreyText("Erinnerungen: ") + ngo_settings::ReminderText(config.ui.defense_reminders),
              kSettingsText, kSettingsWhite);
-      y += 80;
+      y += 32;
 #if _WIN32
       b.Button(x, y, 130, 32, "Datei öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kOpenFile);
       y += 40;
@@ -1059,20 +1100,24 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
              kSettingsNoticeText, SettingsAction::kOpenRelease);
     b.shift = kSettingsNoticeHeight;
   }
-  b.Button(kSettingsPadding, 92, 120, 36, "Allgemein", settings_tab == 0 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 0);
-  b.Button(kSettingsPadding + 124, 92, 120, 36, "Allianz", settings_tab == 1 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 1 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 1);
-  b.Button(kSettingsPadding + 248, 92, 120, 36, "Sync", settings_tab == 2 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 2 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 2);
+  // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync.
+  const std::array<std::pair<const char*, float>, 4> tabs{{
+      {"Allgemein", 120}, {"Benachrichtigungen", 200}, {"Allianz", 120}, {"Sync", 120}}};
+  float tab_x = kSettingsPadding;
+  for (int32_t tab = 0; tab < static_cast<int32_t>(tabs.size()); ++tab) {
+    const auto [name, width] = tabs[static_cast<size_t>(tab)];
+    b.Button(tab_x, 92, width, 36, name, settings_tab == tab ? kSettingsButton : kSettingsTabOff,
+             settings_tab == tab ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, tab);
+    tab_x += width + 4;
+  }
   b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
 
-  float bottom = settings_tab == 0   ? BuildGeneral(b, config)
-                 : settings_tab == 1 ? BuildAlliance(b, config)
+  float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
+                 : settings_tab == 2 ? BuildAlliance(b, config)
                                      : BuildSync(b);
   bottom += 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
-         File::Config() + (settings_tab == 2 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
+         File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
          kSettingsGrey);
   if (std::chrono::steady_clock::now() < settings_status_until)
     b.Text(kSettingsWidth / 2, bottom, kSettingsWidth / 2 - kSettingsPadding, 22,
