@@ -294,9 +294,13 @@ struct SettingsBuilder {
   float             scale;
   // Added to y for what goes straight onto the panel, so the update notice can push the rest down.
   float shift = 0;
+  // Lays a tab out for its height only and creates nothing.
+  bool measure = false;
 
   unity::RectTransform* Rect(const char* name, float x, float y, float w, float h, unity::Transform* in = nullptr)
   {
+    if (measure)
+      return nullptr;
     il2cpp::GcHandle root;
     auto*            rect = unity::CreateUiObject(name, in ? in : parent, root);
     if (!rect)
@@ -1112,10 +1116,24 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   }
   b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
 
+  // Every tab gets the height of the tallest, so the panel and its tabs keep their place when the tab changes. The
+  // other tabs are only measured; the sync tab is the shortest and is left out.
+  float tallest = 0;
+  {
+    SettingsBuilder measure{content, font, scale, b.shift, true};
+    for (int32_t tab = 0; tab < 3; ++tab)
+      if (tab != settings_tab)
+        tallest = std::max(tallest, tab <= 1 ? BuildSettingItems(measure, config, tab == 1)
+                                             : BuildAlliance(measure, config));
+  }
+  // Measuring the alliance tab touched its fields' handles; the tab built below sets its own.
+  settings_names.clear();
+  settings_announce = il2cpp::GcHandle();
+
   float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
                  : settings_tab == 2 ? BuildAlliance(b, config)
                                      : BuildSync(b);
-  bottom += 8;
+  bottom = std::max(bottom, tallest) + 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
          File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
          kSettingsGrey);
