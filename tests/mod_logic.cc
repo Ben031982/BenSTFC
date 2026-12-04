@@ -1198,12 +1198,11 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
 
   // The same armada with one player's ship destroyed, reported twice, and the armada's own end, which is no loss.
   const auto destroyed = [](std::string_view name, std::string_view ship, std::string_view in_armada) {
-    std::string row = std::string("
-1	58	Kämpfer vernichtet	") + std::string(name) + "	Allianz	"
-                      + std::string(ship) + "	" + std::string(in_armada) + "	Spieler	Allianz	" + std::string(ship)
-                      + "	NEIN";
+    std::string row = std::string("\n1\t58\tKämpfer vernichtet\t") + std::string(name) + "\tAllianz\t"
+                      + std::string(ship) + "\t" + std::string(in_armada) + "\tSpieler\tAllianz\t" + std::string(ship)
+                      + "\tNEIN";
     for (int cell = 0; cell < 18; ++cell)
-      row += "	--";
+      row += "\t--";
     return row;
   };
   const auto lost_armada = Parse(std::string(kArmadaReport) + destroyed("Mitspieler A", "USS VENGEANCE", "JA")
