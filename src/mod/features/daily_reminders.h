@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <format>
+#include <map>
 #include <span>
 #include <string>
 #include <vector>
@@ -125,6 +126,22 @@ inline bool BuffDue(std::time_t end, int32_t lead, std::time_t now, std::time_t 
 {
   return lead > 0 && end > now && end - now <= static_cast<std::time_t>(lead) * 60
          && std::abs(static_cast<long long>(end - sent_for)) > kSameEnd;
+}
+
+// The buffs to remind of now, once per name and end: the game can list one buff several times under different ids
+// (three "Überhitzter Strahlenverstärker" with the same end, 04.12.). `sent` holds per name the end last reminded of.
+inline std::vector<Buff> DueBuffs(const std::vector<Buff>& buffs, int32_t lead, std::time_t now,
+                                  std::map<std::string, std::time_t>& sent)
+{
+  std::vector<Buff> due;
+  for (const auto& buff : buffs) {
+    auto& sent_for = sent[buff.name];
+    if (!BuffDue(buff.end, lead, now, sent_for))
+      continue;
+    sent_for = buff.end;
+    due.push_back(buff);
+  }
+  return due;
 }
 
 // "Buff läuft in 10 Min. ab"

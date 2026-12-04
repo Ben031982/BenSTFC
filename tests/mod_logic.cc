@@ -33,6 +33,7 @@
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <set>
 #include <source_location>
 #include <sstream>
@@ -641,6 +642,17 @@ void DailyReminders()
             && !BuffDue(reset, 10, reset - 5 * 60, reset) && BuffDue(reset + 3600, 10, reset + 3000, reset)
             && !BuffDue(reset, 0, reset - 60, 0) && !BuffDue(reset, 10, reset, 0),
         "a buff reminder is due once per end, again for a renewed buff");
+  {
+    std::map<std::string, std::time_t> sent;
+    const std::vector<Buff> same{{.id = 1, .end = reset, .name = "Verstärker"},
+                                 {.id = 2, .end = reset, .name = "Verstärker"},
+                                 {.id = 3, .end = reset, .name = "Verstärker"},
+                                 {.id = 4, .end = reset, .name = "Frachtraum"}};
+    const auto first = DueBuffs(same, 10, reset - 5 * 60, sent);
+    Check(first.size() == 2 && first[0].name == "Verstärker" && first[1].name == "Frachtraum"
+              && DueBuffs(same, 10, reset - 4 * 60, sent).empty(),
+          "one buff the game lists under several ids gets one reminder");
+  }
   Check(BuffTitle(10 * 60) == "Buff läuft in 10 Min. ab"
             && BuffBody("Abbaugeschwindigkeit +50 %", reset) == "Abbaugeschwindigkeit +50 % endet um " + ends + ".",
         "the buff notification names the buff and its end");

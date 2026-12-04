@@ -59,8 +59,8 @@ DailyRemindersClock::time_point daily_reminders_first{};
 std::time_t daily_reminders_chest_sent = 0;
 // The chests' points as the daily goals screen last showed them, lowest first.
 auto& daily_reminders_thresholds = *new std::vector<int64_t>;
-// Per buff, the end its last reminder was for.
-auto& daily_reminders_buffs_sent = *new std::map<int64_t, std::time_t>;
+// Per buff name, the end its last reminder was for.
+auto& daily_reminders_buffs_sent = *new std::map<std::string, std::time_t>;
 // Per buff and level, the name it is shown with; empty for one that gets no reminder.
 auto& daily_reminders_names = *new std::map<int64_t, std::string>;
 
@@ -317,14 +317,10 @@ std::vector<daily_reminders::Buff> DailyRemindersActiveBuffs(std::time_t now)
 void DailyRemindersBuffs(std::time_t now)
 {
   const auto lead = Config::Get().ui.buff_reminder;
-  for (const auto& buff : DailyRemindersActiveBuffs(now)) {
-    auto& sent = daily_reminders_buffs_sent[buff.id];
-    if (!daily_reminders::BuffDue(buff.end, lead, now, sent))
-      continue;
-    sent = buff.end;
+  for (const auto& buff : daily_reminders::DueBuffs(DailyRemindersActiveBuffs(now), lead, now,
+                                                    daily_reminders_buffs_sent))
     DailyRemindersNotify("buff", daily_reminders::BuffTitle(buff.end - now),
                          daily_reminders::BuffBody(buff.name, buff.end));
-  }
 }
 
 void DailyRemindersFrame()
