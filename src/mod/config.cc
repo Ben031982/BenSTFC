@@ -160,6 +160,8 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "defense_reminders"},
     {"ui", "defenses_from_game"},
     {"ui", "shield_reminders"},
+    {"ui", "chest_reminder"},
+    {"ui", "buff_reminder"},
     {"ui", "fleet_bar"},
     {"ui", "fleet_bar_side"},
     {"ui", "fleet_bar_compact"},
@@ -945,6 +947,10 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   u.defense_reminders     = ReadReminderMinutes(r, "defense_reminders", "");
   r.Read("ui", "defenses_from_game", u.defenses_from_game);
   u.shield_reminders      = ReadReminderMinutes(r, "shield_reminders", "30, 5");
+  r.ReadValid("ui", "chest_reminder", u.chest_reminder,
+              [](int32_t v) { return v == 0 || v == 30 || v == 60 || v == 120 || v == 180; });
+  r.ReadValid("ui", "buff_reminder", u.buff_reminder,
+              [](int32_t v) { return v == 0 || v == 5 || v == 10 || v == 15 || v == 30; });
   r.Read("ui", "fleet_bar", u.fleet_bar);
   r.Choose("ui", "fleet_bar_side", u.fleet_bar_side, kFleetBarSide);
   r.Read("ui", "fleet_bar_compact", u.fleet_bar_compact);

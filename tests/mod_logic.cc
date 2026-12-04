@@ -1,6 +1,7 @@
 // Settings parsing and shortcut matching, run against production code with Unity input replaced by a fake.
 #include "config.h"
 #include "features/chat_startup.h"
+#include "features/daily_reminders.h"
 #include "features/defense_schedule.h"
 #include "features/territory_schedule.h"
 #include "features/mouse_navigation.h"
@@ -592,6 +593,70 @@ void TerritorySchedule()
   const auto off = Config::Parse(toml::parse("[ngo]\nshield_reminders = \"\"\ndefenses_from_game = false"), effective,
                                  false);
   Check(off->ui.shield_reminders.empty() && !off->ui.defenses_from_game, "both can be switched off");
+}
+
+// [ngo] chest_reminder and buff_reminder: when they are due, what they say, and the settings.
+void DailyReminders()
+{
+  using namespace daily_reminders;
+  Check(StepLead(kChestChoices, 60, kChestDefault, 1) == 120 && StepLead(kChestChoices, 180, kChestDefault, 1) == 30
+            && StepLead(kChestChoices, 30, kChestDefault, -1) == 180
+            && StepLead(kBuffChoices, 7, kBuffDefault, 1) == 10,
+        "the lead times step through the choices, wrap around, and start over from the default");
+  Check(LeadText(30) == "30 Min." && LeadText(60) == "1 Std." && LeadText(180) == "3 Std." && LeadText(0) == "aus",
+        "the panel names the lead time");
+  Check(Left(3600) == "1 Std." && Left(3601) == "1 Std. 1 Min." && Left(45 * 60) == "45 Min." && Left(1) == "1 Min.",
+        "time left rounds up to whole minutes");
+
+  // The thresholds of 04.12.: 50, 90, 140, 190, 260 and 270 points.
+  const std::vector<int64_t> thresholds{50, 90, 140, 190, 260, 270};
+  Check(Unclaimed(thresholds, 200, -1) == 4 && Unclaimed(thresholds, 200, 3) == 0 && Unclaimed(thresholds, 270, 3) == 2
+            && Unclaimed({}, 200, -1) == -1,
+        "the waiting chests are counted from the thresholds, unknown without them");
+
+  const std::time_t reset = 1'796'000'000;
+  const ChestRow    row{.points = 200, .last_claimed = 1, .claimable = true, .reset = reset};
+  Check(!ChestDue(row, 60, reset - 61 * 60, 0) && ChestDue(row, 60, reset - 60 * 60, 0)
+            && ChestDue(row, 60, reset - 10 * 60, 0),
+        "the chest reminder is due within the lead time, also when the game starts late");
+  Check(!ChestDue(row, 60, reset - 30 * 60, reset + 1) && ChestDue(row, 60, reset - 30 * 60, reset - 86'400),
+        "once per reset; the time left wobbling by a second does not send it twice");
+  auto claimed      = row;
+  claimed.claimable = false;
+  Check(!ChestDue(claimed, 60, reset - 30 * 60, 0) && !ChestDue(row, 0, reset - 30 * 60, 0)
+            && !ChestDue(row, 60, reset + 1, 0),
+        "no reminder when all chests are claimed, when it is off, or after the reset");
+  const auto ends = defense_schedule::Clock(reset);
+  Check(ChestTitle() == "Tagestruhen nicht abgeholt"
+            && ChestBody(2, 200, reset, reset - 3600)
+                   == "2 Truhen sind erreicht, aber noch nicht abgeholt (200 Punkte). Neustart um " + ends
+                          + ", noch 1 Std."
+            && ChestBody(1, 50, reset, reset - 1800).starts_with("1 Truhe ist erreicht,")
+            && ChestBody(-1, 200, reset, reset - 3600).starts_with("Mindestens eine Truhe ist erreicht,"),
+        "the chest notification says how many wait, or at least one");
+
+  Check(!BuffDue(reset, 10, reset - 11 * 60, 0) && BuffDue(reset, 10, reset - 10 * 60, 0)
+            && !BuffDue(reset, 10, reset - 5 * 60, reset) && BuffDue(reset + 3600, 10, reset + 3000, reset)
+            && !BuffDue(reset, 0, reset - 60, 0) && !BuffDue(reset, 10, reset, 0),
+        "a buff reminder is due once per end, again for a renewed buff");
+  Check(BuffTitle(10 * 60) == "Buff läuft in 10 Min. ab"
+            && BuffBody("Abbaugeschwindigkeit +50 %", reset) == "Abbaugeschwindigkeit +50 % endet um " + ends + ".",
+        "the buff notification names the buff and its end");
+  Check(FillName("7 Tage lang +{0:P0} erhöhter isolytischer Schaden", 0.75f)
+                == "7 Tage lang +75 % erhöhter isolytischer Schaden"
+            && FillName("+{0} Frachtraum", 2.5) == "+2.5 Frachtraum" && FillName("7-Tage-Serie", 1) == "7-Tage-Serie",
+        "a buff's name gets its value as the game shows it");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.chest_reminder == 60 && defaults->ui.buff_reminder == 10
+            && effective["ngo"]["chest_reminder"].value<int64_t>() == 60
+            && effective["ngo"]["buff_reminder"].value<int64_t>() == 10,
+        "both reminders are on by default and recorded under [ngo]");
+  const auto set = Config::Parse(toml::parse("[ngo]\nchest_reminder = 0\nbuff_reminder = 30"), effective, false);
+  Check(set->ui.chest_reminder == 0 && set->ui.buff_reminder == 30, "they can be switched off and set");
+  const auto odd = Config::Parse(toml::parse("[ngo]\nchest_reminder = 45\nbuff_reminder = 7"), effective, false);
+  Check(odd->ui.chest_reminder == 60 && odd->ui.buff_reminder == 10, "other lead times fall back to the default");
 }
 
 void FleetBar()
@@ -1663,6 +1728,7 @@ int main()
   DailyFactionSettings();
   DefenseSchedule();
   TerritorySchedule();
+  DailyReminders();
   FleetBar();
   ChatHighlight();
   NgoSection();

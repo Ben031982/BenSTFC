@@ -115,6 +115,13 @@ Other options show the newest Haven help-history entries first, limit ads to the
 - Send Windows reminders before territory defenses, at the minutes listed in `[ngo] defense_reminders`.
 - With `[ngo] defenses_from_game`, on by default, the defense timer, reminders and loading tip also take the alliance's zone territories and their takeover times from the game, with the territory's name as the game's zones screens show it; an own defense on the same weekday and time names a territory the game has no name for and is not listed twice.
 - Send a Windows notification before the station's peace shield ends, at the minutes listed in `[ngo] shield_reminders` (30 and 5 by default).
+- Send a Windows notification before the daily reset while a reached daily goals chest is not claimed
+  (`[ngo] chest_reminder`, 60 minutes before by default; 30, 60, 120 or 180, 0 for none), at most once a day. The
+  reset time comes from the game. Once the daily goals screen has shown the chests' points, the notification says
+  how many are waiting.
+- Send a Windows notification before a buff the game shows by name ends (`[ngo] buff_reminder`, 10 minutes before by
+  default; 5, 10, 15 or 30, 0 for none), with its value filled in as the game shows it ("+75 %"). The daily
+  "7-Tage-Serie" streak and the buffs without a name of their own get none. Both follow `notify_only_in_background`.
 - Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.
 - Play optional victory, defeat, and Armada sounds on Windows and macOS.

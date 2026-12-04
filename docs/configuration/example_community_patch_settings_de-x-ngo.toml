@@ -46,6 +46,14 @@ notify_only_in_background = true
 # Friedensschild deiner Station läuft ab: Meldung so viele Minuten vorher (mit Komma getrennt, leer = aus)
 shield_reminders = "30, 5"
 
+# Tagestruhen: Meldung so viele Minuten vor dem Tagesneustart, wenn eine erreichte Truhe noch nicht abgeholt ist
+# (30, 60, 120 oder 180; 0 = aus). Höchstens eine Meldung pro Tag
+chest_reminder = 60
+
+# Buff läuft ab: Meldung so viele Minuten vor dem Ende eines Buffs, den das Spiel mit Namen zeigt
+# (5, 10, 15 oder 30; 0 = aus). Die „7-Tage-Serie“ bekommt keine Meldung
+buff_reminder = 10
+
 # --- Chat ---
 
 # Nachrichten mit diesen Wörtern hervorheben (mit Komma getrennt, leer = aus)

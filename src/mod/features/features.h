@@ -253,6 +253,9 @@ extern const Feature kBattleStats;
 // battle_stats_probe.cc (temporary read test)
 extern const Feature kBattleStatsProbe;
 
+// daily_reminders.cc
+extern const Feature kDailyReminders;
+
 // daily_probe.cc (temporary read test)
 extern const Feature kDailyProbe;
 

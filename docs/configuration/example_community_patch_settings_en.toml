@@ -388,6 +388,15 @@ defenses_from_game = true
 # Follows notify_only_in_background. Windows only; the text is German.
 shield_reminders = "30, 5"
 
+# Minutes before the daily reset to send a Windows notification while a reached daily goals chest is not claimed:
+# 30, 60, 120 or 180; 0 for none. At most one a day; it counts the waiting chests once the daily goals screen has
+# shown their points. Follows notify_only_in_background. Windows only; the text is German.
+chest_reminder = 60
+
+# Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
+# The daily "7-Tage-Serie" streak gets none. Follows notify_only_in_background. Windows only; the text is German.
+buff_reminder = 10
+
 # Subgroup: Loading screen
 # ------------------------
 

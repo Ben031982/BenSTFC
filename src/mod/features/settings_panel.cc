@@ -7,6 +7,7 @@
 
 #include "config.h"
 #include "features/announcements.h"
+#include "features/daily_reminders.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
 #include "features/overlay_host.h"
@@ -34,6 +35,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -56,6 +58,9 @@ enum class SettingKind : uint8_t {
   // The peace shield reminder: on or off, and which lead times.
   kShieldSwitch,
   kShieldChoice,
+  // A reminder with one lead time from `choices`, 0 for off: on or off, and which lead time.
+  kLeadSwitch,
+  kLeadChoice,
 };
 
 struct SettingItem {
@@ -75,6 +80,9 @@ struct SettingItem {
   double (*get)(const Config&) = nullptr;
   // For a notification: which one.
   bool FleetNotifications::* notification = nullptr;
+  // For a reminder's lead time: the ones to step through, and the one it starts from when switched on.
+  std::span<const int32_t> choices{};
+  int32_t                  fallback = 0;
 };
 
 const SettingItem kSettingItems[] = {
@@ -124,13 +132,25 @@ const SettingItem kSettingItems[] = {
      false, [](const Config& c) { return c.ui.shield_reminders.empty() ? 0.0 : 1.0; }},
     {true, "Benachrichtigungen", "Friedensschild erinnern", "shield_reminders", SettingKind::kShieldChoice, 0, 0, 0, 0,
      false, [](const Config& c) { return static_cast<double>(territory_schedule::ShieldChoice(c.ui.shield_reminders)); }},
+    {true, "Benachrichtigungen", "Tagestruhen nicht abgeholt", "chest_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr,
+     daily_reminders::kChestChoices, daily_reminders::kChestDefault},
+    {true, "Benachrichtigungen", "Vorlauf", "chest_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr, daily_reminders::kChestChoices,
+     daily_reminders::kChestDefault},
+    {true, "Benachrichtigungen", "Buff läuft ab", "buff_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
+     daily_reminders::kBuffDefault},
+    {true, "Benachrichtigungen", "Vorlauf", "buff_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
+     daily_reminders::kBuffDefault},
     {true, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace", SettingKind::kBool, 0, 0,
      0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
     {true, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share", SettingKind::kNumber, 0.1, 0, 1, 1,
      true, [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
-    {true, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
+    {false, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
-    {true, "Mod-Updates", "Auf neue NGO-Version prüfen", "update_check", SettingKind::kBool, 0, 0, 0, 0, false,
+    {false, "Mod-Updates", "Auf neue NGO-Version prüfen", "update_check", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
 };
 
@@ -505,6 +525,22 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
                  what + " " + territory_schedule::ShieldLeadText(minutes));
     break;
   }
+  case SettingKind::kLeadSwitch: {
+    // Off is 0; on starts from the default lead time.
+    const auto minutes = SettingValue(item, config) != 0 ? 0 : item.fallback;
+    WriteSetting(item.key, std::to_string(minutes), what + (minutes == 0 ? " aus" : " an"));
+    break;
+  }
+  case SettingKind::kLeadChoice: {
+    const auto current = static_cast<int32_t>(SettingValue(item, config));
+    if (action != SettingsAction::kStep || current == 0)
+      break;
+    const auto minutes = daily_reminders::StepLead(item.choices, current, item.fallback, direction);
+    // The row above names the reminder: "Tagestruhen nicht abgeholt 2 Std."
+    WriteSetting(item.key, std::to_string(minutes),
+                 std::string(kSettingItems[index - 1].label) + " " + daily_reminders::LeadText(minutes));
+    break;
+  }
   }
 }
 
@@ -725,9 +761,18 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
         b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
         break;
       }
+      case SettingKind::kLeadChoice: {
+        const bool on = value != 0;
+        b.Button(end - 186, top, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, -1, on);
+        b.Text(end - 158, top, 130, 26, daily_reminders::LeadText(static_cast<int32_t>(value)), kSettingsText,
+               SettingsFaded(kSettingsWhite, on), true);
+        b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
+        break;
+      }
       case SettingKind::kBool:
       case SettingKind::kNotification:
       case SettingKind::kShieldSwitch:
+      case SettingKind::kLeadSwitch:
         b.Button(end - 70, top, 70, 26, value != 0 ? "An" : "Aus", value != 0 ? kSettingsOn : kSettingsOff,
                  value != 0 ? kSettingsGreen : kSettingsGrey, SettingsAction::kToggle, index);
         break;

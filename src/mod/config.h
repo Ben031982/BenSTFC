@@ -392,6 +392,11 @@ public:
     bool defenses_from_game = true;
     // Minutes before the station's peace shield ends to send a Windows notification; empty for none.
     std::vector<int32_t> shield_reminders{30, 5};
+    // Minutes before the daily reset to send a Windows notification while a reached daily chest is not claimed: 30,
+    // 60, 120 or 180; 0 for none.
+    int32_t chest_reminder = 60;
+    // Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
+    int32_t buff_reminder = 10;
     // The ships 1 to 8 with status and remaining time at the side of the system and galaxy views.
     bool         fleet_bar         = true;
     FleetBarSide fleet_bar_side    = FleetBarSide::kLeft;
