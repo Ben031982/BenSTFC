@@ -180,6 +180,8 @@ constexpr const Feature* kFeatures[] = {
     &kDailyClaimFilter,
     // officers.cc
     &kOfficerSort,
+    // proto_schemas.cc
+    &kProtoSchemas,
     // shop.cc
     &kGiftsAutoOpen,
     &kShopLimits,

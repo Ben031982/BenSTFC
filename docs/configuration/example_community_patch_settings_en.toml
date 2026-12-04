@@ -83,6 +83,10 @@ assets_url_override = ""
 # Ignore this section, developer stuff only
 settings_url = ""
 
+# Write the game's own protobuf schemas to community_patch_proto_schemas.binpb (a FileDescriptorSet) next to the log,
+# once each time this turns on. Developer diagnostic: compare them with `zig build check-proto -Dgame-schemas=<file>`.
+dump_proto_schemas = false
+
 #  <[===============================================================================================]>
 #
 #        ****                 *                     *           ****                          *
@@ -475,6 +479,9 @@ pinnedshipclicktoggle = true
 
 # Pin configured ships to the front of the fleet management dock
 pinnedshiphooks = true
+
+# Let [config] dump_proto_schemas read schemas whose descriptors this client cannot build.
+protoschemahooks = true
 
 # Enable queue protection after address changes.
 queueaddressguardhooks = true
@@ -1078,8 +1085,10 @@ show_station_cargo = true
 
 # Target changes apply on settings reload and receive the latest observed state.
 # Failed uploads retry; pending changes to an entity use its latest value.
-# Up to 300 recent battle journals are retained per session. Journals may replay
-# after restarting or logging in again; the old sent-ID file is no longer used.
+# Up to 300 recent battle journals are retained per session. Journals replay after
+# restarting or logging in again only to targets that have not acknowledged them;
+# the last 600 per target are remembered in community_patch_battlelogs.json (delete
+# it to replay everything). A target whose url changes starts over.
 
 # Subgroup: Data
 # --------------
@@ -1132,6 +1141,9 @@ ships = true
 
 # Do you want to sync slots data?
 slots = true
+
+# Sync store bundles for the refining and alliance tournament store categories.
+store_bundles = false
 
 # Sync faction store offer data. Requires mod 1.1.10 or newer.
 store_offers = false

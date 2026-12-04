@@ -119,12 +119,13 @@ Each target has its own options and access token.
 | Battles | Up to 300 recent battle journals per session |
 | Fleets | Live fleet state: each state change with cargo, mining and timers, and the server's view of deployed fleets. Every change is sent, not just the latest; up to 300 per session. Off unless a target sets `fleets`. |
 | Store | Faction store offers: favor level prices, requirements and remaining purchases. Off unless a target sets `store_offers`. |
+| Store bundles | Sync store bundles for the refining and alliance tournament store categories: costs, requirements, contents, remaining purchases and validity times. Off unless a target sets `store_bundles`. |
 | Profile | Your own level, XP, Power and Haven unlock. Other players' records are never sent. Off unless a target sets `profile`. |
 | Mission requirements | Acceptance requirements of the mission specs the client receives (login, active missions, and systems you enter). Off unless a target sets `mission_requirements`. |
 
 Failed uploads retry with the latest observed values.
 Target changes apply on reload and trigger a fresh snapshot.
-Recent battle journals can replay after a restart or login.
+Battle journals replay after a restart or login only to targets that have not acknowledged them; each target's last 600 acknowledged journals are kept in `community_patch_battlelogs.json`, and deleting it replays everything at the next login. A target whose token changes but whose URL stays the same keeps its record.
 Proxy, certificate verification, name-cache, and diagnostic options are in the settings example.
 
 ## Compatibility switches
