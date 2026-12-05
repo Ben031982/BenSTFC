@@ -645,12 +645,14 @@ private:
 //   3. when a raw resource went out and a refined one of it came in, to the refinery;
 //   4. when the answer delivered no fleet's cargo and an event's reward counter went up up to kClaim seconds before
 //      or after, to the events (each reward to one list);
-//   5. when the answer delivered a fleet's cargo of only parsteel, tritanium and dilithium (Sigma ones too), nothing
-//      went out, and an own raid started up to kFleetAfter before (or kFleetBefore after, as the game's clock may
-//      differ), to the raids: the answer often leaves the raider out, and another fleet's later battle would win;
+//   5. when only parsteel, tritanium and dilithium (Sigma ones too) came in and nothing went out, to the raids if an
+//      own raid started up to kFleetAfter before when the answer delivered a fleet's cargo, up to kAfter before when
+//      not (or kFleetBefore after, as the game's clock may differ): the answer often leaves the raider out, and
+//      another fleet's later battle would win;
 //   6. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (the same times);
 //   7. to the kind of the battle that started last up to kAfter seconds before;
 //   8. else to Sonstiges.
+// In steps 6 and 7 a raid counts only for parsteel, tritanium and dilithium: a raid on a station brings nothing else.
 // Steps 1 to 4 decide as soon as they apply; else a list waits kSettle seconds, so its battle is listed and a
 // reward counter looked at by then.
 class Attribution
@@ -769,10 +771,11 @@ private:
   Attributed Late(const List& list, const NameOf& name) const
   {
     const bool  cargo  = !list.fleets.empty();
-    const bool  raided = cargo && name && list.spent.empty() && RaidCargo(list.gains, name);
-    const auto* raid   = raided ? RaidBattle(list.at) : nullptr;
-    const auto* fleet  = raid ? raid : cargo ? FleetBattle(list.at, list.fleets) : nullptr;
-    const auto* battle = fleet ? fleet : BattleAt(list.at);
+    const bool  raided = name && RaidCargo(list.gains, name);
+    const bool  raids  = !name || raided;
+    const auto* raid   = raided && list.spent.empty() ? RaidBattle(list.at, cargo ? kFleetAfter : kAfter) : nullptr;
+    const auto* fleet  = raid ? raid : cargo ? FleetBattle(list.at, list.fleets, raids) : nullptr;
+    const auto* battle = fleet ? fleet : BattleAt(list.at, raids);
     auto        result = Result(list, Source::kOther, raid ? "Raid" : fleet ? "Flotte" : battle ? "Zeit" : "Rest");
     if (battle) {
       result.source  = SourceOf(battle->kind);
@@ -783,34 +786,39 @@ private:
     return result;
   }
 
-  // The latest battle that started up to kAfter seconds before `at`.
-  const Battle* BattleAt(int64_t at) const
+  static bool IsRaid(const Battle& battle)
+  { return battle.kind == battle_stats::Kind::kRaid; }
+
+  // The latest battle that started up to kAfter seconds before `at`; raids only when `raids`.
+  const Battle* BattleAt(int64_t at, bool raids) const
   {
     const Battle* best = nullptr;
     for (const auto& battle : battles_)
-      if (battle.started <= at && at - battle.started <= kAfter && (!best || battle.started > best->started))
+      if ((raids || !IsRaid(battle)) && battle.started <= at && at - battle.started <= kAfter
+          && (!best || battle.started > best->started))
         best = &battle;
     return best;
   }
 
-  // The latest own raid around `at`.
-  const Battle* RaidBattle(int64_t at) const
+  // The latest own raid that started up to `before` seconds before `at`, or kFleetBefore after.
+  const Battle* RaidBattle(int64_t at, int64_t before) const
   {
     const Battle* best = nullptr;
     for (const auto& battle : battles_)
-      if (battle.kind == battle_stats::Kind::kRaid && battle.started <= at + kFleetBefore
-          && at - battle.started <= kFleetAfter && (!best || battle.started > best->started))
+      if (IsRaid(battle) && battle.started <= at + kFleetBefore && at - battle.started <= before
+          && (!best || battle.started > best->started))
         best = &battle;
     return best;
   }
 
-  // The latest battle of one of `fleets` around `at`.
-  const Battle* FleetBattle(int64_t at, const std::vector<int64_t>& fleets) const
+  // The latest battle of one of `fleets` around `at`; raids only when `raids`.
+  const Battle* FleetBattle(int64_t at, const std::vector<int64_t>& fleets, bool raids) const
   {
     const Battle* best = nullptr;
     for (const auto& battle : battles_)
-      if (std::ranges::find(fleets, battle.fleet) != fleets.end() && battle.started <= at + kFleetBefore
-          && at - battle.started <= kFleetAfter && (!best || battle.started > best->started))
+      if ((raids || !IsRaid(battle)) && std::ranges::find(fleets, battle.fleet) != fleets.end()
+          && battle.started <= at + kFleetBefore && at - battle.started <= kFleetAfter
+          && (!best || battle.started > best->started))
         best = &battle;
     return best;
   }

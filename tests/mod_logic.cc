@@ -1855,15 +1855,15 @@ void SessionStats()
   const auto rewarded = attribution.Settle(1306, name);
   Check(rewarded.size() == 1 && rewarded[0].source == Source::kEvent && rewarded[0].event == 55,
         "an event's reward at once, to one list");
-  attribution.AddGains(1215, false, {7}, "234 249 250", {{3, 70}});
+  attribution.AddGains(1235, false, {8}, "234 249 250", {{3, 70}});
   attribution.AddGains(1220, false, {}, "234", {{3, 9}});
   attribution.AddGains(1225, false, {5}, "234 249 250", {{4, 2}});
   attribution.AddGains(1300, false, {9}, "234 249 250", {{5, 1}});
   attribution.AddGains(1400, false, {}, "234", {{1, 1}});
   const auto settled = attribution.Settle(1500, name);
   Check(settled.size() == 6 && settled[0].source != Source::kEvent, "a reward goes to one list only");
-  Check(settled[1].source == Source::kRaid && settled[1].rule == "Flotte" && settled[1].battle == 100
-            && settled[1].fleet == 7,
+  Check(settled[1].source == Source::kPve && settled[1].rule == "Flotte" && settled[1].battle == 101
+            && settled[1].fleet == 8,
         "a fleet's cargo to that fleet's last battle, not to the later battle of another fleet");
   Check(settled[2].source == Source::kPve && settled[2].battle == 101 && settled[2].rule == "Zeit",
         "without cargo to the battle that started last before, not to one that starts after");
@@ -1872,7 +1872,7 @@ void SessionStats()
   Check(settled[4].source == Source::kPvp && settled[4].rule == "Flotte", "the cargo of the player's fleet");
   Check(settled[5].source == Source::kOther && settled[5].rule == "Rest", "else Sonstiges");
   Check(attribution.Gained()[static_cast<size_t>(Source::kRaid)].at(1) == 500
-            && attribution.Gained()[static_cast<size_t>(Source::kRaid)].at(3) == 70
+            && attribution.Gained()[static_cast<size_t>(Source::kPve)].at(3) == 79
             && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(6) == 21
             && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(1) == 900
             && attribution.Settle(9999, name).empty() && attribution.Pending() == 0,
@@ -1884,21 +1884,28 @@ void SessionStats()
   Attribution raids;
   raids.AddBattle(200, 5000, Kind::kRaid, 21);
   raids.AddBattle(201, 5030, Kind::kHostile, 22);
+  raids.AddBattle(202, 5150, Kind::kHostile, 22);
   raids.AddGains(5040, false, {22, 23}, "234 249 250", {{1, 900}, {15, 80}});
   raids.AddGains(5041, false, {22}, "234 249 250", {{14, 4}, {16, 2}});
   raids.AddGains(5042, false, {22}, "234 249 250", {{1, 5}}, {{2, 1}});
   raids.AddGains(5043, false, {22}, "234 249 250", {{1, 5}, {6, 1}});
   raids.AddGains(5044, false, {}, "234", {{1, 7}});
+  raids.AddGains(5160, false, {21}, "234 249 250", {{6, 3}});
+  raids.AddGains(5200, false, {}, "234", {{1, 7}});
   raids.AddGains(6900, false, {23}, "234 249 250", {{1, 8}});
   const auto raided = raids.Settle(7000, name);
-  Check(raided.size() == 6 && raided[0].source == Source::kRaid && raided[0].rule == "Raid" && raided[0].battle == 200
+  Check(raided.size() == 8 && raided[0].source == Source::kRaid && raided[0].rule == "Raid" && raided[0].battle == 200
             && raided[1].source == Source::kRaid && raided[1].rule == "Raid",
         "raid cargo to the raid, not to another fleet's later battle");
   Check(raided[2].source == Source::kPve && raided[2].rule == "Flotte" && raided[3].source == Source::kPve
             && raided[3].rule == "Flotte",
         "not when something went out or other resources came in");
-  Check(raided[4].source == Source::kPve && raided[4].rule == "Zeit", "not without cargo");
-  Check(raided[5].source == Source::kOther && raided[5].rule == "Rest", "not after 30 minutes");
+  Check(raided[4].source == Source::kRaid && raided[4].rule == "Raid" && raided[4].battle == 200,
+        "without cargo to a raid up to 90 s before");
+  Check(raided[5].source == Source::kPve && raided[5].rule == "Zeit" && raided[5].battle == 202,
+        "other loot never to a raid, not even the raider's own");
+  Check(raided[6].source == Source::kPve && raided[6].rule == "Zeit", "without cargo not to a raid 200 s before");
+  Check(raided[7].source == Source::kOther && raided[7].rule == "Rest", "not after 30 minutes");
 
   RewardCounters counters;
   Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) && !counters.See(56, 0),

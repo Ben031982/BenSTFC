@@ -78,11 +78,12 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   start), Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests
   to "Kisten"; when Warchest keys go out (the war room's chest), or, without a fleet's cargo, when an event's reward
   counter goes up within 10 s, to "Events"; when raw resources go out and refined ones of them come in, to
-  "Raffinerie"; a fleet's cargo of only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent, up to
-  30 min after an own raid, to "Raids" (the server often leaves the raider out of the answer, and another fleet's
-  battle would win; parsteel mined while raiding counts as raid loot too); other cargo of an own fleet (the fleets
-  whose ships changed) to the kind of that fleet's last battle ("Raids", "PvP", "PvE"); else to the battle that
-  started last up to 90 s before; the rest to "Sonstiges". Clear cases go at once, the others after 45 s ("N
+  "Raffinerie"; only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent to "Raids" when an own
+  raid started up to 30 min before with a fleet's cargo in the answer, up to 90 s before without (the server often
+  leaves the raider out of the answer, and another fleet's battle would win; parsteel mined while raiding counts as
+  raid loot too); other cargo of an own fleet (the fleets whose ships changed) to the kind of that fleet's last
+  battle ("PvP", "PvE"); else to the battle that started last up to 90 s before; the rest to "Sonstiges". Other
+  loot never goes to a raid, as a raid on a station brings nothing else. Clear cases go at once, the others after 45 s ("N
   Lieferungen werden zugeordnet"). Switches on the loot card show one source, the day book keeps the sources too
   (older days only under "Alle"), and the log tells where each list went and why; chests opened; the running
   leaderboards in which the player or the alliance has a place, with place and points and the change since first

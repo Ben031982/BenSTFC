@@ -6,10 +6,10 @@
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
 //     what came in is put to its source: with opened chests to the chests, with Warchest keys going out or an
-//     event's reward counter going up to the events, with raw resources refined to the refinery, a fleet's cargo of
-//     only parsteel, tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's
-//     last battle (raids, PvP, PvE), shortly after a battle to its kind, else to Sonstiges (the loot card's switches
-//     show one source);
+//     event's reward counter going up to the events, with raw resources refined to the refinery, only parsteel,
+//     tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's last battle
+//     (PvP, PvE; raids bring nothing else), shortly after a battle to its kind, else to Sonstiges (the loot card's
+//     switches show one source);
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
