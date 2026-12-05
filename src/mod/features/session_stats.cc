@@ -8,7 +8,7 @@
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
-//     pictures once the game's event screen showed them (the game's own downloaded picture, or its generic one).
+//     pictures once the game's event screen showed them (a small copy of its downloaded picture, else its generic one).
 // A day book keeps per game day (from [ngo] battle_stats_reset_hour) the battles, losses, resources, chests, time
 // played and sessions in community_patch_session_history.toml for 14 days; on its first start it takes over the days
 // of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
@@ -679,17 +679,36 @@ struct SessionStatsRawImage : il2cpp::Object {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RawImage">;
 };
 
-// A picture the game has loaded: a texture and the part of it to show, in pixels.
+struct SessionStatsRenderTexture : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.CoreModule", "UnityEngine", "RenderTexture">;
+};
+struct SessionStatsGraphics : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.CoreModule", "UnityEngine", "Graphics">;
+};
+
+// The size of the mod's own copy of an event's picture, which the game cannot throw away.
+constexpr int32_t kSessionStatsArtSize = 256;
+// HideFlags.DontUnloadUnusedAsset: the copy stays when the game unloads unused pictures.
+constexpr int32_t kSessionStatsKeepLoaded = 32;
+
+// A picture to show: a texture (the mod's copy, or a sprite sheet the game keeps loaded), its size and the part of it
+// to show, in pixels; for a copy the name of the game's picture it was copied from.
 struct SessionStatsArt {
   il2cpp::GcHandle texture;
+  float            width  = 0;
+  float            height = 0;
   unity::Rect      region{};
+  std::string      source;
 };
-// The game's own picture of each event, by event id, as its event screen showed it; the generic pictures by name.
+// The copies of each event's own picture, by event id, as its event screen showed it; the generic pictures by name.
 auto&                         session_stats_art     = *new std::unordered_map<int64_t, SessionStatsArt>;
 auto&                         session_stats_sprites = *new std::unordered_map<std::string, SessionStatsArt>;
+// Per event, which picture its card shows, so each change is logged once.
+auto&                         session_stats_art_used = *new std::unordered_map<int64_t, std::string>;
 SessionStatsClock::time_point session_stats_art_checked{};
 SessionStatsClock::time_point session_stats_sprites_scanned{};
 bool                          session_stats_sprites_ever = false;
+bool                          session_stats_copy_failed  = false;
 
 // The reference field `name` of the object or a parent, read from memory; null for anything else.
 il2cpp::Object* SessionStatsField(il2cpp::Object* object, std::string_view name, bool by_type = false)
@@ -775,21 +794,37 @@ unity::Texture2D* SessionStatsDownloaded(il2cpp::Object* downloader)
   return static_cast<unity::Texture2D*>(texture);
 }
 
+// Copies the game's picture of an event, shrunk on the graphics card, into a texture of the mod's own: the game throws
+// its pictures away when its event screen closes. A living copy of the same picture stays.
 void SessionStatsKeepArt(int64_t event, unity::Texture2D* texture)
 {
-  if (event == 0 || !texture)
+  if (event == 0 || !texture || session_stats_copy_failed)
     return;
-  auto& art = session_stats_art[event];
-  if (art.texture.Get<unity::Texture2D>() == texture)
+  const auto name = SessionStatsText(texture, "name");
+  auto&      art  = session_stats_art[event];
+  if (art.source == name && unity::Alive(art.texture.Get<il2cpp::Object>()))
     return;
-  const auto width  = static_cast<float>(texture->width());
-  const auto height = static_cast<float>(texture->Get<"height", int32_t>());
+  const auto width  = texture->width();
+  const auto height = texture->Get<"height", int32_t>();
   if (width <= 0 || height <= 0)
     return;
-  art.texture = il2cpp::GcHandle::Strong(texture);
-  art.region  = {0, 0, width, height};
-  spdlog::info("[SessionStats] picture of event {}: {} ({}x{})", event, SessionStatsText(texture, "name"),
-               static_cast<int>(width), static_cast<int>(height));
+  auto* copy = il2cpp::New<SessionStatsRenderTexture>(kSessionStatsArtSize, kSessionStatsArtSize, int32_t{0});
+  if (!copy) {
+    session_stats_copy_failed = true;
+    spdlog::warn("[SessionStats] cannot make a texture for the event pictures; they stay off");
+    return;
+  }
+  copy->Set<"hideFlags">(kSessionStatsKeepLoaded);
+  SessionStatsGraphics::Class::Call<"Blit", void>(texture, copy);
+  constexpr auto size = static_cast<float>(kSessionStatsArtSize);
+  const bool     again = !art.source.empty();
+  art.texture          = il2cpp::GcHandle::Strong(copy);
+  art.width            = size;
+  art.height           = size;
+  art.region           = {0, 0, size, size};
+  art.source           = name;
+  spdlog::info("[SessionStats] picture of event {}: {} ({}x{}) copied{}", event, name, width, height,
+               again ? " again" : "");
 }
 
 // While the game's event screen is open: the pictures of its event cards and of its detail view.
@@ -823,8 +858,8 @@ void SessionStatsFindSprites(const std::vector<session_stats::Event>& events)
     return;
   session_stats_sprites_ever    = true;
   session_stats_sprites_scanned = SessionStatsClock::now();
-  auto*   sprites = unity::FindObjectsOfTypeAll<unity::Sprite>();
-  int32_t found   = 0;
+  auto*       sprites = unity::FindObjectsOfTypeAll<unity::Sprite>();
+  std::string found;
   for (size_t index = 0; sprites && index < sprites->size(); ++index) {
     auto* sprite = (*sprites)[index];
     if (!sprite)
@@ -838,23 +873,47 @@ void SessionStatsFindSprites(const std::vector<session_stats::Event>& events)
       continue;
     auto& art   = session_stats_sprites[name];
     art.texture = il2cpp::GcHandle::Strong(texture);
+    art.width   = static_cast<float>(texture->width());
+    art.height  = static_cast<float>(texture->Get<"height", int32_t>());
     art.region  = rect;
-    ++found;
+    found += std::format(" {} ({}, {:.0f}x{:.0f} of {:.0f}x{:.0f});", name, SessionStatsText(texture, "name"),
+                         rect.width, rect.height, art.width, art.height);
   }
-  spdlog::info("[SessionStats] generic event pictures: {} found, {} known", found, session_stats_sprites.size());
+  std::string wanted;
+  for (const auto& event : events)
+    if (!event.asset.empty() && wanted.find("Event_" + event.asset) == std::string::npos)
+      wanted += " Event_" + event.asset;
+  spdlog::info("[SessionStats] generic event pictures: {} known, wanted:{}; new:{}", session_stats_sprites.size(),
+               wanted.empty() ? " none" : wanted, found.empty() ? " none" : found);
 }
 
-// The picture for an event: the game's own, else its generic one; null when there is none or it is gone.
+// The picture for an event: the copy of the game's own, else its generic one; null when there is none or it is gone.
+// Each change of what an event's card shows is logged once.
 const SessionStatsArt* SessionStatsArtOf(const session_stats::Event& event)
 {
-  if (auto found = session_stats_art.find(event.id);
-      found != session_stats_art.end() && unity::Alive(found->second.texture.Get<unity::Texture2D>()))
-    return &found->second;
-  if (auto found = session_stats_sprites.find("Event_" + event.asset);
-      !event.asset.empty() && found != session_stats_sprites.end()
-      && unity::Alive(found->second.texture.Get<unity::Texture2D>()))
-    return &found->second;
-  return nullptr;
+  const SessionStatsArt* art = nullptr;
+  std::string            used;
+  const auto             own = session_stats_art.find(event.id);
+  if (own != session_stats_art.end() && unity::Alive(own->second.texture.Get<il2cpp::Object>())) {
+    art  = &own->second;
+    used = "own picture " + own->second.source;
+  } else {
+    used           = own != session_stats_art.end() ? "own picture gone" : "no own picture yet";
+    const auto key = "Event_" + event.asset;
+    if (auto found = session_stats_sprites.find(key); event.asset.empty() || found == session_stats_sprites.end())
+      used += event.asset.empty() ? ", no generic name" : ", no " + key;
+    else if (!unity::Alive(found->second.texture.Get<il2cpp::Object>()))
+      used += ", " + key + " gone";
+    else {
+      art  = &found->second;
+      used += ", generic " + key;
+    }
+  }
+  if (auto& logged = session_stats_art_used[event.id]; logged != used) {
+    logged = used;
+    spdlog::info("[SessionStats] card of event {} ({}): {}", event.id, event.title, used);
+  }
+  return art;
 }
 
 // --- What the panel and the image show ---
@@ -1323,17 +1382,20 @@ struct SessionStatsBuilder {
   // A picture of the game's, cut to fill the box from its middle; the image leaves it out.
   bool Picture(float x, float y, float w, float h, const SessionStatsArt& art, SessionStatsNode in)
   {
-    auto* texture = art.texture.Get<unity::Texture2D>();
-    if (Drawing() || !unity::Alive(texture) || art.region.width <= 0 || art.region.height <= 0 || w <= 0 || h <= 0)
-      return false;
-    const auto width  = static_cast<float>(texture->width());
-    const auto height = static_cast<float>(texture->Get<"height", int32_t>());
-    if (width <= 0 || height <= 0)
+    auto*       texture = art.texture.Get<il2cpp::Object>();
+    const float width = art.width, height = art.height;
+    if (Drawing() || !unity::Alive(texture) || art.region.width <= 0 || art.region.height <= 0 || w <= 0 || h <= 0
+        || width <= 0 || height <= 0)
       return false;
     auto  node = Place("NgoSessionStatsPicture", x, y, w, h, in);
     auto* raw  = node.transform ? node.transform->gameObject()->AddComponent<SessionStatsRawImage>() : nullptr;
-    if (!raw)
+    if (!raw) {
+      static bool logged = false;
+      if (!logged)
+        spdlog::warn("[SessionStats] cannot add a RawImage for an event picture");
+      logged = true;
       return false;
+    }
     auto        part = art.region;
     const float want = w / h;
     if (part.width / part.height > want) {
@@ -2460,10 +2522,9 @@ void SessionStatsFrame()
 
 void ResetSessionStats()
 {
-  // The day book is written now; the session's numbers stay; the game's objects are gone.
+  // The day book is written now; the session's numbers and the mod's picture copies stay; the game's objects are gone.
   SessionStatsFlush();
   SessionStatsSaveBook();
-  session_stats_art.clear();
   session_stats_sprites.clear();
   session_stats_sprites_ever = false;
   session_stats_button     = il2cpp::GcHandle();
