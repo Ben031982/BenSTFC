@@ -420,6 +420,7 @@ public:
     int32_t battle_stats_reset_hour = 5;
     // A button in the refinery that refines every tab's selected, ready bundles in turn.
     bool refinery_all = true;
+    bool officer_tabs = true;
     // Look on GitHub for a newer NGO release and say so in the settings panel and on a loading screen.
     bool update_check = true;
   } ui;

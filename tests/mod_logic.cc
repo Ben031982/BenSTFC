@@ -15,6 +15,7 @@
 #include "features/fleet_bar.h"
 #include "features/job_notifications.h"
 #include "features/ngo_settings.h"
+#include "features/officer_tabs.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
 #include "reload.h"
@@ -1763,6 +1764,59 @@ void BattleStats()
   Check(!set->ui.battle_stats && set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats and its reset hour");
 }
 
+void OfficerTabs()
+{
+  using namespace officer_tabs;
+  auto state = Defaults();
+  Check(state.tabs.size() == 4 && state.tabs[0].name == "PvE" && state.tabs[3].name == "Armada"
+            && state.Selected() == kAll,
+        "four tabs to start with, Alle selected");
+  const std::vector<int64_t> slots{101, 102, 103, kNoSlot};
+  Assign(state, 101, 1);
+  Assign(state, 103, 1);
+  Assign(state, 102, 2);
+  Check(Shown(state, slots, kAll) == std::vector<size_t>{0, 1, 2, 3}
+            && Shown(state, slots, 1) == std::vector<size_t>{0, 2} && Shown(state, slots, 3).empty(),
+        "a tab shows its presets in the game's order, Alle every row");
+  Check(Count(state, slots, kAll) == 3 && Count(state, slots, 1) == 2 && Count(state, slots, kNone) == 0,
+        "the counts leave out the row to unlock more");
+  Assign(state, 102, kNone);
+  Check(Shown(state, slots, kNone) == std::vector<size_t>{1} && Count(state, slots, 2) == 0,
+        "taken out of its tab, a preset is in Ohne Reiter");
+  state.selected = 1;
+  DeleteTab(state, 1);
+  Check(state.tabs.size() == 3 && state.Selected() == kAll && Count(state, slots, kNone) == 3,
+        "deleting a tab moves its presets to Ohne Reiter and selects Alle");
+  const auto added = AddTab(state, "  Gebiet  ");
+  MoveTab(state, added, -1);
+  Check(added == 5 && state.tabs[2].name == "Gebiet" && state.tabs[3].name == "Armada",
+        "a new tab gets a new id and moves left");
+  MoveTab(state, state.tabs[0].id, -1);
+  Check(state.tabs[0].name == "PvP", "the first tab does not move further left");
+  RenameTab(state, added, "");
+  Check(state.Find(added)->name == "Reiter"
+            && CleanName("Dauntless Gruppier Spezial lang") == "Dauntless Gruppier Spezi"
+            && CleanName("Überhitzter Strahlenverstärker").size() <= kNameLength,
+        "names are trimmed, cut and never empty");
+  Assign(state, 103, added);
+  state.selected = added;
+  std::ostringstream text;
+  text << ToToml(state);
+  const auto back = FromToml(toml::parse(text.str()));
+  Check(back.tabs.size() == state.tabs.size() && back.tabs[2].name == "Reiter" && back.TabOf(103) == added
+            && back.Selected() == added && back.next_id == state.next_id,
+        "the file keeps the tabs, their order, the presets in them and the selected tab");
+  const auto odd = FromToml(toml::parse("selected = 9\n[[tabs]]\nid = 2\nname = \"PvP\"\n[[tabs]]\nname = \"x\"\n"
+                                        "[assigned]\n\"abc\" = 2\n\"55\" = 7\n\"56\" = 2\n"));
+  Check(odd.tabs.size() == 1 && odd.assigned.size() == 1 && odd.TabOf(56) == 2 && odd.Selected() == kAll
+            && odd.next_id == 3,
+        "a damaged file keeps what is valid");
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.officer_tabs
+            && !Config::Parse(toml::parse("[ngo]\nofficer_tabs = false"), effective, false)->ui.officer_tabs,
+        "[ngo] officer_tabs, on by default");
+}
+
 int main()
 {
   ShipHints();
@@ -1786,6 +1840,7 @@ int main()
   Announcements();
   BattleSummary();
   BattleStats();
+  OfficerTabs();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

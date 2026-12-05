@@ -165,6 +165,22 @@ struct SmartScrollerBase : il2cpp::Object {
   // Binds the cards in view again, as a scroll to where the list already is would.
   void Rebind()
   { Call<"OnValueChangedCallback">(Get<"NormalizedPosition", unity::Vector2>()); }
+  // The list the cards show, and the cards spawned for it (fewer than the list when it is long).
+  il2cpp::Object* data()
+  { return Field<"_data", il2cpp::Object*>(); }
+  il2cpp::List<il2cpp::Object*>* instances()
+  { return Field<"m_instances", il2cpp::List<il2cpp::Object*>*>(); }
+  // The ScrollRect the cards scroll in.
+  unity::Component* scrollView()
+  { return Field<"_scrollView", unity::Component*>(); }
+  // Shows `list` from the top, cards bound through `provider`.
+  void ClearAndGenerateContents(il2cpp::Object* provider, il2cpp::Object* list)
+  { Call<"ClearAndGenerateContents", void(il2cpp::Object*, il2cpp::Object*)>(provider, list); }
+};
+
+// The SmartScrollerBase most lists use; it refreshes one card by its index in the list.
+struct SmartScroller : SmartScrollerBase {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "SmartScroller">;
 };
 
 // The gifts screen; its selection drawer holds bulk claim.

@@ -174,6 +174,11 @@ struct TMP_InputField : Behaviour {
   { Call<"ActivateInputField">(); }
 };
 
+// UnityEngine.UI.RectMask2D: clips what is drawn under it to its box, such as an input field's text.
+struct RectMask2D : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RectMask2D">;
+};
+
 // The nearest ancestor of `transform` (or itself) with a Canvas, so an overlay attached there covers the screen.
 // `transform` when there is none.
 inline Transform* CanvasRoot(Transform* transform)

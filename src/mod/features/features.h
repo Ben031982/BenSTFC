@@ -265,6 +265,9 @@ extern const Feature kOfficerPresetProbe;
 // refinery_all.cc
 extern const Feature kRefineryAll;
 
+// officer_tabs.cc
+extern const Feature kOfficerTabs;
+
 // toasts.cc
 extern const Feature kToasts;
 #if _WIN32

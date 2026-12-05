@@ -202,6 +202,8 @@ constexpr const Feature* kFeatures[] = {
     &kOfficerPresetProbe,
     // refinery_all.cc
     &kRefineryAll,
+    // officer_tabs.cc
+    &kOfficerTabs,
     // ui_scale.cc
     &kUiScale,
 // window.cc

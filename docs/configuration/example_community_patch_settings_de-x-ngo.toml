@@ -142,6 +142,11 @@ battle_stats_reset_hour = 5
 # oder keine Antwort), lässt der Knopf bis zum nächsten Spielstart aus.
 refinery_all = true
 
+# Eigene Reiter in den Offizier-Voreinstellungen: "Alle", deine Reiter und "Ohne Reiter" über der Liste, ein Schild
+# an jeder Voreinstellung zum Einsortieren und "Reiter bearbeiten" zum Hinzufügen, Umbenennen, Verschieben und
+# Löschen. Gespeichert je Slot in community_patch_officer_presets.toml, nur auf diesem PC; nichts geht an den Server.
+officer_tabs = true
+
 # --- Mod-Updates ---
 
 # Beim Spielstart und alle 6 Stunden auf GitHub nach einer neueren NGO-Version schauen und im Panel (ALT-E)
