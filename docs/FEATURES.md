@@ -96,9 +96,11 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   left alone. German text.
 - Sort the officer presets into own tabs: `[ngo] officer_tabs`, on by default, puts a column left of the officer
   presets list with "Alle" and the own tabs (at most 15), each with its count, then "+ Reiter" and "Reiter
-  bearbeiten". A new file starts with PvE, PvP, Basisraid and Armada. Each preset gets a small tag on its row's top
+  bearbeiten". A new file starts with PvE, PvP, Armada and Spezialcrews. Each preset gets a small tag on its row's top
   edge, above the name, naming its tab or "ohne"; a click opens a list to put it into a tab or take it out ("Aus
-  Reiter nehmen"). The column follows the list when the window or the UI scale changes and is narrower where there
+  Reiter nehmen"). Two arrows left of the tag move a preset up or down: it changes places with its neighbour in the
+  chosen tab, the presets other tabs show in between keep theirs, and the list stays where it is scrolled. The own
+  order applies in every tab. The column follows the list when the window or the UI scale changes and is narrower where there
   is little room. "Reiter bearbeiten" opens a window to rename tabs (click the name), move them up or down, delete
   them (after a confirmation; its presets stay under "Alle") and add one. The game's
   list stays as it is: the scroller shows a copy with the chosen tab's rows, also after the game builds the list

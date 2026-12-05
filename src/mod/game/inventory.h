@@ -181,6 +181,10 @@ struct SmartScrollerBase : il2cpp::Object {
 // The SmartScrollerBase most lists use; it refreshes one card by its index in the list.
 struct SmartScroller : SmartScrollerBase {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "SmartScroller">;
+
+  // Binds the card showing item `index` of the list again, if one is spawned for it.
+  void RefreshItemWithContextIndex(int32_t index)
+  { Call<"RefreshItemWithContextIndex">(index); }
 };
 
 // The gifts screen; its selection drawer holds bulk claim.

@@ -1,11 +1,11 @@
-// [ngo] officer_tabs: own tabs on the officer presets screen (Offizier-Voreinstellungen), stage 1.
+// [ngo] officer_tabs: own tabs and an own order on the officer presets screen (Offizier-Voreinstellungen).
 //   - A column left of the list: "Alle" and the own tabs (at most 15) with their counts, "+ Reiter" and
 //     "Reiter bearbeiten".
-//   - On each preset's top edge a tag naming its tab, or "ohne"; a click opens a small list to put it into a tab or
-//     take it out.
+//   - On each preset's top edge two arrows that move it up or down in the chosen tab, and a tag naming its tab, or
+//     "ohne"; a click on the tag opens a small list to put it into a tab or take it out.
 //   - "Reiter bearbeiten" opens a window to rename, move (hoch, runter) and delete the tabs and to add one.
 // The game's list stays as it is: the scroller gets a copy with the rows of the chosen tab, when the game fills it
-// (SmartScrollerBase.ClearAndGenerateContents) and when a tab is chosen. A refresh of one row by its index in the
+// (SmartScrollerBase.ClearAndGenerateContents) and when a tab is chosen, in the own order. A refresh of one row by its index in the
 // game's list is mapped to the copy. The tabs are kept per preset slot in community_patch_officer_presets.toml, on
 // this PC only; nothing is sent to the server.
 
@@ -33,6 +33,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -53,6 +54,7 @@ constexpr float kOfficerTabsFont    = 26;
 constexpr float kOfficerTabsSmall   = 20;
 constexpr float kOfficerTabsChip    = 26;
 constexpr float kOfficerTabsTag     = 17;
+constexpr float kOfficerTabsArrowW  = 36;
 constexpr float kOfficerTabsRow     = 52;
 constexpr float kOfficerTabsDialogW = 820;
 
@@ -64,6 +66,7 @@ constexpr unity::Color kOfficerTabsRed{1, 0.54f, 0.54f, 1};
 constexpr unity::Color kOfficerTabsBright{1, 1, 1, 1};
 constexpr unity::Color kOfficerTabsLight{0.78f, 0.84f, 0.9f, 1};
 constexpr unity::Color kOfficerTabsCount{0.62f, 0.71f, 0.81f, 1};
+constexpr unity::Color kOfficerTabsDim{0.56f, 0.64f, 0.72f, 0.35f};
 // The chosen tab, and the others.
 constexpr unity::Color kOfficerTabsOn{0.23f, 0.51f, 0.88f, 1};
 constexpr unity::Color kOfficerTabsOff{0.13f, 0.22f, 0.35f, 0.97f};
@@ -97,11 +100,20 @@ struct OfficerTabsControl {
   int64_t           value;
 };
 
+// The arrows on a preset's top edge that move it up or down; `enabled` unless it is first or last in the tab.
+struct OfficerTabsArrow {
+  il2cpp::GcHandle rect;
+  il2cpp::GcHandle label;
+  bool             enabled = false;
+};
+
 struct OfficerTabsChip {
   il2cpp::GcHandle rect;
   il2cpp::GcHandle label;
   std::string      text;
   int64_t          slot = officer_tabs::kNoSlot;
+  OfficerTabsArrow up;
+  OfficerTabsArrow down;
 };
 
 officer_tabs::State officer_tabs_state;
@@ -153,7 +165,7 @@ void OfficerTabsLoad()
   std::error_code error;
   if (!std::filesystem::exists(path, error)) {
     officer_tabs_state = officer_tabs::Defaults();
-    spdlog::info("[OfficerTabs] no {} yet; starting with PvE, PvP, Basisraid and Armada", kOfficerTabsFile);
+    spdlog::info("[OfficerTabs] no {} yet; starting with PvE, PvP, Armada and Spezialcrews", kOfficerTabsFile);
     return;
   }
   try {
@@ -284,6 +296,35 @@ void OfficerTabsShow()
   if (unity::Alive(view) && scroller && full)
     scroller->ClearAndGenerateContents(view, full);
   officer_tabs_bar_dirty = true;
+}
+
+// Puts the chosen tab's rows into the copy again in their new order, in place, so the list stays where it is
+// scrolled, and binds the cards whose preset changed. Fills the list again from the top when the rows changed.
+void OfficerTabsReorder()
+{
+  auto*      scroller = officer_tabs_scroller.Get<SmartScrollerBase>();
+  auto*      full     = officer_tabs_full.Get<PresetList>();
+  auto*      shown    = officer_tabs_shown.Get<PresetList>();
+  const auto rows = officer_tabs::Shown(officer_tabs_state, officer_tabs_slots, officer_tabs_state.Selected());
+  if (!scroller || !full || !shown || scroller->data() != static_cast<il2cpp::Object*>(shown)
+      || std::cmp_not_equal(shown->Count(), rows.size())) {
+    OfficerTabsShow();
+    return;
+  }
+  std::vector<size_t> changed;
+  for (size_t index = 0; index < rows.size(); ++index) {
+    auto* item = il2cpp::At(full, rows[index]);
+    if ((*shown)[static_cast<int32_t>(index)] != item) {
+      shown->Set(static_cast<int32_t>(index), item);
+      changed.push_back(rows[index]);
+    }
+  }
+  // By the index in the game's list, which the refresh hook maps to the copy.
+  if (auto* smart = scroller->As<SmartScroller>())
+    for (const auto row : changed)
+      smart->RefreshItemWithContextIndex(static_cast<int32_t>(row));
+  else
+    scroller->Rebind();
 }
 
 // --- Building UI ---
@@ -523,12 +564,64 @@ bool OfficerTabsBarMoved()
   return !near(box.x, old.x) || !near(box.y, old.y) || !near(box.width, old.width) || !near(box.height, old.height);
 }
 
-// --- The tag at each preset ---
+// --- The tag and the arrows at each preset ---
+
+// An arrow button under `row`: a "<" turned to point up or down, as the font may have no arrow of its own.
+void OfficerTabsMakeArrow(OfficerTabsArrow& arrow, unity::Transform* row, il2cpp::Object* font, bool up)
+{
+  il2cpp::GcHandle root, text_root;
+  auto*            rect = unity::CreateUiObject(up ? "CommunityMod_OfficerUp" : "CommunityMod_OfficerDown", row, root);
+  if (!rect)
+    return;
+  if (auto* image = rect->gameObject()->AddComponent<unity::Image>())
+    image->SetRaycastTarget(true);
+  auto* label_rect = unity::CreateUiObject("NgoText", rect, text_root);
+  auto* label      = label_rect ? label_rect->gameObject()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
+  if (!label)
+    return;
+  label->SetFont(font);
+  label->SetFontSize(kOfficerTabsTag + 3);
+  label->SetAlignment(unity::TMP_Text::Alignment::Center);
+  label->SetRaycastTarget(false);
+  label->SetText("<");
+  label_rect->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kOfficerTabsChip, kOfficerTabsArrowW}, {0, 0});
+  label_rect->SetLocalEulerAngles({0, 0, up ? -90.0f : 90.0f});
+  label_rect->gameObject()->SetActive(true);
+  arrow.rect  = il2cpp::GcHandle::Strong(rect);
+  arrow.label = il2cpp::GcHandle::Strong(label);
+}
+
+void OfficerTabsPlaceArrow(OfficerTabsArrow& arrow, float x, bool enabled)
+{
+  auto* rect = arrow.rect.Get<unity::RectTransform>();
+  if (!unity::Alive(rect))
+    return;
+  rect->Place({0, 1}, {0, 1}, {0, 0.5f}, {kOfficerTabsArrowW, kOfficerTabsChip}, {x, -4});
+  if (enabled != arrow.enabled || !rect->gameObject()->activeInHierarchy()) {
+    arrow.enabled = enabled;
+    if (auto* image = rect->gameObject()->GetComponent<unity::Image>())
+      image->SetColor(enabled ? kOfficerTabsOff : kOfficerTabsChipOff);
+    if (auto* label = arrow.label.Get<unity::TMP_Text>(); unity::Alive(label))
+      label->SetColor(enabled ? kOfficerTabsBright : kOfficerTabsDim);
+  }
+  rect->gameObject()->SetActive(true);
+}
+
+void OfficerTabsHideArrow(OfficerTabsArrow& arrow)
+{
+  if (auto* rect = arrow.rect.Get<unity::RectTransform>(); unity::Alive(rect))
+    rect->gameObject()->SetActive(false);
+}
 
 void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
 {
   std::erase_if(officer_tabs_chips,
                 [](auto& entry) { return !unity::Alive(entry.second.rect.Get<unity::RectTransform>()); });
+  // Each shown preset's place in the chosen tab, for which arrows can move it.
+  std::map<int64_t, size_t> places;
+  for (const auto row : officer_tabs::Shown(officer_tabs_state, officer_tabs_slots, officer_tabs_state.Selected()))
+    if (officer_tabs_slots[row] != officer_tabs::kNoSlot)
+      places.emplace(officer_tabs_slots[row], places.size());
   for (auto* instance : il2cpp::Items(scroller->instances())) {
     if (!unity::Alive(instance) || !instance->Is<OfficerPresetItemWidget>())
       continue;
@@ -543,6 +636,8 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
     if (!row_rect || slot == officer_tabs::kNoSlot) {
       if (unity::Alive(chip_rect))
         chip_rect->gameObject()->SetActive(false);
+      OfficerTabsHideArrow(chip.up);
+      OfficerTabsHideArrow(chip.down);
       continue;
     }
     if (!unity::Alive(chip_rect)) {
@@ -567,6 +662,8 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
       chip.rect  = il2cpp::GcHandle::Strong(chip_rect);
       chip.label = il2cpp::GcHandle::Strong(label);
       chip.text.clear();
+      OfficerTabsMakeArrow(chip.up, row, font, true);
+      OfficerTabsMakeArrow(chip.down, row, font, false);
     }
     chip.slot        = slot;
     const auto tab   = officer_tabs_state.TabOf(slot);
@@ -580,9 +677,14 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
       if (auto* image = chip_rect->gameObject()->GetComponent<unity::Image>())
         image->SetColor(own ? kOfficerTabsChipOn : kOfficerTabsChipOff);
     }
-    // A small tab on the row's top edge, above the name, where it covers nothing however long the name is.
+    // On the row's top edge, above the name, where they cover nothing however long the name is: the arrows, always
+    // in the same place, then the tag.
+    const auto place = places.find(slot);
+    OfficerTabsPlaceArrow(chip.up, 16, place != places.end() && place->second > 0);
+    OfficerTabsPlaceArrow(chip.down, 16 + kOfficerTabsArrowW + 4,
+                          place != places.end() && place->second + 1 < places.size());
     const float width = (unity::Alive(label) ? label->preferredWidth() : 60) + 20;
-    chip_rect->Place({0, 1}, {0, 1}, {0, 0.5f}, {width, kOfficerTabsChip}, {16, -4});
+    chip_rect->Place({0, 1}, {0, 1}, {0, 0.5f}, {width, kOfficerTabsChip}, {16 + 2 * (kOfficerTabsArrowW + 4) + 6, -4});
     chip_rect->gameObject()->SetActive(true);
   }
 }
@@ -878,7 +980,22 @@ void OfficerTabsClick(OfficerPresetsViewController* view)
     OfficerTabsRun(view, control);
     return;
   }
-  for (const auto& [widget, chip] : officer_tabs_chips) {
+  const auto hit = [](const OfficerTabsArrow& arrow) {
+    auto* rect = arrow.rect.Get<unity::RectTransform>();
+    return unity::Alive(rect) && rect->gameObject()->activeInHierarchy() && MouseOver(rect);
+  };
+  for (auto& [widget, chip] : officer_tabs_chips) {
+    for (const bool up : {true, false}) {
+      const auto& arrow = up ? chip.up : chip.down;
+      if (!hit(arrow))
+        continue;
+      if (arrow.enabled && officer_tabs::MoveRow(officer_tabs_state, officer_tabs_slots, officer_tabs_state.Selected(),
+                                                 chip.slot, up ? -1 : 1)) {
+        OfficerTabsSave();
+        OfficerTabsReorder();
+      }
+      return;
+    }
     auto* rect = chip.rect.Get<unity::RectTransform>();
     if (unity::Alive(rect) && rect->gameObject()->activeInHierarchy() && MouseOver(rect)) {
       OfficerTabsOpenPopup(view, rect, chip.slot);
@@ -896,8 +1013,11 @@ void OfficerTabsOff()
   OfficerTabsClosePopup();
   OfficerTabsCloseDialog();
   OfficerTabsDestroy(officer_tabs_bar);
-  for (auto& [widget, chip] : officer_tabs_chips)
+  for (auto& [widget, chip] : officer_tabs_chips) {
     OfficerTabsDestroy(chip.rect);
+    OfficerTabsDestroy(chip.up.rect);
+    OfficerTabsDestroy(chip.down.rect);
+  }
   officer_tabs_chips.clear();
   officer_tabs_scroll = il2cpp::GcHandle();
   OfficerTabsShow();

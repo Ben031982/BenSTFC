@@ -1768,7 +1768,7 @@ void OfficerTabs()
 {
   using namespace officer_tabs;
   auto state = Defaults();
-  Check(state.tabs.size() == 4 && state.tabs[0].name == "PvE" && state.tabs[3].name == "Armada"
+  Check(state.tabs.size() == 4 && state.tabs[0].name == "PvE" && state.tabs[3].name == "Spezialcrews"
             && state.Selected() == kAll,
         "four tabs to start with, Alle selected");
   const std::vector<int64_t> slots{101, 102, 103, kNoSlot};
@@ -1791,7 +1791,7 @@ void OfficerTabs()
   Check(state.Selected() == kAll, "Ohne Reiter, selected in an older file, opens Alle");
   const auto added = AddTab(state, "  Gebiet  ");
   MoveTab(state, added, -1);
-  Check(added == 5 && state.tabs[2].name == "Gebiet" && state.tabs[3].name == "Armada",
+  Check(added == 5 && state.tabs[2].name == "Gebiet" && state.tabs[3].name == "Spezialcrews",
         "a new tab gets a new id and moves left");
   MoveTab(state, state.tabs[0].id, -1);
   Check(state.tabs[0].name == "PvP", "the first tab does not move further left");
@@ -1818,6 +1818,25 @@ void OfficerTabs()
     AddTab(full, "x");
   Check(full.tabs.size() == kMaxTabs && AddTab(full, "y") == 0 && full.tabs.size() == kMaxTabs,
         "at most 15 own tabs");
+  auto sorted = Defaults();
+  const std::vector<int64_t> rows{11, 12, 13, 14, 15, kNoSlot};
+  Assign(sorted, 12, 1);
+  Assign(sorted, 14, 1);
+  Check(MoveRow(sorted, rows, kAll, 13, -1) && Shown(sorted, rows, kAll) == std::vector<size_t>{0, 2, 1, 3, 4, 5},
+        "moving up in Alle swaps a preset with the one above it");
+  Check(!MoveRow(sorted, rows, kAll, 11, -1) && !MoveRow(sorted, rows, kAll, 15, 1)
+            && !MoveRow(sorted, rows, kAll, kNoSlot, -1),
+        "the first does not move up, the last not down, the row to unlock more not at all");
+  Check(MoveRow(sorted, rows, 1, 14, -1) && Shown(sorted, rows, 1) == std::vector<size_t>{3, 1}
+            && Shown(sorted, rows, kAll) == std::vector<size_t>{0, 2, 3, 1, 4, 5},
+        "moving in a tab swaps with the tab's neighbour; the presets in between keep their places");
+  sorted.order.push_back(99);
+  std::ostringstream sorted_text;
+  sorted_text << ToToml(sorted);
+  const auto sorted_back = FromToml(toml::parse(sorted_text.str() + "\n"));
+  Check(sorted_back.order == sorted.order && Shown(sorted_back, std::vector<int64_t>{15, 14, 16, 11, 12, 13}, kAll)
+                                                 == std::vector<size_t>{3, 5, 1, 4, 0, 2},
+        "the file keeps the own order; presets not in it follow in the game's order");
   toml::table effective;
   Check(Config::Parse(toml::table{}, effective, false)->ui.officer_tabs
             && !Config::Parse(toml::parse("[ngo]\nofficer_tabs = false"), effective, false)->ui.officer_tabs,

@@ -38,6 +38,8 @@ struct State {
   std::vector<Tab> tabs;
   // Per preset slot, the tab it is in.
   std::map<int64_t, int64_t> assigned;
+  // The own order of the presets, by slot, across all tabs; slots not in it follow in the game's order.
+  std::vector<int64_t> order;
   int64_t                    selected = kAll;
   int64_t                    next_id  = 1;
 
@@ -61,7 +63,7 @@ struct State {
 inline State Defaults()
 {
   State state;
-  for (const char* name : {"PvE", "PvP", "Basisraid", "Armada"})
+  for (const char* name : {"PvE", "PvP", "Armada", "Spezialcrews"})
     state.tabs.push_back({state.next_id++, name});
   return state;
 }
@@ -84,6 +86,26 @@ inline std::string CleanName(std::string_view name)
   return std::string(name);
 }
 
+// The rows of `slots` in the own order: the slots in State::order first, by their place there, then the others in
+// the game's order. The row to unlock more slots stays last.
+inline std::vector<size_t> Ordered(const State& state, const std::vector<int64_t>& slots)
+{
+  std::map<int64_t, size_t> place;
+  for (size_t index = 0; index < state.order.size(); ++index)
+    place.emplace(state.order[index], index);
+  const auto rank = [&](size_t row) {
+    if (slots[row] == kNoSlot)
+      return std::pair{size_t{2}, row};
+    const auto found = place.find(slots[row]);
+    return found != place.end() ? std::pair{size_t{0}, found->second} : std::pair{size_t{1}, row};
+  };
+  std::vector<size_t> rows(slots.size());
+  for (size_t row = 0; row < rows.size(); ++row)
+    rows[row] = row;
+  std::ranges::stable_sort(rows, {}, rank);
+  return rows;
+}
+
 // Whether the row of `slot` shows in tab `tab`. The row to unlock more slots shows in "Alle" only.
 inline bool Shows(const State& state, int64_t slot, int64_t tab)
 {
@@ -99,14 +121,41 @@ inline int32_t Count(const State& state, const std::vector<int64_t>& slots, int6
       std::ranges::count_if(slots, [&](int64_t slot) { return slot != kNoSlot && Shows(state, slot, tab); }));
 }
 
-// The rows of `slots` that show in tab `tab`, in the game's order.
+// The rows of `slots` that show in tab `tab`, in the own order.
 inline std::vector<size_t> Shown(const State& state, const std::vector<int64_t>& slots, int64_t tab)
 {
   std::vector<size_t> rows;
-  for (size_t row = 0; row < slots.size(); ++row)
+  for (const auto row : Ordered(state, slots))
     if (Shows(state, slots[row], tab))
       rows.push_back(row);
   return rows;
+}
+
+// Moves the preset of `slot` one place up (-1) or down (+1) among the presets tab `tab` shows: it changes places with
+// its neighbour there, and the presets other tabs show in between keep their places. False when it cannot move.
+inline bool MoveRow(State& state, const std::vector<int64_t>& slots, int64_t tab, int64_t slot, int32_t direction)
+{
+  if (slot == kNoSlot)
+    return false;
+  std::vector<int64_t> visible;
+  for (const auto row : Shown(state, slots, tab))
+    if (slots[row] != kNoSlot)
+      visible.push_back(slots[row]);
+  const auto found = std::ranges::find(visible, slot);
+  if (found == visible.end())
+    return false;
+  const auto index  = found - visible.begin();
+  const auto target = index + (direction < 0 ? -1 : 1);
+  if (target < 0 || target >= static_cast<std::ptrdiff_t>(visible.size()))
+    return false;
+  const int64_t other = visible[static_cast<size_t>(target)];
+  // The whole order as it shows in "Alle", with the two presets swapped.
+  std::vector<int64_t> order;
+  for (const auto row : Ordered(state, slots))
+    if (slots[row] != kNoSlot)
+      order.push_back(slots[row] == slot ? other : slots[row] == other ? slot : slots[row]);
+  state.order = std::move(order);
+  return true;
 }
 
 inline bool CanAdd(const State& state)
@@ -170,14 +219,18 @@ inline toml::table ToToml(const State& state)
   for (const auto& [slot, tab] : state.assigned)
     if (state.Find(tab))
       assigned.insert(std::to_string(slot), tab);
+  toml::array order;
+  for (const auto slot : state.order)
+    order.push_back(slot);
   return toml::table{{"selected", state.Selected()},
                      {"next_id", state.next_id},
                      {"tabs", std::move(tabs)},
-                     {"assigned", std::move(assigned)}};
+                     {"assigned", std::move(assigned)},
+                     {"order", std::move(order)}};
 }
 
-// The state a file holds. Tabs without an id or a name, slots that are no number and slots in an unknown tab are
-// left out.
+// The state a file holds. Tabs without an id or a name, slots that are no number, slots in an unknown tab and slots
+// twice in the order are left out.
 inline State FromToml(const toml::table& table)
 {
   State state;
@@ -203,6 +256,10 @@ inline State FromToml(const toml::table& table)
         state.assigned[slot] = *tab;
     }
   }
+  if (const auto* order = table["order"].as_array())
+    for (const auto& node : *order)
+      if (const auto slot = node.value<int64_t>(); slot && std::ranges::find(state.order, *slot) == state.order.end())
+        state.order.push_back(*slot);
   state.selected = table["selected"].value_or(kAll);
   state.selected = state.Selected();
   return state;
