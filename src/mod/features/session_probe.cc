@@ -12,25 +12,18 @@
 //     enemy ship with name and hull type, and whether there was a reward; at start how many by enemy hull type;
 //   - the events, every 2 minutes from the TournamentManager, when something changed apart from times: category,
 //     name, the player's rank and points, solo or alliance, metadata, and the event's timers with their due times;
-//   - one hidden load test 60 s after start: an Image with an ImageSelector outside any canvas, set to the
-//     Federation logo "Factions/BasicIcon_0", logging whether a sprite arrives.
-// Round 4 (05.12.), for the session statistics' German names and pictures:
-//   - per class once, the properties of the events, their metadata and the resource specs that hold objects or
-//     strings, and their fields, to find where the game keeps an event's title; a LocaleTextContext among them is
-//     localised;
-//   - for the first resources and events, a matrix of localisation keys (name_, title_, ... with the localisation id
-//     or the event id, in likely categories): only the keys that give a text are logged, and the resource spec's own
-//     localisation string id is tried as a key;
-//   - when the own profile opens: the sprites the game shows there (the names, which the mod could copy), the
-//     ImageSelector's methods, and an ImageSelector inside the profile's canvas set to the Federation logo, checked
-//     after 5 and 30 seconds whether a sprite arrives.
+// Round 5 (05.12.), for the session statistics' event titles and pictures, read only from what the game shows:
+//   - while the event screen is open, every 5 s: each event card and the detail view with their texts (title,
+//     subtitle, ...), the event id behind them, what their pictures show (sprite or texture name, the image
+//     downloader's path) and the simple fields of their locale object; each distinct line once, at most 80;
+//   - 5 and 30 seconds after the event screen opened, the names of all loaded sprites and textures that look like
+//     events or factions, with counts; at most 4 scans. No localisation lookups, no pictures requested.
 // The specs come from the SpecService that the battle headers hold. The event lookups start 90 s after the game
 // does, when the TournamentManager no longer throws. Remove before Release 2.
 
 #include "features/features.h"
 #include "game/battle.h"
 #include "game/fleet.h"
-#include "game/profile.h"
 #include "game/server.h"
 #include "game/ui.h"
 
@@ -43,6 +36,7 @@
 #include <unity/ui.h>
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -64,9 +58,6 @@ namespace session_pb = Digit::PrimeServer::Models;
 struct SessionProbeTournaments : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentManager">;
 };
-struct SessionProbeImageSelector : il2cpp::Object {
-  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "ImageSelector">;
-};
 
 using SessionProbeClock = std::chrono::steady_clock;
 
@@ -74,12 +65,9 @@ constexpr auto kSessionProbeEventDelay  = std::chrono::seconds(90);
 constexpr auto kSessionProbeEventPeriod = std::chrono::minutes(2);
 constexpr auto kSessionProbeCountPeriod = std::chrono::minutes(10);
 constexpr int  kSessionProbeRealtimeLog = 30;
-constexpr auto kSessionProbeLoadDelay    = std::chrono::seconds(60);
 constexpr auto kSessionProbeBattlePeriod = std::chrono::seconds(30);
 constexpr size_t kSessionProbeChangeLog  = 40;
 constexpr size_t kSessionProbeSumLog     = 80;
-constexpr int  kSessionProbeLocaliseLog  = 8;
-constexpr const char* kSessionProbeTestImage = "Factions/BasicIcon_0";
 // EventCategories values, as the daily read test logged them on 05.12.
 constexpr std::pair<int64_t, const char*> kSessionProbeCategories[] = {
     {0, "Standard"},          {3, "Leaderboard"},          {4, "Stat"},
@@ -98,7 +86,6 @@ auto& session_probe_events_logged = *new std::map<std::string, std::string>;
 auto& session_probe_classes       = *new std::set<Il2CppClass*>;
 auto& session_probe_getters       = *new std::map<Il2CppClass*, std::vector<const MethodInfo*>>;
 int   session_probe_realtime      = 0;
-int   session_probe_localised     = 0;
 auto& session_probe_hulls         = *new std::set<int64_t>;
 // The session's start amounts, and what came in and went out per resource since.
 auto& session_probe_start_amounts = *new std::unordered_map<int64_t, int64_t>;
@@ -110,10 +97,6 @@ auto&                         session_probe_battles = *new std::set<int64_t>;
 bool                          session_probe_battles_primed = false;
 SessionProbeClock::time_point session_probe_battles_checked{};
 SpecService*                  session_probe_spec_service = nullptr;
-// The hidden load test: when the test object was made, its image, and how often it was checked.
-SessionProbeClock::time_point session_probe_test_made{};
-unity::Image*                 session_probe_test_image  = nullptr;
-int                           session_probe_test_checks = 0;
 
 // --- Specs and names ---
 
@@ -146,67 +129,6 @@ SpecService* SessionProbeSpecService()
   return session_probe_spec_service;
 }
 
-// The localisation id of a spec, from its IdRefs; 0 when there is none.
-int64_t SessionProbeLocaId(il2cpp::Object* spec)
-{
-  auto* refs = spec ? spec->Field<"idRefs_", IdRefs*>() : nullptr;
-  return refs ? refs->locaId() : 0;
-}
-
-// Which localisation key gives a resource's German name: tried for the first few resources.
-void SessionProbeLocalise(int64_t id, int64_t loca_id)
-{
-  if (session_probe_localised >= kSessionProbeLocaliseLog || loca_id <= 0)
-    return;
-  ++session_probe_localised;
-  std::string text;
-  for (const char* category : {"resources", "resource", "inventory", "items"}) {
-    auto* context = il2cpp::New<LocaleTextContext>(il2cpp::NewString("resource_name_" + std::to_string(loca_id)),
-                                                   il2cpp::NewString(category));
-    const auto name = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string("(no context)");
-    text += std::string(", ") + category + " \"" + name + "\"";
-  }
-  spdlog::info("[SessionProbe] localised resource {} as resource_name_{}{}", id, loca_id, text);
-}
-
-// Round 4: which of the likely keys give a text for `number`; only hits are listed, "none" without any.
-std::string SessionProbeKeyHits(const std::vector<std::string>& numbers, std::initializer_list<const char*> prefixes,
-                                std::initializer_list<const char*> categories)
-{
-  std::string hits;
-  for (const auto& number : numbers)
-    for (const char* prefix : prefixes)
-      for (const char* category : categories) {
-        const auto key     = prefix + number;
-        auto*      context = il2cpp::New<LocaleTextContext>(il2cpp::NewString(key), il2cpp::NewString(category));
-        const auto text    = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
-        if (!text.empty() && text != key)
-          hits += "\n    " + key + " in " + category + ": \"" + text + "\"";
-      }
-  return hits.empty() ? " none" : hits;
-}
-
-void SessionProbeShape(il2cpp::Object* object, std::string_view what);
-
-int session_probe_round4_resources = 0;
-
-// Round 4: German resource names from a matrix of keys and from the spec's own localisation string id.
-void SessionProbeResourceKeys(int64_t id, il2cpp::Object* spec)
-{
-  if (session_probe_round4_resources >= 6 || !spec)
-    return;
-  ++session_probe_round4_resources;
-  auto*       refs    = spec->Field<"idRefs_", IdRefs*>();
-  const auto  loca    = refs ? refs->locaId() : 0;
-  const auto  string_id = refs ? il2cpp::ToUtf8(refs->locaStringId()) : std::string();
-  std::vector<std::string> numbers{std::to_string(loca)};
-  if (!string_id.empty())
-    numbers.push_back(string_id);
-  spdlog::info("[SessionProbe] round 4: resource {} (loca {}, loca string \"{}\") keys:{}", id, loca, string_id,
-               SessionProbeKeyHits(numbers, {"", "resource_name_", "resource_", "name_", "title_", "item_name_"},
-                                   {"resources", "resource", "items", "entity", "inventory", "currency", "general"}));
-}
-
 // "Resource_FactionPoint_Federation (Federation), grade 0" from the spec, or "?" while there is no spec yet. Only
 // found names are kept, so a resource seen before the SpecService gets its name later.
 std::string SessionProbeName(int64_t id)
@@ -219,10 +141,6 @@ std::string SessionProbeName(int64_t id)
     return "?";
   const auto resource = il2cpp::ToUtf8(spec->Field<"resourceId_", Il2CppString*>());
   const auto plain    = il2cpp::ToUtf8(spec->Field<"name_", Il2CppString*>());
-  SessionProbeLocalise(id, SessionProbeLocaId(spec));
-  SessionProbeResourceKeys(id, spec);
-  SessionProbeShape(spec, "resource spec");
-  SessionProbeShape(spec->Field<"idRefs_", IdRefs*>(), "resource IdRefs");
   return session_probe_names[id] = resource + (plain.empty() ? "" : " (" + plain + ")") + ", grade "
                                    + std::to_string(spec->Field<"grade_", int32_t>());
 }
@@ -249,7 +167,6 @@ std::string SessionProbeHull(int64_t hull_id, int32_t* type_out = nullptr)
 // Defined with the events below.
 std::string     SessionProbeProperties(il2cpp::Object* object, std::string* changing = nullptr);
 il2cpp::Object* SessionProbeObject(il2cpp::Object* object, std::string_view name);
-void            SessionProbeShape(il2cpp::Object* object, std::string_view what);
 
 // --- Server data ---
 
@@ -629,70 +546,6 @@ void SessionProbeDescribe(il2cpp::Object* object, std::string_view what)
   spdlog::info("[SessionProbe] {} looks like: {}", what, SessionProbeProperties(object));
 }
 
-// Round 4: the properties holding objects or strings and the fields of a class, once per class; a
-// LocaleTextContext among the properties is localised.
-void SessionProbeShape(il2cpp::Object* object, std::string_view what)
-{
-  static auto& shaped = *new std::set<Il2CppClass*>;
-  if (!object || !shaped.insert(object->klass).second)
-    return;
-  std::string properties;
-  for (const auto* getter : SessionProbeGetters(object->klass)) {
-    const auto* type = getter->return_type;
-    if (!type || type->byref
-        || (type->type != IL2CPP_TYPE_CLASS && type->type != IL2CPP_TYPE_GENERICINST && type->type != IL2CPP_TYPE_STRING
-            && type->type != IL2CPP_TYPE_OBJECT))
-      continue;
-    auto*             klass = il2cpp_class_from_type(type);
-    const std::string type_name = klass ? il2cpp_class_get_name(klass) : "?";
-    properties += "\n    " + std::string(getter->name + 4) + ": " + type_name;
-    if (type_name == "LocaleTextContext")
-      if (auto* context = il2cpp::detail::InvokeBoxed(getter, object, nullptr))
-        properties += " = \"" + il2cpp::ToUtf8(Localizer::Localise(static_cast<LocaleTextContext*>(
-                                    static_cast<il2cpp::Object*>(context)))) + "\"";
-  }
-  std::string fields;
-  for (auto* base = object->klass; base; base = il2cpp_class_get_parent(base)) {
-    void* iter = nullptr;
-    while (auto* field = il2cpp_class_get_fields(base, &iter)) {
-      auto* klass = field->type ? il2cpp_class_from_type(field->type) : nullptr;
-      fields += std::string(" ") + field->name + ":" + (klass ? il2cpp_class_get_name(klass) : "?");
-    }
-  }
-  spdlog::info("[SessionProbe] round 4: {} ({}) object and text properties:{}\n  fields:{}", what,
-               il2cpp::ClassName(object->klass), properties.empty() ? " none" : properties, fields);
-}
-
-auto& session_probe_round4_events = *new std::set<std::string>;
-
-// Round 4: an event's title from a matrix of keys with its ids.
-void SessionProbeEventKeys(il2cpp::Object* item)
-{
-  if (session_probe_round4_events.size() >= 8)
-    return;
-  std::string event_id, group_id, config_id;
-  for (const auto* getter : SessionProbeGetters(item->klass)) {
-    const std::string name = getter->name + 4;
-    if (name == "EventId")
-      event_id = SessionProbeValue(item, getter);
-    else if (name == "GroupId")
-      group_id = SessionProbeValue(item, getter);
-    else if (name == "ConfigId")
-      config_id = SessionProbeValue(item, getter);
-  }
-  if (config_id.size() >= 2 && config_id.front() == '"')
-    config_id = config_id.substr(1, config_id.size() - 2);
-  if (event_id.empty() || !session_probe_round4_events.insert(event_id).second)
-    return;
-  std::vector<std::string> numbers{event_id};
-  if (!config_id.empty())
-    numbers.push_back(config_id);
-  spdlog::info("[SessionProbe] round 4: event {} (group {}, config {}) keys:{}", event_id, group_id, config_id,
-               SessionProbeKeyHits(numbers, {"", "title_", "name_", "event_title_", "event_name_", "tournament_title_",
-                                             "tournament_name_", "event_"},
-                                   {"events", "event", "tournaments", "tournament", "entity", "liveops", "general"}));
-}
-
 void SessionProbeEvents()
 {
   auto* manager = SessionProbeTournaments::Class::Field<"s_instance", SessionProbeTournaments*>();
@@ -708,9 +561,6 @@ void SessionProbeEvents()
       auto*       meta   = SessionProbeObject(item, "MetaData");
       SessionProbeDescribe(player, "local participant");
       SessionProbeDescribe(meta, "event metadata");
-      SessionProbeShape(item, "event");
-      SessionProbeShape(meta, "event metadata");
-      SessionProbeEventKeys(item);
       std::string player_state;
       const auto  player_line = SessionProbeProperties(player, &player_state);
       const auto  key         = std::string(label) + " " + std::to_string(index);
@@ -763,139 +613,282 @@ void SessionProbeBattles()
   }
 }
 
-// --- Load test ---
+// --- Round 5: the event screen ---
 
-// "sprite \"name\"" for what the image shows, or that it shows nothing yet.
-std::string SessionProbeSprite(unity::Image* image)
+// The value of the property `name` (get_<name>) as text, from the object's own class; empty when there is none.
+std::string SessionProbeGetterText(il2cpp::Object* object, std::string_view name)
 {
-  if (!image)
-    return "no image";
-  auto* sprite = image->overrideSprite();
-  if (!sprite)
-    sprite = image->sprite();
-  return sprite ? "sprite \"" + il2cpp::ToUtf8(sprite->Get<"name", Il2CppString*>()) + "\"" : "no sprite yet";
+  if (!object)
+    return {};
+  for (const auto* getter : SessionProbeGetters(object->klass))
+    if (name == getter->name + 4)
+      return SessionProbeValue(object, getter);
+  return {};
 }
 
-// An Image with an ImageSelector on an object outside any canvas, so nothing is drawn, set to the Federation logo.
-// Checked 5 and 30 seconds later, then switched off.
-void SessionProbeLoadTest(SessionProbeClock::time_point now)
+// An instance field's value read from memory when it is a number, flag, enum or string; empty for other types.
+std::string SessionProbeFieldValue(il2cpp::Object* object, const FieldInfo* field)
 {
-  if (session_probe_test_checks >= 2 || now - session_probe_start < kSessionProbeLoadDelay)
-    return;
-  if (session_probe_test_made == SessionProbeClock::time_point{}) {
-    session_probe_test_made = now;
-    auto* object            = unity::GameObject::Create("SessionProbeImageTest");
-    auto* image             = object ? object->AddComponent<unity::Image>() : nullptr;
-    auto* selector          = image ? object->AddComponent<SessionProbeImageSelector>() : nullptr;
-    spdlog::info("[SessionProbe] load test \"{}\": object {}, image {}, selector {}", kSessionProbeTestImage,
-                 object ? "yes" : "no", image ? "yes" : "no", selector ? "yes" : "no");
-    if (!selector) {
-      session_probe_test_checks = 2;
-      return;
-    }
-    selector->Call<"set_Identifier", void>(il2cpp::NewString(kSessionProbeTestImage));
-    session_probe_test_image = image;
-    return;
+  const auto* type = field->type;
+  if (!type || (type->attrs & FIELD_ATTRIBUTE_STATIC))
+    return {};
+  const char* data  = reinterpret_cast<const char*>(object) + field->offset;
+  auto*       klass = il2cpp_class_from_type(type);
+  const auto  kind  = type->type;
+  if (kind == IL2CPP_TYPE_STRING) {
+    Il2CppString* text = nullptr;
+    std::memcpy(&text, data, sizeof(text));
+    return text ? "\"" + il2cpp::ToUtf8(text) + "\"" : "null";
   }
-  const auto waited = now - session_probe_test_made;
-  if ((session_probe_test_checks == 0 && waited < std::chrono::seconds(5))
-      || (session_probe_test_checks == 1 && waited < std::chrono::seconds(30)))
-    return;
-  ++session_probe_test_checks;
-  spdlog::info("[SessionProbe] load test after {} s: {}",
-               std::chrono::duration_cast<std::chrono::seconds>(waited).count(),
-               SessionProbeSprite(session_probe_test_image));
-  if (session_probe_test_checks == 2)
-    if (auto* object = session_probe_test_image->Get<"gameObject", unity::GameObject*>())
-      object->SetActive(false);
+  if (kind == IL2CPP_TYPE_BOOLEAN)
+    return *data ? "yes" : "no";
+  if (kind == IL2CPP_TYPE_R4 || kind == IL2CPP_TYPE_R8) {
+    double value = 0;
+    if (kind == IL2CPP_TYPE_R4) {
+      float single = 0;
+      std::memcpy(&single, data, sizeof(single));
+      value = single;
+    } else {
+      std::memcpy(&value, data, sizeof(value));
+    }
+    return std::to_string(value);
+  }
+  const bool number = (kind >= IL2CPP_TYPE_I1 && kind <= IL2CPP_TYPE_U8)
+                      || (kind == IL2CPP_TYPE_VALUETYPE && klass && il2cpp_class_is_enum(klass));
+  uint32_t   alignment = 0;
+  const auto size      = number && klass ? il2cpp_class_value_size(klass, &alignment) : 0;
+  if (size <= 0 || size > 8)
+    return {};
+  int64_t value = 0;
+  std::memcpy(&value, data, static_cast<size_t>(size));
+  if (size < 8 && (value >> (size * 8 - 1)) & 1)
+    value |= ~((int64_t{1} << (size * 8)) - 1);
+  return std::to_string(value);
 }
 
-// --- Round 4: pictures in the profile ---
-
-auto&                         session_probe_profile_image = *new il2cpp::GcHandle;
-SessionProbeClock::time_point session_probe_profile_made{};
-int                           session_probe_profile_checks = 0;
-bool                          session_probe_profile_listed = false;
-
-// When the own profile opens: the sprites it shows and the ImageSelector's methods, once; then an ImageSelector on a
-// one-pixel Image inside the profile's canvas, set to the Federation logo, checked after 5 and 30 seconds.
-void SessionProbeProfileImages(SessionProbeClock::time_point now)
+// "name value, ..." for the simple instance fields of the object and its parents, read from memory only.
+std::string SessionProbeFields(il2cpp::Object* object)
 {
-  if (session_probe_profile_checks >= 2)
-    return;
-  PlayerProfileViewController* view = nullptr;
-  for (auto* instance : unity::Instances<PlayerProfileViewController>())
-    if (unity::Alive(instance))
-      view = instance;
-  auto* image = session_probe_profile_image.Get<unity::Image>();
-  if (session_probe_profile_made != SessionProbeClock::time_point{}) {
-    const auto waited = now - session_probe_profile_made;
-    if ((session_probe_profile_checks == 0 && waited < std::chrono::seconds(5))
-        || (session_probe_profile_checks == 1 && waited < std::chrono::seconds(30)))
-      return;
-    ++session_probe_profile_checks;
-    spdlog::info("[SessionProbe] round 4: image in the profile's canvas after {} s: {}",
-                 std::chrono::duration_cast<std::chrono::seconds>(waited).count(),
-                 unity::Alive(image) ? SessionProbeSprite(image) : std::string("gone (profile closed)"));
-    if (session_probe_profile_checks == 2 && unity::Alive(image))
-      unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(image->gameObject());
-    return;
+  if (!object)
+    return "null";
+  std::string line = il2cpp::ClassName(object->klass) + ":";
+  for (auto* base = object->klass; base; base = il2cpp_class_get_parent(base)) {
+    void* iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(base, &iter))
+      if (const auto value = SessionProbeFieldValue(object, field); !value.empty())
+        line += std::string(" ") + field->name + " " + value + ",";
   }
-  if (!view || !view->IsOwn())
-    return;
-  auto* transform = view->transform();
-  if (!transform)
-    return;
-  if (!session_probe_profile_listed) {
-    session_probe_profile_listed = true;
-    std::set<std::string> names;
-    auto*                 images = view->gameObject()->GetComponentsInChildren<unity::Image>(true);
-    for (size_t i = 0; images && i < images->size() && names.size() < 40; ++i)
-      if (auto* shown = (*images)[i]; shown && shown->sprite())
-        names.insert(il2cpp::ToUtf8(shown->sprite()->Get<"name", Il2CppString*>()));
-    std::string list;
-    for (const auto& name : names)
-      list += " \"" + name + "\"";
-    spdlog::info("[SessionProbe] round 4: sprites in the own profile:{}", list.empty() ? " none" : list);
-    std::string methods;
-    for (auto* base = SessionProbeImageSelector::Class::Raw(); base; base = il2cpp_class_get_parent(base)) {
-      void* iter = nullptr;
-      while (const auto* method = il2cpp_class_get_methods(base, &iter))
-        methods += std::string(" ") + il2cpp_class_get_name(base) + "." + method->name + "/"
-                   + std::to_string(method->parameters_count);
-      if (std::string_view(il2cpp_class_get_name(base)) == "MonoBehaviour")
-        break;
+  return line;
+}
+
+// The object a reference field holds, read from memory; null for value types, statics and empty fields.
+il2cpp::Object* SessionProbeRead(il2cpp::Object* object, const FieldInfo* field)
+{
+  const auto* type = field->type;
+  if (!object || !type || (type->attrs & FIELD_ATTRIBUTE_STATIC))
+    return nullptr;
+  auto*      klass     = il2cpp_class_from_type(type);
+  const auto kind      = type->type;
+  const bool reference = kind == IL2CPP_TYPE_CLASS || kind == IL2CPP_TYPE_OBJECT
+                         || (kind == IL2CPP_TYPE_GENERICINST && klass && !il2cpp_class_is_valuetype(klass));
+  if (!reference)
+    return nullptr;
+  il2cpp::Object* value = nullptr;
+  std::memcpy(&value, reinterpret_cast<const char*>(object) + field->offset, sizeof(value));
+  return value;
+}
+
+// The reference field `name` of the object or its parents, or null.
+il2cpp::Object* SessionProbeRef(il2cpp::Object* object, const char* name)
+{
+  for (auto* base = object ? object->klass : nullptr; base; base = il2cpp_class_get_parent(base))
+    if (auto* field = il2cpp_class_get_field_from_name(base, name))
+      return SessionProbeRead(object, field);
+  return nullptr;
+}
+
+// The first reference field of the object or its parents whose type is the class `type_name`, or null.
+il2cpp::Object* SessionProbeRefOfType(il2cpp::Object* object, std::string_view type_name)
+{
+  for (auto* base = object ? object->klass : nullptr; base; base = il2cpp_class_get_parent(base)) {
+    void* iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(base, &iter)) {
+      auto* klass = field->type ? il2cpp_class_from_type(field->type) : nullptr;
+      if (klass && type_name == il2cpp_class_get_name(klass))
+        return SessionProbeRead(object, field);
     }
-    spdlog::info("[SessionProbe] round 4: ImageSelector methods:{}", methods);
   }
-  il2cpp::GcHandle root;
-  auto*            rect     = unity::CreateUiObject("SessionProbeProfileImage", transform, root);
-  auto*            object   = rect ? rect->gameObject() : nullptr;
-  auto*            made     = object ? object->AddComponent<unity::Image>() : nullptr;
-  auto*            selector = made ? object->AddComponent<SessionProbeImageSelector>() : nullptr;
-  session_probe_profile_made = now;
-  if (!selector) {
-    spdlog::info("[SessionProbe] round 4: no ImageSelector in the profile's canvas");
-    session_probe_profile_checks = 2;
-    return;
-  }
-  rect->Place({0, 0}, {0, 0}, {0, 0}, {1, 1}, {0, 0});
-  object->SetActive(true);
-  selector->Call<"set_Identifier", void>(il2cpp::NewString(kSessionProbeTestImage));
-  // Asks the selector to load now, where it has such a method.
-  for (const char* name : {"ForceLocalize", "Localize", "Refresh"})
-    if (selector->HasMethod<void()>(name)) {
-      if (std::string_view(name) == "ForceLocalize")
-        selector->Call<"ForceLocalize", void>();
-      else if (std::string_view(name) == "Localize")
-        selector->Call<"Localize", void>();
-      else
-        selector->Call<"Refresh", void>();
-      spdlog::info("[SessionProbe] round 4: called ImageSelector.{}()", name);
+  return nullptr;
+}
+
+// What a picture component shows: the sprite or texture by name, an ImageSelector's identifier, an ImageDownloader's
+// path and its RawImage; "none" without a component.
+std::string SessionProbePicture(il2cpp::Object* picture)
+{
+  if (!picture)
+    return "none";
+  std::string text = il2cpp::ClassName(picture->klass);
+  for (const char* property : {"overrideSprite", "sprite", "texture"})
+    if (auto* shown = SessionProbeObject(picture, property))
+      text += std::string(", ") + property + " " + SessionProbeGetterText(shown, "name");
+  if (const auto identifier = SessionProbeGetterText(picture, "Identifier"); !identifier.empty())
+    text += ", Identifier " + identifier;
+  for (auto* base = picture->klass; base; base = il2cpp_class_get_parent(base))
+    if (auto* field = il2cpp_class_get_field_from_name(base, "_currentPath")) {
+      text += ", path " + SessionProbeFieldValue(picture, field);
+      break;
     }
-  session_probe_profile_image = il2cpp::GcHandle::Strong(made);
-  spdlog::info("[SessionProbe] round 4: image in the profile's canvas set to \"{}\": {}", kSessionProbeTestImage,
-               SessionProbeSprite(made));
+  if (auto* raw = SessionProbeRef(picture, "_rawImage"))
+    text += " [" + SessionProbePicture(raw) + "]";
+  return text;
+}
+
+struct SessionProbeCarousel : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentSelectionCarouselWidget">;
+};
+struct SessionProbeDetail : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentDetailSectionViewController">;
+};
+
+constexpr auto   kSessionProbeScreenPeriod = std::chrono::seconds(5);
+constexpr size_t kSessionProbeScreenLog    = 80;
+constexpr int    kSessionProbeSpriteScans  = 4;
+constexpr size_t kSessionProbeSpriteNames  = 400;
+// Parts of sprite and texture names that may belong to events or factions, lower case.
+constexpr const char* kSessionProbeSpriteParts[] = {"event",     "tournament", "faction",  "largeimage", "basicicon",
+                                                    "leaderboard", "milestone", "eliminator", "raider",  "visual",
+                                                    "marketing", "liveops"};
+
+SessionProbeClock::time_point session_probe_screen_checked{};
+SessionProbeClock::time_point session_probe_screen_seen{};
+SessionProbeClock::time_point session_probe_screen_opened{};
+auto&                         session_probe_screen_lines = *new std::set<std::string>;
+auto&                         session_probe_sprite_names = *new std::set<std::string>;
+SessionProbeClock::time_point session_probe_sprite_opening{};
+SessionProbeClock::time_point session_probe_sprite_last{};
+int                           session_probe_sprite_phase = 2;
+int                           session_probe_sprite_scans = 0;
+
+// The active loaded instances of T, when T is a Unity object; the first call logs whether it is.
+template <typename T> std::vector<il2cpp::Object*> SessionProbeLoaded()
+{
+  static const bool unity_object = [] {
+    auto*      klass  = T::Class::Raw();
+    auto*      object = unity::UnityObject::Class::Raw();
+    const bool is     = klass && object && il2cpp_class_is_assignable_from(object, klass);
+    spdlog::info("[SessionProbe] round 5: {} {}", klass ? il2cpp::ClassName(klass) : std::string("missing class"),
+                 is ? "is a Unity object" : "is no Unity object, not looked for");
+    return is;
+  }();
+  std::vector<il2cpp::Object*> found;
+  auto*                        array = unity_object ? unity::FindObjectsOfType<T>() : nullptr;
+  for (size_t index = 0; array && index < array->size(); ++index)
+    if (auto* item = (*array)[index])
+      found.push_back(item);
+  return found;
+}
+
+// One event card or detail view: its texts, the event behind it, its pictures and its locale object. Each distinct
+// line is logged once.
+void SessionProbeScreenLine(std::string_view what, il2cpp::Object* view, std::string_view context_type,
+                            const char* event_field, std::initializer_list<const char*> texts,
+                            std::initializer_list<const char*> pictures)
+{
+  if (session_probe_screen_lines.size() >= kSessionProbeScreenLog)
+    return;
+  auto*       context = SessionProbeRefOfType(view, context_type);
+  auto*       event   = SessionProbeRef(context, event_field);
+  std::string line    = std::string(what) + ": event " + SessionProbeGetterText(event, "EventId") + ", rank event "
+                     + SessionProbeGetterText(event, "IsRankProgression") + "\n  context " + SessionProbeFields(context)
+                     + "\n  texts:";
+  for (const char* name : texts)
+    line += std::string(" ") + name + " " + SessionProbeGetterText(SessionProbeRef(view, name), "text") + ";";
+  line += "\n  pictures:";
+  for (const char* name : pictures)
+    line += std::string(" ") + name + ": " + SessionProbePicture(SessionProbeRef(view, name)) + ";";
+  line += "\n  locale " + SessionProbeFields(SessionProbeRef(view, "_tournamentLocale"));
+  if (session_probe_screen_lines.insert(line).second)
+    spdlog::info("[SessionProbe] round 5: {}", line);
+}
+
+// The event screen's cards and detail view while it is open, read from what the game shows.
+void SessionProbeEventScreen(SessionProbeClock::time_point now)
+{
+  const auto cards   = SessionProbeLoaded<SessionProbeCarousel>();
+  const auto details = SessionProbeLoaded<SessionProbeDetail>();
+  if (cards.empty() && details.empty())
+    return;
+  if (now - session_probe_screen_seen > std::chrono::seconds(30)) {
+    session_probe_screen_opened = now;
+    spdlog::info("[SessionProbe] round 5: event screen open, {} cards, {} detail views", cards.size(),
+                 details.size());
+  }
+  session_probe_screen_seen = now;
+  for (auto* card : cards)
+    SessionProbeScreenLine("card", card, "TournamentSelectionCarouselWidgetContext", "<Tournament>k__BackingField",
+                           {"_titleText", "_upperText", "_subtitleText", "_mainText", "_subText"},
+                           {"_iconImage", "_iconImageDownloader", "_battlePassEventPointsImage"});
+  for (auto* detail : details)
+    SessionProbeScreenLine("detail", detail, "TournamentDetailSectionViewControllerContext", "Event",
+                           {"_eventTypeText", "_titleText", "_shortDescriptionText"},
+                           {"_iconImage", "_iconImageDownload"});
+}
+
+// Every loaded T by name: counts all and the unnamed, and adds the names that look like events or factions and were
+// not listed before to `found`.
+template <typename T>
+void SessionProbeScanNames(std::string_view what, size_t& total, size_t& unnamed, std::string& found)
+{
+  auto* all = unity::FindObjectsOfTypeAll<T>();
+  for (size_t index = 0; all && index < all->size(); ++index) {
+    auto* item = (*all)[index];
+    if (!item)
+      continue;
+    ++total;
+    const auto name = il2cpp::ToUtf8(item->template Get<"name", Il2CppString*>());
+    if (name.empty()) {
+      ++unnamed;
+      continue;
+    }
+    std::string lower(name);
+    std::ranges::transform(lower, lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    bool match = false;
+    for (const char* part : kSessionProbeSpriteParts)
+      match = match || lower.find(part) != std::string::npos;
+    if (match && session_probe_sprite_names.size() < kSessionProbeSpriteNames
+        && session_probe_sprite_names.insert(std::string(what) + " " + name).second)
+      found += "\n    " + std::string(what) + " \"" + name + "\"";
+  }
+}
+
+// The loaded sprites and textures 5 and 30 seconds after the event screen opened; a later opening scans again once
+// 10 minutes passed. At most 4 scans.
+void SessionProbeSpriteScans(SessionProbeClock::time_point now)
+{
+  if (session_probe_sprite_scans >= kSessionProbeSpriteScans)
+    return;
+  if (session_probe_screen_opened != session_probe_sprite_opening) {
+    session_probe_sprite_opening = session_probe_screen_opened;
+    if (session_probe_sprite_last == SessionProbeClock::time_point{}
+        || now - session_probe_sprite_last >= std::chrono::minutes(10))
+      session_probe_sprite_phase = 0;
+  }
+  if (session_probe_sprite_phase >= 2)
+    return;
+  const auto wait = session_probe_sprite_phase == 0 ? std::chrono::seconds(5) : std::chrono::seconds(30);
+  if (now - session_probe_sprite_opening < wait)
+    return;
+  ++session_probe_sprite_phase;
+  ++session_probe_sprite_scans;
+  session_probe_sprite_last = now;
+  size_t      sprites = 0, sprites_unnamed = 0, textures = 0, textures_unnamed = 0;
+  std::string found;
+  SessionProbeScanNames<unity::Sprite>("sprite", sprites, sprites_unnamed, found);
+  SessionProbeScanNames<unity::Texture2D>("texture", textures, textures_unnamed, found);
+  spdlog::info("[SessionProbe] round 5: scan {} of loaded pictures: {} sprites ({} unnamed), {} textures ({} "
+               "unnamed); new names that look like events or factions:{}",
+               session_probe_sprite_scans, sprites, sprites_unnamed, textures, textures_unnamed,
+               found.empty() ? " none" : found);
 }
 
 void SessionProbeFrame()
@@ -919,8 +912,12 @@ void SessionProbeFrame()
     session_probe_battles_checked = now;
     SessionProbeBattles();
   }
-  SessionProbeLoadTest(now);
-  SessionProbeProfileImages(now);
+  if (now - session_probe_start >= std::chrono::seconds(30)
+      && now - session_probe_screen_checked >= kSessionProbeScreenPeriod) {
+    session_probe_screen_checked = now;
+    SessionProbeEventScreen(now);
+  }
+  SessionProbeSpriteScans(now);
   if (now - session_probe_start < kSessionProbeEventDelay || now - session_probe_events < kSessionProbeEventPeriod)
     return;
   session_probe_events = now;
@@ -929,7 +926,6 @@ void SessionProbeFrame()
 
 bool InstallSessionProbe()
 {
-  unity::Track<PlayerProfileViewController>("AboutToShow", "AboutToHide");
   il2cpp::HookSet hooks("SessionProbe");
   IL2CPP_STAGE(hooks, GameServerModelRegistry::Method("ProcessResultInternal"),
                SessionProbe_ProcessResultInternal_Hook);

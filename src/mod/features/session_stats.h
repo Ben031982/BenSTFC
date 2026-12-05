@@ -374,7 +374,8 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
   for (const auto& [internal, german] : basics)
     if (parts[0] == internal)
       return own(std::string(german) + (raw ? " (roh)" : ""));
-  constexpr std::array<std::pair<std::string_view, std::string_view>, 7> named{{
+  // Own German names; matched by the id without "Resource_" or by the game's English name.
+  constexpr std::pair<std::string_view, std::string_view> named[] = {
       {"Latinum", "Latinum"},
       {"ResonanceCharge", "Resonanzladung"},
       {"Intel", "Intel"},
@@ -382,7 +383,21 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
       {"RelocationToken", "Umzugsmarken"},
       {"Dauntless_Ability_Juice", "Dauntless-Systemscans"},
       {"WOK_Champion_Token", "Champion-Marken (Khan)"},
-  }};
+      {"Territory Capture Pass Points", "Gebietseroberungs-Passpunkte"},
+      {"Consulate Luminous Cores", "Leuchtende Konsulatskerne"},
+      {"Consulate Quantum Cores", "Quanten-Konsulatskerne"},
+      {"TC Refined Dust", "Raffinierter Gebietsstaub"},
+      {"Sector Prism", "Sektorprisma"},
+      {"Luminous Prism", "Leuchtprisma"},
+      {"Quantum Prism", "Quantenprisma"},
+      {"T1 Raw TC Material", "Gebietsmaterial T1 (roh)"},
+      {"T2 Raw TC Material", "Gebietsmaterial T2 (roh)"},
+      {"T3 Raw TC Material", "Gebietsmaterial T3 (roh)"},
+      {"Unc Academy Credits", "Akademie-Credits (ungewöhnlich)"},
+      {"Rare Academy Credits", "Akademie-Credits (selten)"},
+      {"Uncommon Progenitor Alloy", "Vorläufer-Legierung (ungewöhnlich)"},
+      {"Pink Particle", "Rosa Partikel"},
+  };
   for (const auto& [internal, german] : named)
     if (rest == internal || plain == internal)
       return own(std::string(german));
