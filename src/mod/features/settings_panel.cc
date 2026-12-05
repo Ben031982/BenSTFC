@@ -120,9 +120,7 @@ const SettingItem kSettingItems[] = {
     // General, right: buttons and panels the mod adds to the game's screens.
     {SettingSpot::kGeneralRight, "Kampf", "Kampfzusammenfassung", "battle_summary", SettingKind::kBool, 0, 0, 0, 0,
      false, [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
-    {SettingSpot::kGeneralRight, "Kampf", "Kampf-Statistik (Knopf im Profil)", "battle_stats", SettingKind::kBool, 0, 0,
-     0, 0, false, [](const Config& c) { return c.ui.battle_stats ? 1.0 : 0.0; }},
-    {SettingSpot::kGeneralRight, "Kampf", "Sitzungsstatistik (Knopf im Profil)", "session_stats", SettingKind::kBool, 0,
+    {SettingSpot::kGeneralRight, "Kampf", "Statistik (Knopf im Profil)", "session_stats", SettingKind::kBool, 0,
      0, 0, 0, false, [](const Config& c) { return c.ui.session_stats ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0,
      0, false, [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},

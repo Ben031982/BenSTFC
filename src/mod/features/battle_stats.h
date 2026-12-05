@@ -1,8 +1,8 @@
 #pragma once
 
 // The battle statistics' logic, without touching the game so it can be tested: which kind of battle a battle report
-// header is, which game day and week it belongs to, and the daily totals the mod keeps in its own file, as the game
-// keeps only the last 300 headers. German text, for the NGO build.
+// header is, which game day and week it belongs to, and the daily totals of the earlier battle statistics' file,
+// which the statistics' day book (session_stats.h) takes over once. German text, for the NGO build.
 
 #include <toml++/toml.h>
 

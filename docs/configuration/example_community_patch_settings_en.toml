@@ -338,18 +338,15 @@ announcement_max_days = 7
 # repaired during the battle), hull afterwards, bridge crew and loot. It is drawn at fleet_bar_scale. German text.
 battle_summary = true
 
-# Battle statistics: every battle the game lists (wins, losses, raids, attacks on the own station, own ships lost)
-# is counted into daily totals in community_patch_battle_stats.toml, without fetching anything. A "Kampf-Statistik"
-# button in the own profile's title bar shows today and this week. German text.
-battle_stats = true
-
-# The local hour the battle statistics' game day starts at, 0 to 23; a week starts on Monday at that hour.
-battle_stats_reset_hour = 5
-
-# Session statistics: the current session's battles by enemy group, loot, reputation and event places, from what
-# the game receives anyway, without asking the server. A "Sitzung" button in the own profile's title bar opens a
-# large panel; on Windows it copies the statistics as an image for Discord. German text.
+# Statistics: a "Statistik" button in the own profile's title bar opens a large panel with the tabs Sitzung
+# (session), Heute (today) and Woche (week): battles by enemy group, loot, reputation, chests, time played, own
+# ships lost and event places, from what the game receives anyway, without asking the server. A day book per game
+# day is kept in community_patch_session_history.toml (14 days); on Windows the open tab can be copied as an image
+# for Discord. German text.
 session_stats = true
+
+# The local hour the statistics' game day starts at, 0 to 23; a week starts on Monday at that hour.
+battle_stats_reset_hour = 5
 
 # A button next to the refinery's bulk refine button that refines every refinery tab in turn: per tab one purchase of
 # the selected bundles that are ready, as the tab's own button would send, waiting for the game's answer before the

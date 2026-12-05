@@ -3,18 +3,24 @@
 // The session statistics' logic (Sitzungsstatistik), without touching the game so it can be tested: the enemy group
 // of a battle from the enemy hull's internal name, the resources gained and spent since the session's first full
 // resource list, German names for the resources, the events' tags and the change of rank and points since first
-// seen, and the German number and time texts. Only the current session; nothing is kept in a file.
+// seen, and the German number and time texts. The day book keeps per game day what the sessions saw, for the tabs
+// "Heute" and "Woche", in its own file.
 
 #include "features/battle_stats.h"
 
+#include <toml++/toml.h>
+
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstdint>
+#include <deque>
 #include <format>
 #include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -40,6 +46,10 @@ inline constexpr size_t kGroups = 9;
 inline constexpr std::array<std::string_view, kGroups> kGroupNames{
     "Spiegeluniversum", "Polaron-Prototypen", "Gruppierungsfeinde", "Augmente (Khan)",          "Borg",
     "Schwarm",          "Sonstige Feinde",    "Spieler (PvP)",      "Armadas & Stationen",
+};
+// Short names for the week chart's legend.
+inline constexpr std::array<std::string_view, kGroups> kGroupShort{
+    "Spiegel", "Polaron", "Gruppierung", "Augmente", "Borg", "Schwarm", "Feinde", "PvP", "Armadas",
 };
 // The letters on a group's generic symbol.
 inline constexpr std::array<std::string_view, kGroups> kGroupMarks{
@@ -97,6 +107,47 @@ struct Tally {
     ++battles;
     ++(won ? wins : losses);
   }
+
+  Tally& operator+=(const Tally& other)
+  {
+    battles += other.battles;
+    wins += other.wins;
+    losses += other.losses;
+    return *this;
+  }
+};
+
+// Battles by group and by kind, with the total and how many had a reward.
+struct Counts {
+  std::array<Tally, kGroups>              groups{};
+  std::array<Tally, battle_stats::kKinds> kinds{};
+  Tally                                   total;
+  int32_t                                 rewarded = 0;
+
+  const Tally& operator[](Group group) const
+  { return groups[static_cast<size_t>(group)]; }
+  const Tally& operator[](battle_stats::Kind kind) const
+  { return kinds[static_cast<size_t>(kind)]; }
+
+  // Battles known only by their kind: days counted before the day book had the groups.
+  int32_t Ungrouped() const
+  {
+    int32_t grouped = 0;
+    for (const auto& tally : groups)
+      grouped += tally.battles;
+    return std::max(0, total.battles - grouped);
+  }
+
+  Counts& operator+=(const Counts& other)
+  {
+    for (size_t i = 0; i < kGroups; ++i)
+      groups[i] += other.groups[i];
+    for (size_t i = 0; i < battle_stats::kKinds; ++i)
+      kinds[i] += other.kinds[i];
+    total += other.total;
+    rewarded += other.rewarded;
+    return *this;
+  }
 };
 
 // The session's battles by group and kind, and per 5 minutes since the session's start.
@@ -111,10 +162,10 @@ public:
   {
     if (!seen_.insert(id).second || started < start_)
       return false;
-    groups_[static_cast<size_t>(group)].Add(won);
-    kinds_[static_cast<size_t>(kind)].Add(won);
-    total_.Add(won);
-    rewarded_ += reward;
+    counts_.groups[static_cast<size_t>(group)].Add(won);
+    counts_.kinds[static_cast<size_t>(kind)].Add(won);
+    counts_.total.Add(won);
+    counts_.rewarded += reward;
     ++buckets_[(started - start_) / kBucketSeconds];
     return true;
   }
@@ -124,13 +175,15 @@ public:
   bool Seen(int64_t id) const
   { return seen_.contains(id); }
   const Tally& operator[](Group group) const
-  { return groups_[static_cast<size_t>(group)]; }
+  { return counts_[group]; }
   const Tally& operator[](battle_stats::Kind kind) const
-  { return kinds_[static_cast<size_t>(kind)]; }
+  { return counts_[kind]; }
   const Tally& Total() const
-  { return total_; }
+  { return counts_.total; }
   int32_t Rewarded() const
-  { return rewarded_; }
+  { return counts_.rewarded; }
+  const Counts& Tallies() const
+  { return counts_; }
   // Battles per 5 minutes, by the bucket's index since the start.
   const std::map<int64_t, int32_t>& Buckets() const
   { return buckets_; }
@@ -138,10 +191,7 @@ public:
 private:
   int64_t                                   start_ = 0;
   std::unordered_set<int64_t>               seen_;
-  std::array<Tally, kGroups>                groups_{};
-  std::array<Tally, battle_stats::kKinds>   kinds_{};
-  Tally                                     total_;
-  int32_t                                   rewarded_ = 0;
+  Counts                                    counts_;
   std::map<int64_t, int32_t>                buckets_;
 };
 
@@ -517,6 +567,20 @@ inline std::string Clock(int64_t local)
   return std::format("{:02}:{:02}", in_day / 3600, in_day % 3600 / 60);
 }
 
+// "Sa" for a day counted from 1970-01-01, which was a Thursday.
+inline std::string_view Weekday(int64_t day)
+{
+  constexpr std::array<std::string_view, 7> kNames{"Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"};
+  return kNames[static_cast<size_t>(((day + 3) % 7 + 7) % 7)];
+}
+
+// "Sa 05.12." for a day counted from 1970-01-01.
+inline std::string DayLabel(int64_t day)
+{
+  const auto date = battle_stats::CivilFromDays(day);
+  return std::format("{} {:02}.{:02}.", Weekday(day), date.day, date.month);
+}
+
 // --- Events ---
 
 enum class Scope : int32_t {
@@ -538,6 +602,8 @@ struct Event {
   int64_t score       = 0;
   int64_t remaining   = 0;
   int64_t next_reward = 0;
+  // The event's art name ("Eliminator"), for the game's generic picture "Event_Eliminator".
+  std::string asset;
 };
 
 inline std::string_view ScopeWord(Scope scope)
@@ -658,4 +724,364 @@ inline Best BestRank(const std::vector<Event>& events)
   }
   return best;
 }
+
+// --- The day book ---
+
+// One session's part of a game day, for the day's table of sessions. Times are local seconds.
+struct SessionPart {
+  int64_t start      = 0;
+  int64_t end        = 0;
+  int32_t battles    = 0;
+  int32_t losses     = 0;
+  int32_t chests     = 0;
+  int64_t reputation = 0;
+};
+
+// What the day book keeps of one game day: the battles by group and kind (days taken over from the battle statistics
+// know only the kinds), the own ships lost, what came in and went out by resource id, the chests, the time played, the
+// battles and the reputation per hour since the day's start, and the sessions by their start (Unix seconds).
+struct Day {
+  int64_t                         seconds = 0;
+  Counts                          counts;
+  std::map<std::string, int32_t>  lost;
+  std::map<int64_t, int64_t>      gained;
+  std::map<int64_t, int64_t>      spent;
+  int32_t                         chests = 0;
+  std::array<int32_t, 24>         hours{};
+  std::array<int64_t, 24>         reputation{};
+  std::map<int64_t, SessionPart>  sessions;
+
+  // Played in, with resources: not a day taken over from the battle statistics.
+  bool Detailed() const
+  { return seconds > 0 || !gained.empty() || !spent.empty() || chests > 0; }
+
+  // The net reputation of the three factions.
+  int64_t Reputation() const
+  {
+    int64_t net = 0;
+    for (const auto& faction : kFactions) {
+      if (const auto found = gained.find(faction.reputation); found != gained.end())
+        net += found->second;
+      if (const auto found = spent.find(faction.reputation); found != spent.end())
+        net -= found->second;
+    }
+    return net;
+  }
+
+  int32_t Lost() const
+  {
+    int32_t count = 0;
+    for (const auto& [name, times] : lost)
+      count += times;
+    return count;
+  }
+
+  // Sums another day in; the sessions are kept by their start, so a session over two days counts on both.
+  Day& operator+=(const Day& other)
+  {
+    seconds += other.seconds;
+    counts += other.counts;
+    for (const auto& [name, count] : other.lost)
+      lost[name] += count;
+    for (const auto& [id, amount] : other.gained)
+      gained[id] += amount;
+    for (const auto& [id, amount] : other.spent)
+      spent[id] += amount;
+    chests += other.chests;
+    for (size_t i = 0; i < 24; ++i) {
+      hours[i] += other.hours[i];
+      reputation[i] += other.reputation[i];
+    }
+    for (const auto& [start, part] : other.sessions)
+      sessions.try_emplace(start, part);
+    return *this;
+  }
+};
+
+// The game days the sessions saw, kept for kKeptDays, and the ids of the last battles counted, so a battle the game
+// lists again (also after a restart) is not counted twice. The game day starts at `reset` local time.
+class Book
+{
+public:
+  static constexpr size_t  kRemembered = 2000;
+  static constexpr int64_t kKeptDays   = 14;
+
+  // The local seconds a game day starts at.
+  static int64_t DayStart(int64_t day, int32_t reset)
+  { return day * 86400 + int64_t{reset} * 3600; }
+
+  // The hour since the game day's start, 0 to 23.
+  static size_t Hour(int64_t local, int32_t reset)
+  {
+    const auto day = battle_stats::GameDay(local, reset);
+    return static_cast<size_t>(std::clamp<int64_t>((local - DayStart(day, reset)) / 3600, 0, 23));
+  }
+
+  bool Seen(int64_t id) const
+  { return seen_.contains(id); }
+
+  // Counts a battle once by its id on the game day and hour it started (local seconds); `session` is the start of the
+  // session it was fought in (Unix seconds), 0 for a battle between sessions. False when it was counted before.
+  bool AddBattle(int64_t id, int64_t local, int32_t reset, Group group, battle_stats::Kind kind, bool won, bool reward,
+                 const std::vector<std::string>& lost, int64_t session)
+  {
+    if (!Remember(id))
+      return false;
+    auto& day = days_[battle_stats::GameDay(local, reset)];
+    day.counts.groups[static_cast<size_t>(group)].Add(won);
+    day.counts.kinds[static_cast<size_t>(kind)].Add(won);
+    day.counts.total.Add(won);
+    day.counts.rewarded += reward;
+    ++day.hours[Hour(local, reset)];
+    for (const auto& name : lost)
+      ++day.lost[name.empty() ? std::string("Unbekanntes Schiff") : name];
+    if (session != 0) {
+      auto& part = Part(day, session, local);
+      ++part.battles;
+      part.losses += !won;
+    }
+    return true;
+  }
+
+  // The time played from `from` to `to` (local seconds) in the session that started at `session`, split at the
+  // game days' starts.
+  void Played(int64_t session, int64_t from, int64_t to, int32_t reset)
+  {
+    while (from < to) {
+      const auto day   = battle_stats::GameDay(from, reset);
+      const auto until = std::min(to, DayStart(day + 1, reset));
+      auto&      entry = days_[day];
+      entry.seconds += until - from;
+      auto& part = Part(entry, session, from);
+      part.end   = std::max(part.end, until);
+      from       = until;
+    }
+  }
+
+  // What came in and went out by resource id, the chests and the net reputation since the last call, on the game day
+  // and hour of `local`.
+  void Moved(int64_t session, int64_t local, int32_t reset, const std::map<int64_t, int64_t>& gained,
+             const std::map<int64_t, int64_t>& spent, int32_t chests, int64_t reputation)
+  {
+    auto& day = days_[battle_stats::GameDay(local, reset)];
+    for (const auto& [id, amount] : gained)
+      day.gained[id] += amount;
+    for (const auto& [id, amount] : spent)
+      day.spent[id] += amount;
+    day.chests += chests;
+    day.reputation[Hour(local, reset)] += reputation;
+    if (session != 0) {
+      auto& part = Part(day, session, local);
+      part.chests += chests;
+      part.reputation += reputation;
+    }
+  }
+
+  // Drops the days before the last kKeptDays up to `today`.
+  void Prune(int64_t today)
+  { std::erase_if(days_, [&](const auto& entry) { return entry.first <= today - kKeptDays; }); }
+
+  // The day, or an empty one.
+  Day Of(int64_t day) const
+  {
+    const auto found = days_.find(day);
+    return found != days_.end() ? found->second : Day{};
+  }
+
+  // The days from `first` to `last`, both included, summed.
+  Day Sum(int64_t first, int64_t last) const
+  {
+    Day sum;
+    for (auto it = days_.lower_bound(first); it != days_.end() && it->first <= last; ++it)
+      sum += it->second;
+    return sum;
+  }
+
+  const std::map<int64_t, Day>& Days() const
+  { return days_; }
+
+  // Takes over the battle statistics' file: its days the book does not have, which know only the battles by kind and
+  // the ships lost, and the ids of the battles it counted.
+  void Import(const toml::table& root)
+  {
+    const auto store = battle_stats::Store::FromToml(root);
+    for (const auto& [index, totals] : store.Days()) {
+      if (days_.contains(index))
+        continue;
+      auto& day = days_[index];
+      for (size_t i = 0; i < battle_stats::kKinds; ++i) {
+        const auto& tally   = totals.kinds[i];
+        day.counts.kinds[i] = {tally.battles, tally.wins, tally.losses};
+        day.counts.total += day.counts.kinds[i];
+      }
+      day.lost = totals.lost;
+    }
+    if (const auto* ids = root["recent"].as_array())
+      for (const auto& node : *ids)
+        if (const auto id = node.value<int64_t>())
+          Remember(*id);
+  }
+
+  toml::table ToToml() const
+  {
+    const auto tallies = [](const auto& list) {
+      toml::array array;
+      for (const auto& tally : list)
+        array.push_back(toml::array{tally.battles, tally.wins, tally.losses});
+      return array;
+    };
+    const auto amounts = [](const std::map<int64_t, int64_t>& map) {
+      toml::table table;
+      for (const auto& [id, amount] : map)
+        if (amount != 0)
+          table.insert(std::to_string(id), amount);
+      return table;
+    };
+    toml::table root;
+    root.insert("version", 1);
+    toml::array ids;
+    for (const auto id : recent_)
+      ids.push_back(id);
+    root.insert("recent", std::move(ids));
+    toml::table days;
+    for (const auto& [index, day] : days_) {
+      toml::table entry;
+      entry.insert("seconds", day.seconds);
+      entry.insert("chests", day.chests);
+      entry.insert("rewarded", day.counts.rewarded);
+      entry.insert("groups", tallies(day.counts.groups));
+      entry.insert("kinds", tallies(day.counts.kinds));
+      toml::array hours, reputation;
+      for (size_t i = 0; i < 24; ++i) {
+        hours.push_back(day.hours[i]);
+        reputation.push_back(day.reputation[i]);
+      }
+      entry.insert("hours", std::move(hours));
+      entry.insert("reputation", std::move(reputation));
+      toml::table lost;
+      for (const auto& [name, count] : day.lost)
+        lost.insert(name, count);
+      entry.insert("lost", std::move(lost));
+      entry.insert("gained", amounts(day.gained));
+      entry.insert("spent", amounts(day.spent));
+      toml::array sessions;
+      for (const auto& [start, part] : day.sessions) {
+        toml::table row;
+        row.insert("session", start);
+        row.insert("start", part.start);
+        row.insert("end", part.end);
+        row.insert("battles", part.battles);
+        row.insert("losses", part.losses);
+        row.insert("chests", part.chests);
+        row.insert("reputation", part.reputation);
+        sessions.push_back(std::move(row));
+      }
+      entry.insert("sessions", std::move(sessions));
+      days.insert(battle_stats::DayKey(index), std::move(entry));
+    }
+    root.insert("days", std::move(days));
+    return root;
+  }
+
+  // Reads what ToToml wrote; what does not fit is left out.
+  static Book FromToml(const toml::table& root)
+  {
+    const auto read_tallies = [](const toml::node_view<const toml::node>& node, auto& list) {
+      const auto* array = node.as_array();
+      for (size_t i = 0; array && i < array->size() && i < list.size(); ++i)
+        if (const auto* values = array->get(i)->as_array(); values && values->size() == 3)
+          list[i] = {values->get(0)->value_or(0), values->get(1)->value_or(0), values->get(2)->value_or(0)};
+    };
+    const auto read_amounts = [](const toml::node_view<const toml::node>& node, std::map<int64_t, int64_t>& map) {
+      if (const auto* table = node.as_table())
+        for (const auto& [key, value] : *table) {
+          int64_t    id     = 0;
+          const auto text   = key.str();
+          const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id);
+          if (parsed.ec == std::errc() && parsed.ptr == text.data() + text.size())
+            if (const auto amount = value.value<int64_t>(); amount && *amount != 0)
+              map[id] = *amount;
+        }
+    };
+    Book book;
+    if (const auto* ids = root["recent"].as_array())
+      for (const auto& node : *ids)
+        if (const auto id = node.value<int64_t>())
+          book.Remember(*id);
+    if (const auto* days = root["days"].as_table())
+      for (const auto& [key, node] : *days) {
+        const auto index = battle_stats::DayFromKey(key.str());
+        if (!index || !node.is_table())
+          continue;
+        const toml::node_view<const toml::node> entry(node);
+        auto&                                   day = book.days_[*index];
+        day.seconds                                 = entry["seconds"].value_or(int64_t{0});
+        day.chests                                  = entry["chests"].value_or(0);
+        day.counts.rewarded                         = entry["rewarded"].value_or(0);
+        read_tallies(entry["groups"], day.counts.groups);
+        read_tallies(entry["kinds"], day.counts.kinds);
+        for (const auto& tally : day.counts.kinds)
+          day.counts.total += tally;
+        const auto* hours      = entry["hours"].as_array();
+        const auto* reputation = entry["reputation"].as_array();
+        for (size_t i = 0; i < 24; ++i) {
+          if (hours && i < hours->size())
+            day.hours[i] = hours->get(i)->value_or(0);
+          if (reputation && i < reputation->size())
+            day.reputation[i] = reputation->get(i)->value_or(int64_t{0});
+        }
+        if (const auto* lost = entry["lost"].as_table())
+          for (const auto& [name, count] : *lost)
+            if (const auto value = count.value<int32_t>(); value && *value > 0)
+              day.lost[std::string(name.str())] = *value;
+        read_amounts(entry["gained"], day.gained);
+        read_amounts(entry["spent"], day.spent);
+        if (const auto* sessions = entry["sessions"].as_array())
+          for (const auto& row_node : *sessions) {
+            const auto* row = row_node.as_table();
+            if (!row)
+              continue;
+            const toml::node_view<const toml::node> row_view(row_node);
+            const auto start = row_view["session"].value_or(int64_t{0});
+            if (start == 0)
+              continue;
+            auto& part      = day.sessions[start];
+            part.start      = row_view["start"].value_or(int64_t{0});
+            part.end        = row_view["end"].value_or(int64_t{0});
+            part.battles    = row_view["battles"].value_or(0);
+            part.losses     = row_view["losses"].value_or(0);
+            part.chests     = row_view["chests"].value_or(0);
+            part.reputation = row_view["reputation"].value_or(int64_t{0});
+          }
+      }
+    return book;
+  }
+
+private:
+  bool Remember(int64_t id)
+  {
+    if (!seen_.insert(id).second)
+      return false;
+    recent_.push_back(id);
+    while (recent_.size() > kRemembered) {
+      seen_.erase(recent_.front());
+      recent_.pop_front();
+    }
+    return true;
+  }
+
+  // The day's part of the session, begun at `local` when it is new.
+  static SessionPart& Part(Day& day, int64_t session, int64_t local)
+  {
+    auto& part = day.sessions[session];
+    if (part.start == 0 || local < part.start)
+      part.start = local;
+    part.end = std::max(part.end, local);
+    return part;
+  }
+
+  std::map<int64_t, Day>      days_;
+  std::deque<int64_t>         recent_;
+  std::unordered_set<int64_t> seen_;
+};
 } // namespace session_stats

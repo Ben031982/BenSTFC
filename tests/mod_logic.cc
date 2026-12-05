@@ -1759,10 +1759,10 @@ void BattleStats()
 
   toml::table effective;
   const auto  defaults = Config::Parse(toml::table{}, effective, false);
-  Check(defaults->ui.battle_stats && defaults->ui.battle_stats_reset_hour == 5, "on by default, day from 05:00");
+  Check(defaults->ui.battle_stats_reset_hour == 5, "the statistics' day from 05:00 by default");
   const auto set =
       Config::Parse(toml::parse("[ngo]\nbattle_stats = false\nbattle_stats_reset_hour = 7"), effective, false);
-  Check(!set->ui.battle_stats && set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats and its reset hour");
+  Check(set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats_reset_hour; the old battle_stats key is ignored");
 }
 
 // [ngo] session_stats: enemy groups, the resource ledger, German resource names, event tags and the texts.
@@ -1858,6 +1858,61 @@ void SessionStats()
         "running events: solo, alliance, server, the one ending soonest first");
   const auto best = BestRank(running);
   Check(best.rank == 1 && best.count == 1, "the best place");
+
+  // The day book: game days from 05:00, sessions by their start (Unix seconds), times in local seconds.
+  const int64_t dec5 = battle_stats::DaysFromCivil(2026, 12, 5);
+  Check(Weekday(dec5) == "Sa" && Weekday(dec5 + 2) == "Mo" && DayLabel(dec5) == "Sa 05.12.", "weekday and label");
+  const int64_t session = 1'800'000'000;
+  const int64_t noon    = dec5 * 86400 + 12 * 3600;
+  Book          book;
+  Check(book.AddBattle(10, noon, 5, Group::kMirror, Kind::kHostile, true, true, {}, session), "a battle in the book");
+  Check(!book.AddBattle(10, noon, 5, Group::kMirror, Kind::kHostile, true, true, {}, session), "once by its id");
+  book.AddBattle(11, noon + 60, 5, Group::kPlayer, Kind::kPlayer, false, false, {"U.S.S. Dauntless"}, session);
+  book.AddBattle(12, dec5 * 86400 + 3 * 3600, 5, Group::kBorg, Kind::kHostile, true, false, {}, 0);
+  const auto day = book.Of(dec5);
+  Check(day.counts.total.battles == 2 && day.counts[Group::kMirror].battles == 1 && day.counts.rewarded == 1
+            && day.Lost() == 1 && day.hours[7] == 2,
+        "the day's battles by group, the ships lost and the hour since 05:00");
+  Check(day.sessions.at(session).battles == 2 && day.sessions.at(session).losses == 1, "the session's battles");
+  Check(book.Of(dec5 - 1).counts[Group::kBorg].battles == 1 && book.Of(dec5 - 1).hours[22] == 1
+            && book.Of(dec5 - 1).sessions.empty(),
+        "03:00 counts to the day before, a battle between sessions to no session");
+  book.Played(session, dec5 * 86400 + 4 * 3600, dec5 * 86400 + 6 * 3600, 5);
+  Check(book.Of(dec5 - 1).seconds == 3600 && book.Of(dec5).seconds == 3600
+            && book.Of(dec5).sessions.at(session).start == dec5 * 86400 + 5 * 3600
+            && book.Of(dec5).sessions.at(session).end == noon + 60,
+        "the time played split at 05:00");
+  book.Moved(session, noon, 5, {{1, 100}, {kFactions[0].reputation, 500}}, {{kFactions[1].reputation, 200}}, 3, 300);
+  Check(book.Of(dec5).Reputation() == 300 && book.Of(dec5).chests == 3 && book.Of(dec5).reputation[7] == 300
+            && book.Of(dec5).sessions.at(session).chests == 3 && book.Of(dec5).Detailed(),
+        "resources, chests and reputation");
+  const auto sum = book.Sum(dec5 - 1, dec5);
+  Check(sum.counts.total.battles == 3 && sum.seconds == 7200 && sum.sessions.size() == 1, "days summed");
+  Check(sum.counts.Ungrouped() == 0, "the book's own days know their groups");
+
+  battle_stats::Store old;
+  old.Add({.id = 20, .kind = Kind::kHostile, .won = true}, dec5 - 3);
+  old.Add({.id = 21, .kind = Kind::kRaid, .won = false, .lost = {"Kirk"}}, dec5 - 3);
+  old.Add({.id = 22, .kind = Kind::kHostile, .won = true}, dec5);
+  std::ostringstream old_text;
+  old_text << old.ToToml();
+  book.Import(toml::parse(old_text.str()));
+  const auto taken = book.Of(dec5 - 3);
+  Check(taken.counts.total.battles == 2 && taken.counts.Ungrouped() == 2 && taken.lost.at("Kirk") == 1
+            && !taken.Detailed(),
+        "the battle statistics' days taken over, by kind only");
+  Check(book.Of(dec5).counts.total.battles == 2 && book.Seen(22), "a day the book has stays, the ids come along");
+
+  std::ostringstream book_text;
+  book_text << book.ToToml();
+  auto back = Book::FromToml(toml::parse(book_text.str()));
+  Check(back.Seen(10) && back.Of(dec5).sessions.at(session).battles == 2 && back.Of(dec5).Reputation() == 300
+            && back.Of(dec5).hours[7] == 2 && back.Of(dec5).lost.at("U.S.S. Dauntless") == 1
+            && back.Of(dec5).counts[Group::kPlayer].losses == 1 && back.Of(dec5 - 3).counts.Ungrouped() == 2
+            && back.Of(dec5 - 1).seconds == 3600,
+        "the day book's file keeps everything");
+  back.Prune(dec5 + 12);
+  Check(!back.Days().contains(dec5 - 3) && back.Days().contains(dec5 - 1), "the book keeps 14 days");
 
   toml::table effective;
   Check(Config::Parse(toml::table{}, effective, false)->ui.session_stats, "on by default");

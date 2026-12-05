@@ -190,9 +190,7 @@ constexpr const Feature* kFeatures[] = {
     &kJobNotifications,
     // game_defenses.cc
     &kGameDefenses,
-    // battle_stats.cc
-    &kBattleStats,
-    // session_stats.cc (after battle_stats.cc: its button goes left of the battle statistics' button)
+    // session_stats.cc
     &kSessionStats,
     // battle_stats_probe.cc (temporary read test)
     &kBattleStatsProbe,

@@ -414,11 +414,10 @@ public:
     int32_t announcement_max_days = 7;
     // A summary of an opened battle report next to it.
     bool battle_summary = true;
-    // Daily totals of every battle, kept in their own file, behind a button in the own profile. A game day starts at
-    // this local hour, a week on Monday at that hour.
-    bool    battle_stats            = true;
+    // The statistics' game day starts at this local hour, a week on Monday at that hour.
     int32_t battle_stats_reset_hour = 5;
-    // The current session's battles, loot, reputation and events, behind a button in the own profile.
+    // The statistics of the current session, today and this week (battles, loot, reputation, events), with a day
+    // book in its own file, behind a button in the own profile.
     bool session_stats = true;
     // A button in the refinery that refines every tab's selected, ready bundles in turn.
     bool refinery_all = true;

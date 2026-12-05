@@ -12,12 +12,12 @@
 //     enemy ship with name and hull type, and whether there was a reward; at start how many by enemy hull type;
 //   - the events, every 2 minutes from the TournamentManager, when something changed apart from times: category,
 //     name, the player's rank and points, solo or alliance, metadata, and the event's timers with their due times;
-// Round 5 (05.12.), for the session statistics' event titles and pictures, read only from what the game shows:
-//   - while the event screen is open, every 5 s: each event card and the detail view with their texts (title,
-//     subtitle, ...), the event id behind them, what their pictures show (sprite or texture name, the image
-//     downloader's path) and the simple fields of their locale object; each distinct line once, at most 80;
-//   - 5 and 30 seconds after the event screen opened, the names of all loaded sprites and textures that look like
-//     events or factions, with counts; at most 4 scans. No localisation lookups, no pictures requested.
+// Round 6 (05.12.), for the statistics' event titles and pictures, read only from what the game shows:
+//   - while the event screen is open, every 5 s: each event card and the detail view with the event id behind them,
+//     the texts of all TMP texts below them by object name, and what their downloaded picture shows; once per view
+//     and event, at most 80;
+//   - 3 minutes after the start and 5 seconds after the event screen first opened, the names of all loaded sprites
+//     and textures that look like events or factions, with counts. No localisation lookups, no pictures requested.
 // The specs come from the SpecService that the battle headers hold. The event lookups start 90 s after the game
 // does, when the TournamentManager no longer throws. Remove before Release 2.
 
@@ -613,7 +613,7 @@ void SessionProbeBattles()
   }
 }
 
-// --- Round 5: the event screen ---
+// --- Round 6: the event screen ---
 
 // The value of the property `name` (get_<name>) as text, from the object's own class; empty when there is none.
 std::string SessionProbeGetterText(il2cpp::Object* object, std::string_view name)
@@ -664,21 +664,6 @@ std::string SessionProbeFieldValue(il2cpp::Object* object, const FieldInfo* fiel
   if (size < 8 && (value >> (size * 8 - 1)) & 1)
     value |= ~((int64_t{1} << (size * 8)) - 1);
   return std::to_string(value);
-}
-
-// "name value, ..." for the simple instance fields of the object and its parents, read from memory only.
-std::string SessionProbeFields(il2cpp::Object* object)
-{
-  if (!object)
-    return "null";
-  std::string line = il2cpp::ClassName(object->klass) + ":";
-  for (auto* base = object->klass; base; base = il2cpp_class_get_parent(base)) {
-    void* iter = nullptr;
-    while (auto* field = il2cpp_class_get_fields(base, &iter))
-      if (const auto value = SessionProbeFieldValue(object, field); !value.empty())
-        line += std::string(" ") + field->name + " " + value + ",";
-  }
-  return line;
 }
 
 // The object a reference field holds, read from memory; null for value types, statics and empty fields.
@@ -752,7 +737,6 @@ struct SessionProbeDetail : il2cpp::Object {
 
 constexpr auto   kSessionProbeScreenPeriod = std::chrono::seconds(5);
 constexpr size_t kSessionProbeScreenLog    = 80;
-constexpr int    kSessionProbeSpriteScans  = 4;
 constexpr size_t kSessionProbeSpriteNames  = 400;
 // Parts of sprite and texture names that may belong to events or factions, lower case.
 constexpr const char* kSessionProbeSpriteParts[] = {"event",     "tournament", "faction",  "largeimage", "basicicon",
@@ -764,10 +748,8 @@ SessionProbeClock::time_point session_probe_screen_seen{};
 SessionProbeClock::time_point session_probe_screen_opened{};
 auto&                         session_probe_screen_lines = *new std::set<std::string>;
 auto&                         session_probe_sprite_names = *new std::set<std::string>;
-SessionProbeClock::time_point session_probe_sprite_opening{};
-SessionProbeClock::time_point session_probe_sprite_last{};
-int                           session_probe_sprite_phase = 2;
-int                           session_probe_sprite_scans = 0;
+int                           session_probe_sprite_scans  = 0;
+bool                          session_probe_sprite_screen = false;
 
 // The active loaded instances of T, when T is a Unity object; the first call logs whether it is.
 template <typename T> std::vector<il2cpp::Object*> SessionProbeLoaded()
@@ -776,7 +758,7 @@ template <typename T> std::vector<il2cpp::Object*> SessionProbeLoaded()
     auto*      klass  = T::Class::Raw();
     auto*      object = unity::UnityObject::Class::Raw();
     const bool is     = klass && object && il2cpp_class_is_assignable_from(object, klass);
-    spdlog::info("[SessionProbe] round 5: {} {}", klass ? il2cpp::ClassName(klass) : std::string("missing class"),
+    spdlog::info("[SessionProbe] round 6: {} {}", klass ? il2cpp::ClassName(klass) : std::string("missing class"),
                  is ? "is a Unity object" : "is no Unity object, not looked for");
     return is;
   }();
@@ -788,27 +770,46 @@ template <typename T> std::vector<il2cpp::Object*> SessionProbeLoaded()
   return found;
 }
 
-// One event card or detail view: its texts, the event behind it, its pictures and its locale object. Each distinct
-// line is logged once.
+// The texts of all TMP texts below a view, active or not: "object name \"text\"" each, empty texts left out.
+std::string SessionProbeChildTexts(il2cpp::Object* view)
+{
+  auto* object = view ? static_cast<unity::Component*>(view)->gameObject() : nullptr;
+  auto* labels = object ? object->GetComponentsInChildren<unity::TMP_Text>(true) : nullptr;
+  std::string line;
+  for (size_t index = 0; labels && index < labels->size(); ++index) {
+    auto* label = (*labels)[index];
+    auto* owner = label ? static_cast<unity::Component*>(label)->gameObject() : nullptr;
+    if (!owner)
+      continue;
+    const auto shown = label->text();
+    if (!shown.empty())
+      line += "\n    " + owner->Name() + " \"" + shown + "\"";
+  }
+  return line.empty() ? std::string(" none") : line;
+}
+
+// One event card or detail view: the event behind it, the texts below it and its pictures. Logged once per view kind
+// and event, once it has texts (the timers in them change all the time).
 void SessionProbeScreenLine(std::string_view what, il2cpp::Object* view, std::string_view context_type,
-                            const char* event_field, std::initializer_list<const char*> texts,
-                            std::initializer_list<const char*> pictures)
+                            const char* event_field, std::initializer_list<const char*> pictures)
 {
   if (session_probe_screen_lines.size() >= kSessionProbeScreenLog)
     return;
-  auto*       context = SessionProbeRefOfType(view, context_type);
-  auto*       event   = SessionProbeRef(context, event_field);
-  std::string line    = std::string(what) + ": event " + SessionProbeGetterText(event, "EventId") + ", rank event "
-                     + SessionProbeGetterText(event, "IsRankProgression") + "\n  context " + SessionProbeFields(context)
-                     + "\n  texts:";
-  for (const char* name : texts)
-    line += std::string(" ") + name + " " + SessionProbeGetterText(SessionProbeRef(view, name), "text") + ";";
-  line += "\n  pictures:";
+  auto*      context = SessionProbeRefOfType(view, context_type);
+  auto*      event   = SessionProbeRef(context, event_field);
+  const auto id      = SessionProbeGetterText(event, "EventId");
+  const auto key     = std::string(what) + " " + id;
+  if (session_probe_screen_lines.contains(key))
+    return;
+  const auto texts = SessionProbeChildTexts(view);
+  if (texts == " none")
+    return;
+  session_probe_screen_lines.insert(key);
+  std::string line = std::string(what) + ": event " + id + ", rank event "
+                     + SessionProbeGetterText(event, "IsRankProgression") + "\n  texts:" + texts + "\n  pictures:";
   for (const char* name : pictures)
     line += std::string(" ") + name + ": " + SessionProbePicture(SessionProbeRef(view, name)) + ";";
-  line += "\n  locale " + SessionProbeFields(SessionProbeRef(view, "_tournamentLocale"));
-  if (session_probe_screen_lines.insert(line).second)
-    spdlog::info("[SessionProbe] round 5: {}", line);
+  spdlog::info("[SessionProbe] round 6: {}", line);
 }
 
 // The event screen's cards and detail view while it is open, read from what the game shows.
@@ -820,18 +821,16 @@ void SessionProbeEventScreen(SessionProbeClock::time_point now)
     return;
   if (now - session_probe_screen_seen > std::chrono::seconds(30)) {
     session_probe_screen_opened = now;
-    spdlog::info("[SessionProbe] round 5: event screen open, {} cards, {} detail views", cards.size(),
+    spdlog::info("[SessionProbe] round 6: event screen open, {} cards, {} detail views", cards.size(),
                  details.size());
   }
   session_probe_screen_seen = now;
   for (auto* card : cards)
     SessionProbeScreenLine("card", card, "TournamentSelectionCarouselWidgetContext", "<Tournament>k__BackingField",
-                           {"_titleText", "_upperText", "_subtitleText", "_mainText", "_subText"},
-                           {"_iconImage", "_iconImageDownloader", "_battlePassEventPointsImage"});
+                           {"_iconImageDownloader"});
   for (auto* detail : details)
     SessionProbeScreenLine("detail", detail, "TournamentDetailSectionViewControllerContext", "Event",
-                           {"_eventTypeText", "_titleText", "_shortDescriptionText"},
-                           {"_iconImage", "_iconImageDownload"});
+                           {"_iconImageDownload"});
 }
 
 // Every loaded T by name: counts all and the unnamed, and adds the names that look like events or factions and were
@@ -861,34 +860,26 @@ void SessionProbeScanNames(std::string_view what, size_t& total, size_t& unnamed
   }
 }
 
-// The loaded sprites and textures 5 and 30 seconds after the event screen opened; a later opening scans again once
-// 10 minutes passed. At most 4 scans.
+// The loaded sprites and textures twice: 3 minutes after the game started (are the generic event pictures there
+// without the event screen?) and 5 seconds after the event screen first opened.
 void SessionProbeSpriteScans(SessionProbeClock::time_point now)
 {
-  if (session_probe_sprite_scans >= kSessionProbeSpriteScans)
+  const bool early  = session_probe_sprite_scans == 0 && now - session_probe_start >= std::chrono::minutes(3);
+  const bool screen = !session_probe_sprite_screen && session_probe_screen_opened != SessionProbeClock::time_point{}
+                      && now - session_probe_screen_opened >= std::chrono::seconds(5);
+  if (!early && !screen)
     return;
-  if (session_probe_screen_opened != session_probe_sprite_opening) {
-    session_probe_sprite_opening = session_probe_screen_opened;
-    if (session_probe_sprite_last == SessionProbeClock::time_point{}
-        || now - session_probe_sprite_last >= std::chrono::minutes(10))
-      session_probe_sprite_phase = 0;
-  }
-  if (session_probe_sprite_phase >= 2)
-    return;
-  const auto wait = session_probe_sprite_phase == 0 ? std::chrono::seconds(5) : std::chrono::seconds(30);
-  if (now - session_probe_sprite_opening < wait)
-    return;
-  ++session_probe_sprite_phase;
+  if (screen)
+    session_probe_sprite_screen = true;
   ++session_probe_sprite_scans;
-  session_probe_sprite_last = now;
   size_t      sprites = 0, sprites_unnamed = 0, textures = 0, textures_unnamed = 0;
   std::string found;
   SessionProbeScanNames<unity::Sprite>("sprite", sprites, sprites_unnamed, found);
   SessionProbeScanNames<unity::Texture2D>("texture", textures, textures_unnamed, found);
-  spdlog::info("[SessionProbe] round 5: scan {} of loaded pictures: {} sprites ({} unnamed), {} textures ({} "
+  spdlog::info("[SessionProbe] round 6: scan of loaded pictures {}: {} sprites ({} unnamed), {} textures ({} "
                "unnamed); new names that look like events or factions:{}",
-               session_probe_sprite_scans, sprites, sprites_unnamed, textures, textures_unnamed,
-               found.empty() ? " none" : found);
+               screen ? "after the event screen opened" : "3 min after start", sprites, sprites_unnamed, textures,
+               textures_unnamed, found.empty() ? " none" : found);
 }
 
 void SessionProbeFrame()

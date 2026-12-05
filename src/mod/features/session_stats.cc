@@ -1,22 +1,26 @@
-// [ngo] session_stats: the session statistics (Sitzungsstatistik) for the current session, from what the game receives
-// or keeps anyway, without asking the server for anything:
-//   - battles from the battle report headers the game keeps (the newest 300), counted once each from the game's start,
-//     split by enemy group from the enemy hull's internal name (mirror universe, polaron, faction hostiles,
-//     augments, Borg, Swarm), players, and armadas, raids and the own station together;
+// [ngo] session_stats: the statistics (Statistik) of the current session, today and this week, from what the game
+// receives or keeps anyway, without asking the server for anything:
+//   - battles from the battle report headers the game keeps (the newest 300), counted once each, split by enemy group
+//     from the enemy hull's internal name (mirror universe, polaron, faction hostiles, augments, Borg, Swarm),
+//     players, and armadas, raids and the own station together; own ships lost by name;
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
-//     player or the alliance has a place; milestone events report a meaningless place): place and points, and the
-//     change since first seen this session.
-// A "Sitzung" button in the own profile's title bar, left of the "Kampf-Statistik" button, opens a large panel; on
-// Windows its "Für Discord kopieren" button puts the panel, drawn the same way with GDI, on the clipboard as an image.
-// Generic symbols stand in for the game's pictures, and the resource and event names come from the internal names
-// while the game's German names are not found. German text.
+//     player or the alliance has a place): place and points, and the change since first seen this session; their
+//     pictures once the game's event screen showed them (the game's own downloaded picture, or its generic one).
+// A day book keeps per game day (from [ngo] battle_stats_reset_hour) the battles, losses, resources, chests, time
+// played and sessions in community_patch_session_history.toml for 14 days; on its first start it takes over the days
+// of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
+// sessions are counted from the game's list on the next start.
+// A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
+// "Woche"; on Windows its "Für Discord kopieren" button puts the open tab, drawn the same way with GDI, on the
+// clipboard as an image. German text.
 
 #include "config.h"
 #include "features/features.h"
 #include "features/session_stats.h"
+#include "file.h"
 
 #include "game/battle.h"
 #include "game/fleet.h"
@@ -40,13 +44,18 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <exception>
+#include <filesystem>
 #include <format>
+#include <fstream>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -72,6 +81,12 @@ constexpr auto kSessionStatsEventDelay   = std::chrono::seconds(90);
 constexpr auto kSessionStatsEventPeriod  = std::chrono::minutes(2);
 constexpr auto kSessionStatsLogPeriod    = std::chrono::minutes(10);
 constexpr auto kSessionStatsRebuild      = std::chrono::seconds(10);
+constexpr auto kSessionStatsFlushPeriod  = std::chrono::seconds(60);
+constexpr auto kSessionStatsSavePeriod   = std::chrono::minutes(2);
+constexpr auto kSessionStatsArtPeriod    = std::chrono::seconds(5);
+constexpr auto kSessionStatsSpritePeriod = std::chrono::minutes(2);
+constexpr std::string_view kSessionStatsBookFile   = "community_patch_session_history.toml";
+constexpr std::string_view kSessionStatsBattleFile = "community_patch_battle_stats.toml";
 constexpr size_t kSessionStatsUnmappedLog = 40;
 // EventCategories: Standard and Factionweeklyevents hold the running events with places.
 constexpr int64_t kSessionStatsCategories[] = {0, 28};
@@ -90,6 +105,17 @@ auto& session_stats_unmapped   = *new std::unordered_set<std::string>;
 // The reputation of the three factions together, at the last look in each 5-minute bucket.
 auto&       session_stats_reputation = *new std::map<int64_t, int64_t>;
 std::string session_stats_events_logged;
+
+// The day book, and what of the session it holds already.
+auto&                         session_stats_book        = *new session_stats::Book;
+bool                          session_stats_book_loaded = false;
+bool                          session_stats_book_dirty  = false;
+SessionStatsClock::time_point session_stats_flushed{};
+SessionStatsClock::time_point session_stats_saved{};
+int64_t                       session_stats_played_until = 0;
+auto&                         session_stats_booked_gained = *new std::unordered_map<int64_t, int64_t>;
+auto&                         session_stats_booked_spent  = *new std::unordered_map<int64_t, int64_t>;
+int32_t                       session_stats_booked_chests = 0;
 
 // Written by the server data hook, read by the frame.
 auto&   session_stats_mutex  = *new std::mutex;
@@ -115,7 +141,18 @@ SessionStatsClock::time_point session_stats_copied_until{};
 enum class SessionStatsAction : int32_t {
   kClose,
   kCopy,
+  kSession,
+  kToday,
+  kWeek,
 };
+
+// The open tab: the session, today, this week.
+enum class SessionStatsTab : int32_t {
+  kSession = 0,
+  kToday,
+  kWeek,
+};
+SessionStatsTab session_stats_tab = SessionStatsTab::kSession;
 struct SessionStatsControl {
   il2cpp::GcHandle   rect;
   SessionStatsAction action;
@@ -150,6 +187,12 @@ std::string SessionStatsDate(int64_t unix_seconds)
 
 std::string SessionStatsClockOf(int64_t unix_seconds)
 { return session_stats::Clock(SessionStatsLocal(unix_seconds)); }
+
+int32_t SessionStatsReset()
+{ return Config::Get().ui.battle_stats_reset_hour; }
+
+int64_t SessionStatsToday()
+{ return battle_stats::GameDay(SessionStatsLocal(SessionStatsNow()), SessionStatsReset()); }
 
 // --- Server data ---
 
@@ -235,34 +278,200 @@ std::pair<std::string, std::string> SessionStatsResourceName(int64_t id, SpecSer
 
 // --- Battles ---
 
+// The name of the own ship that flies `fleet_id`, as the fleet list shows it; empty when that fleet is not found.
+std::string SessionStatsShipName(int64_t fleet_id)
+{
+  auto* bar     = unity::Newest<FleetBarViewController>();
+  auto* context = bar ? bar->CanvasContext() : nullptr;
+  if (!context)
+    return {};
+  for (auto* fleet : il2cpp::Items(context->FleetData()))
+    if (fleet && fleet->Id() == fleet_id)
+      return fleet->DisplayName();
+  return {};
+}
+
+// The own ships destroyed in a battle, by name: a destroyed ship ends with 0 hull points; on the own station the
+// station is the player's side. The fleet bar may no longer list a destroyed ship's fleet; the hull names it then.
+std::vector<std::string> SessionStatsLost(BattleResultHeader* header, battle_stats::Kind kind)
+{
+  std::vector<std::string> lost;
+  auto* summary = kind != battle_stats::Kind::kStation ? header->playerFleetSummary() : nullptr;
+  if (!summary)
+    return lost;
+  const auto points = summary->FinalHullPoints();
+  if (points.empty() || !std::ranges::all_of(points, [](int64_t value) { return value <= 0; }))
+    return lost;
+  auto name = SessionStatsShipName(header->PlayerFleetId());
+  if (name.empty()) {
+    auto* specs = header->specService();
+    auto* hull  = specs ? specs->GetHull(header->PlayerShipHullId()) : nullptr;
+    auto* ids   = hull ? hull->idRefs() : nullptr;
+    name        = ids ? LocalizedShipName(ids->locaId()) : std::string();
+    spdlog::info("[SessionStats] fleet {} of battle {} is not in the fleet bar; named by its hull: \"{}\"",
+                 header->PlayerFleetId(), header->Id(), name);
+  }
+  lost.push_back(name);
+  return lost;
+}
+
+// New battles into the session and into the day book; battles before the session go into the day book only.
 void SessionStatsCountBattles()
 {
-  const auto headers = SessionStatsHeaders();
-  SpecService* specs = nullptr;
+  const auto   headers = SessionStatsHeaders();
+  const auto   reset   = SessionStatsReset();
+  SpecService* specs   = nullptr;
+  int32_t      booked  = 0;
   for (auto* header : headers) {
     const auto id = header->Id();
-    if (session_stats_battles.Seen(id))
+    const bool in_session = session_stats_battles.Seen(id);
+    const bool in_book    = session_stats_book.Seen(id);
+    if (in_session && in_book)
       continue;
     const auto started = header->StartTime().UnixSeconds().value_or(SessionStatsNow());
     const auto kind    = battle_stats::KindOf(static_cast<int32_t>(header->Type()), header->IsPlayerStarbase(),
                                               header->IsEnemyStarbase(), header->IsArmadaBattle(),
                                               header->IsPlayerVersusPlayer());
     std::string hull;
-    if (started >= session_stats_start && kind == battle_stats::Kind::kHostile) {
+    if (kind == battle_stats::Kind::kHostile) {
       if (!specs)
         specs = header->specService();
       auto* spec = specs ? specs->GetHull(header->EnemyShipHullId()) : nullptr;
       hull       = spec ? il2cpp::ToUtf8(spec->name()) : std::string();
-      if (!session_stats::HostileGroup(hull) && session_stats_unmapped.size() < kSessionStatsUnmappedLog
-          && session_stats_unmapped.insert(hull).second) {
+      if (started >= session_stats_start && !session_stats::HostileGroup(hull)
+          && session_stats_unmapped.size() < kSessionStatsUnmappedLog && session_stats_unmapped.insert(hull).second) {
         auto* ids = spec ? spec->idRefs() : nullptr;
         spdlog::info("[SessionStats] enemy hull without a group: {} \"{}\"", hull.empty() ? "(no spec)" : hull,
                      LocalizedShipName(ids ? ids->locaId() : 0));
       }
     }
-    session_stats_battles.Add(id, started, session_stats::GroupOf(kind, hull), kind, header->IsPlayerWinner(),
-                              header->Get<"HasReward", bool>());
+    const auto group  = session_stats::GroupOf(kind, hull);
+    const bool won    = header->IsPlayerWinner();
+    const bool reward = header->Get<"HasReward", bool>();
+    if (!in_session)
+      session_stats_battles.Add(id, started, group, kind, won, reward);
+    if (!in_book
+        && session_stats_book.AddBattle(id, SessionStatsLocal(started), reset, group, kind, won, reward,
+                                        SessionStatsLost(header, kind),
+                                        started >= session_stats_start ? session_stats_start : 0))
+      ++booked;
   }
+  if (booked == 0)
+    return;
+  session_stats_book_dirty = true;
+  static bool first = true;
+  if (first)
+    spdlog::info("[SessionStats] day book: counted {} battles from the game's list on start", booked);
+  first = false;
+}
+
+// --- The day book ---
+
+// Reads the day book, or takes over the battle statistics' file on the first start.
+void SessionStatsLoadBook()
+{
+  session_stats_book_loaded = true;
+  const auto read = [](std::string_view file) -> std::optional<toml::table> {
+    const auto      path = File::Path(file);
+    std::error_code error;
+    if (!std::filesystem::exists(path, error))
+      return std::nullopt;
+    try {
+      // The toml++ library is built without its char8_t overloads, so the UTF-8 path goes in as chars.
+      const auto name = path.u8string();
+      return toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
+    } catch (const std::exception& exception) {
+      spdlog::warn("[SessionStats] could not read {}: {}", file, exception.what());
+      return std::nullopt;
+    }
+  };
+  if (auto root = read(kSessionStatsBookFile)) {
+    session_stats_book = session_stats::Book::FromToml(*root);
+    spdlog::info("[SessionStats] day book: read {} days from {}", session_stats_book.Days().size(),
+                 kSessionStatsBookFile);
+    return;
+  }
+  if (auto root = read(kSessionStatsBattleFile)) {
+    session_stats_book.Import(*root);
+    session_stats_book_dirty = true;
+    spdlog::info("[SessionStats] day book: took over {} days from {}", session_stats_book.Days().size(),
+                 kSessionStatsBattleFile);
+  }
+}
+
+void SessionStatsSaveBook()
+{
+  if (!session_stats_book_dirty || !session_stats_book_loaded)
+    return;
+  session_stats_book_dirty = false;
+  session_stats_saved      = SessionStatsClock::now();
+  session_stats_book.Prune(SessionStatsToday());
+  std::ostringstream text;
+  text << "# Tagesbuch der NGO-Mod (Statistik): je Spieltag Kämpfe, Verluste, Beute, Kisten, Spielzeit\n"
+       << "# und Sitzungen.\n"
+       << "# Die Mod schreibt diese Datei selbst; recent sind die zuletzt gezählten Kämpfe.\n\n"
+       << session_stats_book.ToToml() << '\n';
+  const auto path      = File::Path(kSessionStatsBookFile);
+  auto       temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    file << text.str();
+    if (!file) {
+      spdlog::warn("[SessionStats] could not write {}", kSessionStatsBookFile);
+      return;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error)
+    spdlog::warn("[SessionStats] could not replace {}: {}", kSessionStatsBookFile, error.message());
+}
+
+// Writes the session's time played, resources, chests and reputation since the last time into the day book.
+void SessionStatsFlush()
+{
+  if (!session_stats_book_loaded || session_stats_start == 0)
+    return;
+  session_stats_flushed = SessionStatsClock::now();
+  const auto reset      = SessionStatsReset();
+  const auto local      = SessionStatsLocal(SessionStatsNow());
+  if (session_stats_played_until == 0)
+    session_stats_played_until = SessionStatsLocal(session_stats_start);
+  if (local > session_stats_played_until) {
+    session_stats_book.Played(session_stats_start, session_stats_played_until, local, reset);
+    session_stats_played_until = local;
+    session_stats_book_dirty   = true;
+  }
+  session_stats::Ledger ledger;
+  int32_t               chests = 0;
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    ledger = session_stats_ledger;
+    chests = session_stats_chests;
+  }
+  std::map<int64_t, int64_t> gained, spent;
+  for (const auto id : ledger.Moved()) {
+    if (const auto more = ledger.Gained(id) - session_stats_booked_gained[id]; more > 0)
+      gained[id] = more;
+    if (const auto more = ledger.Spent(id) - session_stats_booked_spent[id]; more > 0)
+      spent[id] = more;
+    session_stats_booked_gained[id] = ledger.Gained(id);
+    session_stats_booked_spent[id]  = ledger.Spent(id);
+  }
+  int64_t reputation = 0;
+  for (const auto& faction : session_stats::kFactions) {
+    if (const auto found = gained.find(faction.reputation); found != gained.end())
+      reputation += found->second;
+    if (const auto found = spent.find(faction.reputation); found != spent.end())
+      reputation -= found->second;
+  }
+  const auto new_chests       = chests - session_stats_booked_chests;
+  session_stats_booked_chests = chests;
+  if (gained.empty() && spent.empty() && new_chests == 0)
+    return;
+  session_stats_book.Moved(session_stats_start, local, reset, gained, spent, new_chests, reputation);
+  session_stats_book_dirty = true;
 }
 
 // --- Events ---
@@ -426,6 +635,7 @@ std::optional<session_stats::Event> SessionStatsEvent(il2cpp::Object* item)
   if (asset.empty() || asset == "None")
     asset = SessionStatsText(item, "MarketingImageId");
   event.title = session_stats::TitleFromAsset(asset);
+  event.asset = meta ? SessionStatsText(meta, "VisualAsset") : std::string();
   return event;
 }
 
@@ -455,6 +665,196 @@ void SessionStatsReadEvents()
     return;
   session_stats_events_logged = ids;
   spdlog::info("[SessionStats] {} running events:{}", session_stats_events.size(), line);
+}
+
+// --- Event pictures ---
+
+struct SessionStatsCarousel : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentSelectionCarouselWidget">;
+};
+struct SessionStatsDetail : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentDetailSectionViewController">;
+};
+struct SessionStatsRawImage : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RawImage">;
+};
+
+// A picture the game has loaded: a texture and the part of it to show, in pixels.
+struct SessionStatsArt {
+  il2cpp::GcHandle texture;
+  unity::Rect      region{};
+};
+// The game's own picture of each event, by event id, as its event screen showed it; the generic pictures by name.
+auto&                         session_stats_art     = *new std::unordered_map<int64_t, SessionStatsArt>;
+auto&                         session_stats_sprites = *new std::unordered_map<std::string, SessionStatsArt>;
+SessionStatsClock::time_point session_stats_art_checked{};
+SessionStatsClock::time_point session_stats_sprites_scanned{};
+bool                          session_stats_sprites_ever = false;
+
+// The reference field `name` of the object or a parent, read from memory; null for anything else.
+il2cpp::Object* SessionStatsField(il2cpp::Object* object, std::string_view name, bool by_type = false)
+{
+  for (auto* base = object ? object->klass : nullptr; base; base = il2cpp_class_get_parent(base)) {
+    void* iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(base, &iter)) {
+      const auto* type  = field->type;
+      auto*       klass = type ? il2cpp_class_from_type(type) : nullptr;
+      if (!klass || (type->attrs & FIELD_ATTRIBUTE_STATIC))
+        continue;
+      if (name != (by_type ? std::string_view(il2cpp_class_get_name(klass)) : std::string_view(field->name)))
+        continue;
+      const bool reference = type->type == IL2CPP_TYPE_CLASS || type->type == IL2CPP_TYPE_OBJECT
+                             || (type->type == IL2CPP_TYPE_GENERICINST && !il2cpp_class_is_valuetype(klass));
+      if (!reference)
+        return nullptr;
+      il2cpp::Object* value = nullptr;
+      std::memcpy(&value, reinterpret_cast<const char*>(object) + field->offset, sizeof(value));
+      return value;
+    }
+  }
+  return nullptr;
+}
+
+// A whole-number field `name` of the object or a parent, read from memory; 0 when there is none.
+int64_t SessionStatsFieldNumber(il2cpp::Object* object, std::string_view name)
+{
+  for (auto* base = object ? object->klass : nullptr; base; base = il2cpp_class_get_parent(base)) {
+    void* iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(base, &iter)) {
+      if (name != field->name)
+        continue;
+      const auto* type = field->type;
+      if (!type || (type->attrs & FIELD_ATTRIBUTE_STATIC) || type->type < IL2CPP_TYPE_I1
+          || type->type > IL2CPP_TYPE_U8)
+        return 0;
+      uint32_t   alignment = 0;
+      auto*      klass     = il2cpp_class_from_type(type);
+      const auto size      = klass ? il2cpp_class_value_size(klass, &alignment) : 0;
+      int64_t    value     = 0;
+      if (size == 4) {
+        int32_t narrow = 0;
+        std::memcpy(&narrow, reinterpret_cast<const char*>(object) + field->offset, sizeof(narrow));
+        value = narrow;
+      } else if (size == 8) {
+        std::memcpy(&value, reinterpret_cast<const char*>(object) + field->offset, sizeof(value));
+      }
+      return value;
+    }
+  }
+  return 0;
+}
+
+// The active loaded instances of T, when T is a Unity object.
+template <typename T> std::vector<il2cpp::Object*> SessionStatsLoaded()
+{
+  static const bool unity_object = [] {
+    auto* klass  = T::Class::Raw();
+    auto* object = unity::UnityObject::Class::Raw();
+    return klass && object && il2cpp_class_is_assignable_from(object, klass);
+  }();
+  std::vector<il2cpp::Object*> found;
+  auto*                        array = unity_object ? unity::FindObjectsOfType<T>() : nullptr;
+  for (size_t index = 0; array && index < array->size(); ++index)
+    if (auto* item = (*array)[index])
+      found.push_back(item);
+  return found;
+}
+
+// The picture an image downloader of the event screen shows: the downloaded texture of its RawImage, none before the
+// download (the game's pictures are named by a hash, ".png").
+unity::Texture2D* SessionStatsDownloaded(il2cpp::Object* downloader)
+{
+  auto* raw     = SessionStatsField(downloader, "_rawImage");
+  auto* texture = raw ? SessionStatsChild(raw, "texture") : nullptr;
+  auto* klass   = unity::Texture2D::Class::Raw();
+  if (!texture || !klass || !il2cpp_class_is_assignable_from(klass, texture->klass) || !unity::Alive(texture))
+    return nullptr;
+  const auto name = SessionStatsText(texture, "name");
+  if (!name.ends_with(".png") && !name.ends_with(".jpg"))
+    return nullptr;
+  return static_cast<unity::Texture2D*>(texture);
+}
+
+void SessionStatsKeepArt(int64_t event, unity::Texture2D* texture)
+{
+  if (event == 0 || !texture)
+    return;
+  auto& art = session_stats_art[event];
+  if (art.texture.Get<unity::Texture2D>() == texture)
+    return;
+  const auto width  = static_cast<float>(texture->width());
+  const auto height = static_cast<float>(texture->Get<"height", int32_t>());
+  if (width <= 0 || height <= 0)
+    return;
+  art.texture = il2cpp::GcHandle::Strong(texture);
+  art.region  = {0, 0, width, height};
+  spdlog::info("[SessionStats] picture of event {}: {} ({}x{})", event, SessionStatsText(texture, "name"),
+               static_cast<int>(width), static_cast<int>(height));
+}
+
+// While the game's event screen is open: the pictures of its event cards and of its detail view.
+void SessionStatsCollectArt()
+{
+  for (auto* card : SessionStatsLoaded<SessionStatsCarousel>()) {
+    auto* context    = SessionStatsField(card, "TournamentSelectionCarouselWidgetContext", true);
+    auto* tournament = SessionStatsField(context, "<Tournament>k__BackingField");
+    if (tournament)
+      SessionStatsKeepArt(static_cast<int64_t>(SessionStatsNumber(tournament, "EventId")),
+                          SessionStatsDownloaded(SessionStatsField(card, "_iconImageDownloader")));
+  }
+  for (auto* detail : SessionStatsLoaded<SessionStatsDetail>()) {
+    auto* context = SessionStatsField(detail, "TournamentDetailSectionViewControllerContext", true);
+    SessionStatsKeepArt(SessionStatsFieldNumber(context, "SelectedEventId"),
+                        SessionStatsDownloaded(SessionStatsField(detail, "_iconImageDownload")));
+  }
+}
+
+// The game's generic event pictures ("Event_Eliminator"), found among the loaded sprites; looked for again at most
+// every 2 minutes while one is missing.
+void SessionStatsFindSprites(const std::vector<session_stats::Event>& events)
+{
+  bool missing = false;
+  for (const auto& event : events)
+    if (!event.asset.empty() && !session_stats_art.contains(event.id)
+        && !session_stats_sprites.contains("Event_" + event.asset))
+      missing = true;
+  if (!missing || (session_stats_sprites_ever
+                   && SessionStatsClock::now() - session_stats_sprites_scanned < kSessionStatsSpritePeriod))
+    return;
+  session_stats_sprites_ever    = true;
+  session_stats_sprites_scanned = SessionStatsClock::now();
+  auto*   sprites = unity::FindObjectsOfTypeAll<unity::Sprite>();
+  int32_t found   = 0;
+  for (size_t index = 0; sprites && index < sprites->size(); ++index) {
+    auto* sprite = (*sprites)[index];
+    if (!sprite)
+      continue;
+    const auto name = il2cpp::ToUtf8(sprite->Get<"name", Il2CppString*>());
+    if (!name.starts_with("Event_") || name.ends_with("_THUMB") || session_stats_sprites.contains(name))
+      continue;
+    auto*      texture = sprite->Get<"texture", unity::Texture2D*>();
+    const auto rect    = sprite->Get<"rect", unity::Rect>();
+    if (!texture || rect.width <= 0 || rect.height <= 0)
+      continue;
+    auto& art   = session_stats_sprites[name];
+    art.texture = il2cpp::GcHandle::Strong(texture);
+    art.region  = rect;
+    ++found;
+  }
+  spdlog::info("[SessionStats] generic event pictures: {} found, {} known", found, session_stats_sprites.size());
+}
+
+// The picture for an event: the game's own, else its generic one; null when there is none or it is gone.
+const SessionStatsArt* SessionStatsArtOf(const session_stats::Event& event)
+{
+  if (auto found = session_stats_art.find(event.id);
+      found != session_stats_art.end() && unity::Alive(found->second.texture.Get<unity::Texture2D>()))
+    return &found->second;
+  if (auto found = session_stats_sprites.find("Event_" + event.asset);
+      !event.asset.empty() && found != session_stats_sprites.end()
+      && unity::Alive(found->second.texture.Get<unity::Texture2D>()))
+    return &found->second;
+  return nullptr;
 }
 
 // --- What the panel and the image show ---
@@ -489,31 +889,63 @@ struct SessionStatsFaction {
   int64_t          spent = 0;
 };
 
+// What the open tab shows: the session, today's game day or this week's.
 struct SessionStatsShown {
-  int64_t                              start   = 0;
-  int64_t                              now     = 0;
-  session_stats::Battles               battles;
+  SessionStatsTab                      tab   = SessionStatsTab::kSession;
+  int64_t                              start = 0;
+  int64_t                              now   = 0;
+  session_stats::Counts                counts;
   std::vector<session_stats::LootRow>  loot;
   int32_t                              loot_kinds = 0;
   std::array<SessionStatsFaction, 3>   factions{};
   int64_t                              reputation_net   = 0;
   int64_t                              reputation_spent = 0;
   int32_t                              chests = 0;
+  bool                                 resources = false;
+  // The session: its events, and battles per bar and the reputation at each bar's end for the timeline.
   std::vector<session_stats::Event>    events;
-  // Battles per bar and the reputation at each bar's end, for the timeline.
   std::vector<int32_t>                 bars;
   std::vector<std::optional<int64_t>>  bar_reputation;
   int64_t                              buckets_per_bar = 1;
-  bool                                 resources = false;
+  // Today and this week: the game day of today, the first day shown, the days (one for today, seven for the week)
+  // and all of them summed.
+  int64_t                              today = 0;
+  int64_t                              first = 0;
+  std::vector<session_stats::Day>      days;
+  session_stats::Day                   sum;
 };
 
-SessionStatsShown SessionStatsGather(std::string_view star)
+// The loot rows and the factions from what came in and went out by resource id; the factions' current reputation
+// from the ledger.
+void SessionStatsLootOf(SessionStatsShown& shown, const std::map<int64_t, std::pair<int64_t, int64_t>>& moved,
+                        const session_stats::Ledger& ledger, std::string_view star)
 {
-  SessionStatsShown shown;
-  shown.start   = session_stats_start;
-  shown.now     = SessionStatsNow();
-  shown.battles = session_stats_battles;
-  shown.events  = session_stats_events;
+  auto*                             specs = SessionStatsSpecs();
+  std::vector<session_stats::Moved> rows;
+  for (const auto& [id, amounts] : moved) {
+    const auto [internal, plain] = SessionStatsResourceName(id, specs);
+    auto label = internal.empty() ? session_stats::Label{std::to_string(id), "Rohstoff " + std::to_string(id)}
+                                  : session_stats::LabelOf(internal, plain, star);
+    if (!label.reputation)
+      ++shown.loot_kinds;
+    rows.push_back({std::move(label), amounts.first, amounts.second});
+  }
+  shown.loot = session_stats::LootRows(rows);
+  for (size_t i = 0; i < session_stats::kFactions.size(); ++i) {
+    const auto& faction = session_stats::kFactions[i];
+    const auto  found   = moved.find(faction.reputation);
+    const auto  gained  = found != moved.end() ? found->second.first : 0;
+    const auto  spent   = found != moved.end() ? found->second.second : 0;
+    shown.factions[i]   = {faction.name, faction.mark, ledger.Now(faction.reputation), gained - spent, spent};
+    shown.reputation_net += gained - spent;
+    shown.reputation_spent += spent;
+  }
+}
+
+void SessionStatsGatherSession(SessionStatsShown& shown, const session_stats::Ledger& ledger, std::string_view star)
+{
+  shown.counts = session_stats_battles.Tallies();
+  shown.events = session_stats_events;
   // The time since the last look at the events.
   const auto since = std::chrono::duration_cast<std::chrono::seconds>(SessionStatsClock::now()
                                                                       - session_stats_events_checked)
@@ -521,39 +953,17 @@ SessionStatsShown SessionStatsGather(std::string_view star)
   for (auto& event : shown.events)
     event.remaining -= since;
   shown.events = session_stats::Running(std::move(shown.events));
-
-  session_stats::Ledger ledger;
-  {
-    std::scoped_lock lock(session_stats_mutex);
-    ledger       = session_stats_ledger;
-    shown.chests = session_stats_chests;
-  }
-  shown.resources = ledger.Started();
-  auto* specs     = SessionStatsSpecs();
-  std::vector<session_stats::Moved> moved;
-  for (const auto id : ledger.Moved()) {
-    const auto [internal, plain] = SessionStatsResourceName(id, specs);
-    auto label = internal.empty() ? session_stats::Label{std::to_string(id), "Rohstoff " + std::to_string(id)}
-                                  : session_stats::LabelOf(internal, plain, star);
-    if (!label.reputation)
-      ++shown.loot_kinds;
-    moved.push_back({std::move(label), ledger.Gained(id), ledger.Spent(id)});
-  }
-  shown.loot = session_stats::LootRows(moved);
-  for (size_t i = 0; i < session_stats::kFactions.size(); ++i) {
-    const auto& faction = session_stats::kFactions[i];
-    shown.factions[i]   = {faction.name, faction.mark, ledger.Now(faction.reputation), ledger.Net(faction.reputation),
-                           ledger.Spent(faction.reputation)};
-    shown.reputation_net += shown.factions[i].net;
-    shown.reputation_spent += shown.factions[i].spent;
-  }
+  std::map<int64_t, std::pair<int64_t, int64_t>> moved;
+  for (const auto id : ledger.Moved())
+    moved[id] = {ledger.Gained(id), ledger.Spent(id)};
+  SessionStatsLootOf(shown, moved, ledger, star);
 
   const int64_t buckets = std::max<int64_t>(1, (shown.now - shown.start) / session_stats::kBucketSeconds + 1);
   shown.buckets_per_bar = session_stats::BucketsPerBar(buckets, 24);
   const auto bars       = (buckets + shown.buckets_per_bar - 1) / shown.buckets_per_bar;
   shown.bars.assign(static_cast<size_t>(bars), 0);
   shown.bar_reputation.assign(static_cast<size_t>(bars), std::nullopt);
-  for (const auto& [bucket, count] : shown.battles.Buckets())
+  for (const auto& [bucket, count] : session_stats_battles.Buckets())
     if (bucket >= 0 && bucket / shown.buckets_per_bar < bars)
       shown.bars[static_cast<size_t>(bucket / shown.buckets_per_bar)] += count;
   for (const auto& [bucket, total] : session_stats_reputation)
@@ -562,34 +972,72 @@ SessionStatsShown SessionStatsGather(std::string_view star)
   for (size_t i = 1; i < shown.bar_reputation.size(); ++i)
     if (!shown.bar_reputation[i])
       shown.bar_reputation[i] = shown.bar_reputation[i - 1];
+}
+
+// Today, or the week from its Monday, from the day book after writing the session into it.
+void SessionStatsGatherDays(SessionStatsShown& shown, const session_stats::Ledger& ledger, std::string_view star)
+{
+  SessionStatsFlush();
+  shown.today = SessionStatsToday();
+  shown.first = shown.tab == SessionStatsTab::kWeek ? battle_stats::WeekStart(shown.today) : shown.today;
+  const auto count = shown.tab == SessionStatsTab::kWeek ? 7 : 1;
+  for (int64_t day = shown.first; day < shown.first + count; ++day) {
+    shown.days.push_back(session_stats_book.Of(day));
+    shown.sum += shown.days.back();
+  }
+  shown.counts = shown.sum.counts;
+  shown.chests = shown.sum.chests;
+  std::map<int64_t, std::pair<int64_t, int64_t>> moved;
+  for (const auto& [id, amount] : shown.sum.gained)
+    moved[id].first = amount;
+  for (const auto& [id, amount] : shown.sum.spent)
+    moved[id].second = amount;
+  SessionStatsLootOf(shown, moved, ledger, star);
+}
+
+SessionStatsShown SessionStatsGather(std::string_view star, SessionStatsTab tab)
+{
+  SessionStatsShown shown;
+  shown.tab   = tab;
+  shown.start = session_stats_start;
+  shown.now   = SessionStatsNow();
+  session_stats::Ledger ledger;
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    ledger       = session_stats_ledger;
+    shown.chests = session_stats_chests;
+  }
+  shown.resources = ledger.Started();
+  if (tab == SessionStatsTab::kSession)
+    SessionStatsGatherSession(shown, ledger, star);
+  else
+    SessionStatsGatherDays(shown, ledger, star);
   return shown;
 }
 
-// The groups the panel shows: the ones fought most first, then players and the rest when there is room; at most
-// six, the sixth summing up what does not fit.
-std::vector<std::pair<Group, session_stats::Tally>> SessionStatsGroups(const session_stats::Battles& battles,
-                                                                       bool all)
+// The groups a card shows: the ones fought most first, then players and the rest when there is room; at most `tiles`,
+// the last summing up what does not fit.
+std::vector<std::pair<Group, session_stats::Tally>> SessionStatsGroups(const session_stats::Counts& counts, bool all,
+                                                                       size_t tiles = 6)
 {
   std::vector<std::pair<Group, session_stats::Tally>> groups;
   for (size_t i = 0; i < session_stats::kGroups; ++i) {
     const auto group = static_cast<Group>(i);
-    if (battles[group].battles > 0)
-      groups.emplace_back(group, battles[group]);
+    if (counts[group].battles > 0)
+      groups.emplace_back(group, counts[group]);
   }
   std::ranges::stable_sort(groups, [](const auto& a, const auto& b) { return a.second.battles > b.second.battles; });
   if (all)
     return groups;
   for (const auto group : {Group::kPlayer, Group::kOther})
-    if (groups.size() < 6 && std::ranges::none_of(groups, [&](const auto& entry) { return entry.first == group; }))
-      groups.emplace_back(group, battles[group]);
-  if (groups.size() > 6) {
+    if (groups.size() < tiles
+        && std::ranges::none_of(groups, [&](const auto& entry) { return entry.first == group; }))
+      groups.emplace_back(group, counts[group]);
+  if (groups.size() > tiles) {
     session_stats::Tally rest;
-    for (size_t i = 5; i < groups.size(); ++i) {
-      rest.battles += groups[i].second.battles;
-      rest.wins += groups[i].second.wins;
-      rest.losses += groups[i].second.losses;
-    }
-    groups.resize(5);
+    for (size_t i = tiles - 1; i < groups.size(); ++i)
+      rest += groups[i].second;
+    groups.resize(tiles - 1);
     groups.emplace_back(Group::kHostile, rest);
   }
   return groups;
@@ -628,17 +1076,24 @@ std::string SessionStatsRankChange(int64_t change, const SessionStatsSymbols& sy
 // The periodic log line, for the logs the player sends.
 void SessionStatsLog()
 {
-  const auto shown = SessionStatsGather("G");
+  const auto  shown = SessionStatsGather("G", SessionStatsTab::kSession);
   std::string groups;
-  for (const auto& [group, tally] : SessionStatsGroups(shown.battles, true))
+  for (const auto& [group, tally] : SessionStatsGroups(shown.counts, true))
     groups += std::format("; {} {}", session_stats::kGroupNames[static_cast<size_t>(group)], tally.battles);
   std::string loot;
   for (size_t i = 0; i < shown.loot.size() && i < 5; ++i)
     loot += std::format("; {} {}", shown.loot[i].text, session_stats::Signed(shown.loot[i].gained));
   spdlog::info("[SessionStats] seit {} ({}): {} Kämpfe ({} verloren){}; Kisten {}; Ruf {} ({} verloren){}",
                SessionStatsClockOf(shown.start), session_stats::Duration(shown.now - shown.start),
-               shown.battles.Total().battles, shown.battles.Total().losses, groups, shown.chests,
+               shown.counts.total.battles, shown.counts.total.losses, groups, shown.chests,
                session_stats::Signed(shown.reputation_net), session_stats::Short(shown.reputation_spent), loot);
+  const auto today = SessionStatsGather("G", SessionStatsTab::kToday);
+  spdlog::info("[SessionStats] Spieltag {}: {} Kämpfe ({} verloren), {} Schiffe verloren; Kisten {}; Ruf {}; "
+               "Spielzeit {} in {} Sitzungen; {} Tage im Tagesbuch",
+               session_stats::DayLabel(today.today), today.counts.total.battles, today.counts.total.losses,
+               today.sum.Lost(), today.chests, session_stats::Signed(today.reputation_net),
+               session_stats::Duration(today.sum.seconds), today.sum.sessions.size(),
+               session_stats_book.Days().size());
 }
 
 // --- The panel ---
@@ -662,6 +1117,10 @@ constexpr unity::Color kSessionStatsDiscord{0.28f, 0.32f, 0.77f, 1};
 constexpr unity::Color kSessionStatsClose{0.32f, 0.12f, 0.17f, 1};
 constexpr unity::Color kSessionStatsButton{0.14f, 0.20f, 0.28f, 1};
 constexpr unity::Color kSessionStatsTime{0.478f, 0.12f, 0.165f, 1};
+constexpr unity::Color kSessionStatsTabOn{0.16f, 0.36f, 0.58f, 1};
+constexpr unity::Color kSessionStatsOnline{0.09f, 0.19f, 0.30f, 1};
+constexpr unity::Color kSessionStatsUngrouped{0.25f, 0.32f, 0.40f, 1};
+constexpr unity::Color kSessionStatsRunning{0.07f, 0.19f, 0.31f, 1};
 constexpr std::array<unity::Color, 3> kSessionStatsScopes{{
     {0.24f, 0.18f, 0.42f, 1},
     {0.10f, 0.25f, 0.42f, 1},
@@ -861,6 +1320,38 @@ struct SessionStatsBuilder {
            SessionStatsAlign::Center, box);
   }
 
+  // A picture of the game's, cut to fill the box from its middle; the image leaves it out.
+  bool Picture(float x, float y, float w, float h, const SessionStatsArt& art, SessionStatsNode in)
+  {
+    auto* texture = art.texture.Get<unity::Texture2D>();
+    if (Drawing() || !unity::Alive(texture) || art.region.width <= 0 || art.region.height <= 0 || w <= 0 || h <= 0)
+      return false;
+    const auto width  = static_cast<float>(texture->width());
+    const auto height = static_cast<float>(texture->Get<"height", int32_t>());
+    if (width <= 0 || height <= 0)
+      return false;
+    auto  node = Place("NgoSessionStatsPicture", x, y, w, h, in);
+    auto* raw  = node.transform ? node.transform->gameObject()->AddComponent<SessionStatsRawImage>() : nullptr;
+    if (!raw)
+      return false;
+    auto        part = art.region;
+    const float want = w / h;
+    if (part.width / part.height > want) {
+      const float cut = part.height * want;
+      part.x += (part.width - cut) / 2;
+      part.width = cut;
+    } else {
+      const float cut = part.width / want;
+      part.y += (part.height - cut) / 2;
+      part.height = cut;
+    }
+    raw->Set<"texture">(texture);
+    raw->Set<"uvRect">(unity::Rect{part.x / width, part.y / height, part.width / width, part.height / height});
+    raw->Set<"color">(unity::Color{1, 1, 1, 1});
+    raw->Set<"raycastTarget">(false);
+    return true;
+  }
+
   // A clickable box; the image leaves the buttons out.
   unity::TMP_Text* Button(float x, float y, float w, float h, std::string_view label, unity::Color color,
                           SessionStatsAction action)
@@ -890,19 +1381,59 @@ void SessionStatsKpi(SessionStatsBuilder& b, int index, std::string_view label, 
   b.Text(18, 86, w - 32, 24, sub, 13, kSessionStatsMuted, SessionStatsAlign::Left, card);
 }
 
+std::string_view SessionStatsTabName(SessionStatsTab tab)
+{
+  switch (tab) {
+  case SessionStatsTab::kSession:
+    return "SITZUNG";
+  case SessionStatsTab::kToday:
+    return "HEUTE";
+  default:
+    return "WOCHE";
+  }
+}
+
+std::string SessionStatsSessionCount(size_t count)
+{ return count == 1 ? std::string("1 Sitzung") : std::format("{} Sitzungen", count); }
+
+// The top bar: the title, the tabs, what the tab covers, and the buttons; the image names the tab in the title and
+// leaves the buttons out.
 void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   constexpr float w = kSessionStatsWidth;
   b.Box(0, 0, w, 64, kSessionStatsTop);
   b.Box(0, 63, w, 1, kSessionStatsBorder);
-  b.Text(22, 12, 300, 40, "SITZUNGSSTATISTIK", 27, kSessionStatsWhite);
-  b.Box(330, 27, 10, 10, kSessionStatsGreen);
-  b.Text(348, 14, 600, 36,
-         std::format("{}online seit {} · {}", b.Drawing() ? SessionStatsDate(shown.start) + " · " : std::string(),
-                     SessionStatsClockOf(shown.start), session_stats::Duration(shown.now - shown.start)),
-         18, kSessionStatsMuted);
+  float live = 600;
   if (b.Drawing()) {
-    b.Text(w - 22 - 400, 12, 400, 40, "NGO Community Mod", 16, kSessionStatsMuted, SessionStatsAlign::Right);
+    b.Text(22, 12, 380, 40, std::format("STATISTIK · {}", SessionStatsTabName(shown.tab)), 27, kSessionStatsWhite);
+    live = 410;
+  } else {
+    b.Text(22, 12, 170, 40, "STATISTIK", 27, kSessionStatsWhite);
+    constexpr std::array<std::pair<std::string_view, SessionStatsAction>, 3> kTabs{{
+        {"Sitzung", SessionStatsAction::kSession},
+        {"Heute", SessionStatsAction::kToday},
+        {"Woche", SessionStatsAction::kWeek},
+    }};
+    for (size_t i = 0; i < kTabs.size(); ++i)
+      b.Button(200 + static_cast<float>(i) * 128, 12, 120, 40, kTabs[i].first,
+               static_cast<size_t>(shown.tab) == i ? kSessionStatsTabOn : kSessionStatsButton, kTabs[i].second);
+  }
+  std::string text;
+  if (shown.tab == SessionStatsTab::kSession) {
+    b.Box(live, 27, 10, 10, kSessionStatsGreen);
+    text = std::format("{}online seit {} · {}", b.Drawing() ? SessionStatsDate(shown.start) + " · " : std::string(),
+                       SessionStatsClockOf(shown.start), session_stats::Duration(shown.now - shown.start));
+    live += 18;
+  } else if (shown.tab == SessionStatsTab::kToday) {
+    text = std::format("Spieltag {} ab {:02}:00 · {}", session_stats::DayLabel(shown.today), SessionStatsReset(),
+                       SessionStatsSessionCount(shown.sum.sessions.size()));
+  } else {
+    text = std::format("{} – {} · {}", session_stats::DayLabel(shown.first),
+                       session_stats::DayLabel(shown.first + 6), SessionStatsSessionCount(shown.sum.sessions.size()));
+  }
+  b.Text(live, 14, 560, 36, text, 18, kSessionStatsMuted);
+  if (b.Drawing()) {
+    b.Text(w - 22 - 360, 12, 360, 40, "NGO Community Mod", 16, kSessionStatsMuted, SessionStatsAlign::Right);
     return;
   }
   b.Button(w - 22 - 48, 12, 48, 40, "X", kSessionStatsClose, SessionStatsAction::kClose);
@@ -917,7 +1448,7 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
 
 void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
 {
-  const auto& total = shown.battles.Total();
+  const auto& total = shown.counts.total;
   SessionStatsKpi(b, 0, "KÄMPFE", battle_stats::Number(total.battles), kSessionStatsWhite,
                   SessionStatsTallyText(total));
   if (!shown.loot.empty() && shown.loot.front().gained > 0)
@@ -925,30 +1456,45 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, co
                     std::format("{} · {} Rohstoffe", shown.loot.front().text, shown.loot_kinds));
   else
     SessionStatsKpi(b, 1, "BEUTE", "-", kSessionStatsWhite,
-                    shown.resources ? "noch keine Beute" : "warte auf die Rohstoffliste");
+                    shown.resources || shown.tab != SessionStatsTab::kSession ? "noch keine Beute"
+                                                                              : "warte auf die Rohstoffliste");
   SessionStatsKpi(b, 2, "RUFPUNKTE", session_stats::Signed(shown.reputation_net),
                   shown.reputation_net >= 0 ? kSessionStatsGreen : kSessionStatsRed,
                   shown.reputation_spent > 0
                       ? std::format("3 Fraktionen · -{} verloren", session_stats::Short(shown.reputation_spent))
                       : std::string("3 Fraktionen · kein Verlust"));
   SessionStatsKpi(b, 3, "KISTEN", battle_stats::Number(shown.chests), kSessionStatsGold,
-                  std::format("aus {} Kämpfen mit Belohnung", battle_stats::Number(shown.battles.Rewarded())));
-  const auto& raids   = shown.battles[battle_stats::Kind::kRaid];
-  const auto& station = shown.battles[battle_stats::Kind::kStation];
+                  std::format("aus {} Kämpfen mit Belohnung", battle_stats::Number(shown.counts.rewarded)));
+  const auto& raids   = shown.counts[battle_stats::Kind::kRaid];
+  const auto& station = shown.counts[battle_stats::Kind::kStation];
   SessionStatsKpi(b, 4, "RAIDS", battle_stats::Number(raids.battles), kSessionStatsWhite,
                   station.battles == 0 ? std::string("Station nicht angegriffen")
                                        : std::format("Station {}× angegriffen", station.battles));
-  const auto best = session_stats::BestRank(shown.events);
-  int64_t    by   = 0;
-  const auto* climber = SessionStatsClimber(shown.events, &by);
-  SessionStatsKpi(b, 5, "BESTE PLÄTZE",
-                  best.rank == 0  ? std::string("-")
-                  : best.count > 1 ? std::format("{}× #{}", best.count, best.rank)
-                                   : std::format("#{}", best.rank),
-                  kSessionStatsGold,
-                  climber ? std::format("{} {} {}", symbols.up, by, climber->title)
-                  : shown.events.empty() ? std::string("keine Bestenliste mit Platz")
-                                         : std::string("seit Beginn unverändert"));
+  if (shown.tab == SessionStatsTab::kSession) {
+    const auto  best    = session_stats::BestRank(shown.events);
+    int64_t     by      = 0;
+    const auto* climber = SessionStatsClimber(shown.events, &by);
+    SessionStatsKpi(b, 5, "BESTE PLÄTZE",
+                    best.rank == 0   ? std::string("-")
+                    : best.count > 1 ? std::format("{}× #{}", best.count, best.rank)
+                                     : std::format("#{}", best.rank),
+                    kSessionStatsGold,
+                    climber ? std::format("{} {} {}", symbols.up, by, climber->title)
+                    : shown.events.empty() ? std::string("keine Bestenliste mit Platz")
+                                           : std::string("seit Beginn unverändert"));
+    return;
+  }
+  const auto  sessions = SessionStatsSessionCount(shown.sum.sessions.size());
+  std::string sub;
+  if (shown.tab == SessionStatsTab::kToday) {
+    const auto start = std::max(SessionStatsLocal(shown.start),
+                                session_stats::Book::DayStart(shown.today, SessionStatsReset()));
+    sub              = std::format("{} · online seit {}", sessions, session_stats::Clock(start));
+  } else {
+    const auto played = std::ranges::count_if(shown.days, [](const auto& day) { return day.seconds > 0; });
+    sub               = std::format("{} an {} {}", sessions, played, played == 1 ? "Tag" : "Tagen");
+  }
+  SessionStatsKpi(b, 5, "SPIELZEIT", session_stats::Duration(shown.sum.seconds), kSessionStatsWhite, sub);
 }
 
 void SessionStatsTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown)
@@ -1001,43 +1547,190 @@ void SessionStatsTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown
   b.Text(right - 100, bottom + 6, 100, 20, "jetzt", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
 }
 
-void SessionStatsFoes(SessionStatsBuilder& b, const SessionStatsShown& shown)
+// Today from the day's start to the next: battles per hour, the reputation summed up hour by hour, and the sessions
+// behind them.
+void SessionStatsDayTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
-  const float x = SessionStatsX(4), y = 212, w = SessionStatsSpan(5), h = 268;
-  auto        card = b.Card(x, y, w, h, "KÄMPFE NACH GEGNERGRUPPE");
-  if (!card)
+  const float x = SessionStatsX(0), y = 212, w = SessionStatsSpan(4), h = 268;
+  auto        card = b.Card(x, y, w, h, "VERLAUF DES TAGES");
+  if (!card || shown.days.empty())
     return;
-  const auto  groups = SessionStatsGroups(shown.battles, false);
-  const float tile   = (w - 28 - 8) / 2;
-  const auto  total  = std::max(1, shown.battles.Total().battles);
-  for (size_t i = 0; i < groups.size(); ++i) {
-    const auto& [group, tally] = groups[i];
-    const float tx            = 14 + static_cast<float>(i % 2) * (tile + 8);
-    const float ty            = 40 + static_cast<float>(i / 2) * 74;
-    auto        box           = b.Box(tx, ty, tile, 66, kSessionStatsTile, card);
-    if (!box)
-      continue;
-    const bool rest = i == 5 && group == Group::kHostile && groups.size() == 6
-                      && tally.battles != shown.battles[Group::kHostile].battles;
-    const auto index = static_cast<size_t>(group);
-    b.Symbol(8, 9, 48, rest ? "+" : session_stats::kGroupMarks[index], kSessionStatsGroupColors[index], box);
-    b.Text(66, 8, tile - 150, 24, rest ? "Weitere Gruppen" : session_stats::kGroupNames[index], 16,
-           kSessionStatsWhite, SessionStatsAlign::Left, box);
-    b.Text(66, 32, tile - 150, 18, SessionStatsTallyText(tally), 12, kSessionStatsMuted, SessionStatsAlign::Left,
-           box);
-    b.Text(tile - 84, 8, 74, 36, battle_stats::Number(tally.battles), 26, kSessionStatsWhite,
-           SessionStatsAlign::Right, box);
-    b.Box(66, 54, tile - 76, 5, kSessionStatsBarBack, box);
-    if (tally.battles > 0)
-      b.Box(66, 54, (tile - 76) * static_cast<float>(tally.battles) / static_cast<float>(total), 5,
-            kSessionStatsBar, box);
+  const auto& day = shown.days.front();
+  b.Box(w - 300, 16, 10, 10, kSessionStatsBar, card);
+  b.Text(w - 284, 10, 120, 22, "Kämpfe je Stunde", 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  b.Box(w - 160, 16, 10, 10, kSessionStatsGold, card);
+  b.Text(w - 144, 10, 70, 22, "Ruf gesamt", 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  b.Box(w - 68, 16, 10, 10, kSessionStatsOnline, card);
+  b.Text(w - 52, 10, 50, 22, "online", 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+
+  const float left = 16, right = w - 16, top = 48, bottom = h - 36;
+  const auto  begin = session_stats::Book::DayStart(shown.today, SessionStatsReset());
+  const auto  at    = [&](int64_t local) {
+    return left + (right - left) * static_cast<float>(std::clamp<int64_t>(local - begin, 0, 86400)) / 86400.0f;
+  };
+  for (const auto& [start, part] : day.sessions) {
+    const float from = at(part.start), to = at(part.end);
+    b.Box(from, top, std::max(2.0f, to - from), bottom - top, kSessionStatsOnline, card);
+  }
+  b.Box(left, bottom, right - left, 1, kSessionStatsLine, card);
+  const float slot = (right - left) / 24;
+  int32_t     most = 1;
+  for (const auto value : day.hours)
+    most = std::max(most, value);
+  const auto now_hour = session_stats::Book::Hour(SessionStatsLocal(shown.now), SessionStatsReset());
+  int64_t    running = 0, low = 0, high = 0;
+  for (size_t i = 0; i <= now_hour; ++i) {
+    running += day.reputation[i];
+    low  = std::min(low, running);
+    high = std::max(high, running);
+  }
+  running = 0;
+  for (size_t i = 0; i < 24; ++i) {
+    const float bx     = left + static_cast<float>(i) * slot;
+    const float height = (bottom - top - 20) * static_cast<float>(day.hours[i]) / static_cast<float>(most);
+    if (day.hours[i] > 0) {
+      b.Box(bx + slot * 0.15f, bottom - height, slot * 0.7f, height, kSessionStatsBar, card);
+      if (day.hours[i] * 2 >= most)
+        b.Text(bx - slot, bottom - height - 17, slot * 3, 15, std::to_string(day.hours[i]), 11, kSessionStatsWhite,
+               SessionStatsAlign::Center, card);
+    }
+    if (i <= now_hour && day.Detailed()) {
+      running += day.reputation[i];
+      const float share = high > low ? static_cast<float>(running - low) / static_cast<float>(high - low) : 0.0f;
+      b.Box(bx + slot / 2 - 3, bottom - 7 - share * (bottom - top - 16), 6, 6, kSessionStatsGold, card);
+    }
+  }
+  const float now = at(SessionStatsLocal(shown.now));
+  b.Box(now, top - 4, 1, bottom - top + 4, kSessionStatsGold, card);
+  b.Text(now + 4, top - 6, 60, 16, "jetzt", 11, kSessionStatsGold, SessionStatsAlign::Left, card);
+  for (int64_t k = 0; k <= 4; ++k) {
+    const float lx = left + (right - left) * static_cast<float>(k) / 4;
+    b.Text(lx - 30, bottom + 6, 60, 20, session_stats::Clock(begin + k * 21600), 12, kSessionStatsMuted,
+           k == 0 ? SessionStatsAlign::Left : k == 4 ? SessionStatsAlign::Right : SessionStatsAlign::Center, card);
   }
 }
 
-void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& shown)
+// The week's days as bars, each split by enemy group, with the net reputation of each day.
+void SessionStatsWeekChart(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
-  const float x = SessionStatsX(9), y = 212, w = SessionStatsSpan(3), h = 268;
-  auto        card = b.Card(x, y, w, h, "RUF BEI DEN FRAKTIONEN");
+  const float x = SessionStatsX(0), y = 212, w = SessionStatsSpan(7), h = 300;
+  auto        card = b.Card(x, y, w, h, "DIE WOCHE NACH TAGEN");
+  if (!card)
+    return;
+  // The legend: the groups fought most this week, the days without groups, the reputation.
+  std::vector<std::pair<unity::Color, std::string>> legend;
+  for (const auto& [group, tally] : SessionStatsGroups(shown.counts, true))
+    if (legend.size() < 4)
+      legend.emplace_back(kSessionStatsGroupColors[static_cast<size_t>(group)],
+                          std::string(session_stats::kGroupShort[static_cast<size_t>(group)]));
+  if (shown.counts.Ungrouped() > 0)
+    legend.emplace_back(kSessionStatsUngrouped, "ältere Tage");
+  legend.emplace_back(kSessionStatsGold, "Ruf je Tag");
+  float lx = w - 14;
+  for (auto it = legend.rbegin(); it != legend.rend(); ++it) {
+    const float item = 22 + static_cast<float>(it->second.size()) * 7.2f;
+    lx -= item;
+    b.Box(lx, 16, 10, 10, it->first, card);
+    b.Text(lx + 14, 10, item - 14, 22, it->second, 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  }
+
+  const float left = 16, right = w - 16, top = 60, bottom = h - 44;
+  b.Box(left, bottom, right - left, 1, kSessionStatsLine, card);
+  const float slot = (right - left) / 7;
+  int32_t     most = 1;
+  int64_t     low = 0, high = 0;
+  for (const auto& day : shown.days) {
+    most = std::max(most, day.counts.total.battles);
+    if (day.Detailed()) {
+      low  = std::min(low, day.Reputation());
+      high = std::max(high, day.Reputation());
+    }
+  }
+  for (size_t i = 0; i < shown.days.size(); ++i) {
+    const auto& day   = shown.days[i];
+    const auto  index = shown.first + static_cast<int64_t>(i);
+    const float bx    = left + static_cast<float>(i) * slot;
+    const float bw    = slot * 0.5f;
+    float       at    = bottom;
+    const auto  piece = [&](int32_t battles, unity::Color color) {
+      if (battles <= 0)
+        return;
+      const float height = (bottom - top - 22) * static_cast<float>(battles) / static_cast<float>(most);
+      at -= height;
+      b.Box(bx + (slot - bw) / 2, at, bw, height, color, card);
+    };
+    for (size_t g = 0; g < session_stats::kGroups; ++g)
+      piece(day.counts.groups[g].battles, kSessionStatsGroupColors[g]);
+    piece(day.counts.Ungrouped(), kSessionStatsUngrouped);
+    if (day.counts.total.battles > 0)
+      b.Text(bx, at - 18, slot, 16, battle_stats::Number(day.counts.total.battles), 12, kSessionStatsWhite,
+             SessionStatsAlign::Center, card);
+    else if (index > shown.today)
+      b.Text(bx, bottom - 22, slot, 18, "noch offen", 11, kSessionStatsMuted, SessionStatsAlign::Center, card);
+    if (day.Detailed()) {
+      const float share = high > low ? static_cast<float>(day.Reputation() - low) / static_cast<float>(high - low)
+                                     : 0.0f;
+      b.Box(bx + slot / 2 - 4, bottom - 8 - share * (bottom - top - 16), 8, 8, kSessionStatsGold, card);
+    }
+    b.Text(bx, bottom + 8, slot, 20, session_stats::DayLabel(index), index == shown.today ? 13 : 12,
+           index == shown.today ? kSessionStatsWhite : kSessionStatsMuted, SessionStatsAlign::Center, card);
+  }
+}
+
+// Battles by enemy group in two columns of tiles `tile_h` high, at most `tiles`; days without groups are named in the
+// heading or below the tiles.
+void SessionStatsFoes(SessionStatsBuilder& b, const session_stats::Counts& counts, float x, float y, float w, float h,
+                      size_t tiles, float tile_h)
+{
+  const auto ungrouped = counts.Ungrouped();
+  const auto heading =
+      ungrouped > 0 && tiles <= 6
+          ? std::format("KÄMPFE NACH GEGNERGRUPPE (+{} OHNE GRUPPE)", battle_stats::Number(ungrouped))
+          : std::string("KÄMPFE NACH GEGNERGRUPPE");
+  auto card = b.Card(x, y, w, h, heading);
+  if (!card)
+    return;
+  const auto  groups = SessionStatsGroups(counts, false, tiles);
+  const float tile   = (w - 28 - 8) / 2;
+  const auto  total  = std::max(1, counts.total.battles - ungrouped);
+  const float symbol = tile_h - 18;
+  const bool  compact = tile_h < 60;
+  for (size_t i = 0; i < groups.size(); ++i) {
+    const auto& [group, tally] = groups[i];
+    const float tx            = 14 + static_cast<float>(i % 2) * (tile + 8);
+    const float ty            = 40 + static_cast<float>(i / 2) * (tile_h + 8);
+    auto        box           = b.Box(tx, ty, tile, tile_h, kSessionStatsTile, card);
+    if (!box)
+      continue;
+    const bool rest = i + 1 == tiles && group == Group::kHostile && groups.size() == tiles
+                      && tally.battles != counts[Group::kHostile].battles;
+    const auto index = static_cast<size_t>(group);
+    b.Symbol(8, 9, symbol, rest ? "+" : session_stats::kGroupMarks[index], kSessionStatsGroupColors[index], box);
+    b.Text(symbol + 18, compact ? 4 : 8, tile - symbol - 104, compact ? 22 : 24,
+           rest ? "Weitere Gruppen" : session_stats::kGroupNames[index], compact ? 15 : 16, kSessionStatsWhite,
+           SessionStatsAlign::Left, box);
+    b.Text(symbol + 18, compact ? 24 : 32, tile - symbol - 104, 18, SessionStatsTallyText(tally), 12,
+           kSessionStatsMuted, SessionStatsAlign::Left, box);
+    b.Text(tile - 92, compact ? 6 : 8, 82, compact ? 30 : 36, battle_stats::Number(tally.battles), compact ? 22 : 26,
+           kSessionStatsWhite, SessionStatsAlign::Right, box);
+    const float bar_y = tile_h - (compact ? 8 : 12);
+    b.Box(symbol + 18, bar_y, tile - symbol - 28, 4, kSessionStatsBarBack, box);
+    if (tally.battles > 0)
+      b.Box(symbol + 18, bar_y,
+            (tile - symbol - 28) * std::min(1.0f, static_cast<float>(tally.battles) / static_cast<float>(total)), 4,
+            kSessionStatsBar, box);
+  }
+  if (ungrouped > 0 && tiles > 6)
+    b.Text(14, h - 26, w - 28, 20,
+           std::format("+ {} Kämpfe ohne Gruppe (Tage vor dem Tagesbuch, nur nach Art gezählt)",
+                       battle_stats::Number(ungrouped)),
+           12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+}
+
+void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w,
+                            float h)
+{
+  auto card = b.Card(x, y, w, h, "RUF BEI DEN FRAKTIONEN");
   if (!card)
     return;
   for (size_t i = 0; i < shown.factions.size(); ++i) {
@@ -1056,12 +1749,14 @@ void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& sho
       b.Text(w - 160, ry + 30, 146, 20, std::format("-{} verloren", session_stats::Short(faction.spent)), 12,
              kSessionStatsRed, SessionStatsAlign::Right, card);
   }
+  if (shown.tab == SessionStatsTab::kWeek && h > 290)
+    b.Text(14, 40 + 3 * 72, w - 28, 54, "Ruf, Beute und Kisten erst ab dem Tagesbuch; ältere Tage kennen nur Kämpfe.",
+           12, kSessionStatsMuted, SessionStatsAlign::Left, card, true);
 }
 
-void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown)
+void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w, float h)
 {
-  const float x = SessionStatsX(0), y = 492, w = SessionStatsSpan(4), h = 430;
-  auto        card = b.Card(x, y, w, h, "BEUTE");
+  auto card = b.Card(x, y, w, h, "BEUTE");
   if (!card)
     return;
   const float spent_at  = w - 14 - 80;
@@ -1069,13 +1764,15 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown)
   b.Text(gained_at, 12, 96, 18, "erhalten", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
   b.Text(spent_at, 12, 80, 18, "ausgegeben", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
   if (shown.loot.empty()) {
-    b.Text(14, 44, w - 28, 24, shown.resources ? "noch nichts bewegt" : "warte auf die erste Rohstoffliste", 14,
-           kSessionStatsMuted, SessionStatsAlign::Left, card);
+    b.Text(14, 44, w - 28, 24,
+           shown.resources || shown.tab != SessionStatsTab::kSession ? "noch nichts bewegt"
+                                                                     : "warte auf die erste Rohstoffliste",
+           14, kSessionStatsMuted, SessionStatsAlign::Left, card);
     return;
   }
-  constexpr size_t kRows = 13;
-  const bool       more  = shown.loot.size() > kRows;
-  const size_t     shown_rows = more ? kRows - 1 : shown.loot.size();
+  const auto   rows       = static_cast<size_t>(std::max(1.0f, (h - 50) / 28));
+  const bool   more       = shown.loot.size() > rows;
+  const size_t shown_rows = more ? rows - 1 : shown.loot.size();
   for (size_t i = 0; i < shown_rows; ++i) {
     const auto& row = shown.loot[i];
     const float ry  = 40 + static_cast<float>(i) * 28;
@@ -1094,6 +1791,8 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown)
            SessionStatsAlign::Left, card);
 }
 
+// An event: its picture with the tag and the time left on it when the game has shown one, else a coloured band; then
+// the title, the place and the points.
 void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float x, float y, float w,
                            const session_stats::Event& event, const SessionStatsSymbols& symbols)
 {
@@ -1101,35 +1800,57 @@ void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float 
   auto            box = b.Box(x, y, w, h, kSessionStatsTile, card);
   if (!box)
     return;
-  b.Box(0, 0, w, 32, kSessionStatsScopes[static_cast<size_t>(event.scope)], box);
-  b.Text(10, 0, w - 110, 32, session_stats::Tag(event), 13, kSessionStatsWhite, SessionStatsAlign::Left, box);
+  const auto* art     = SessionStatsArtOf(event);
+  const bool  picture = art && b.Picture(0, 0, w, 66, *art, box);
+  const auto  scope   = kSessionStatsScopes[static_cast<size_t>(event.scope)];
+  float       top     = 36;
+  if (picture) {
+    const auto tag   = session_stats::Tag(event);
+    const auto width = std::min(w - 112, 24 + static_cast<float>(tag.size()) * 7.5f);
+    if (auto label = b.Box(6, 6, width, 22, scope, box))
+      b.Text(8, 0, width - 16, 22, tag, 12, kSessionStatsWhite, SessionStatsAlign::Left, label);
+    top = 70;
+  } else {
+    b.Box(0, 0, w, 32, scope, box);
+    b.Text(10, 0, w - 110, 32, session_stats::Tag(event), 13, kSessionStatsWhite, SessionStatsAlign::Left, box);
+  }
   if (auto time = b.Box(w - 96, 6, 88, 20, kSessionStatsTime, box))
     b.Text(0, 0, 88, 20, session_stats::TimeLeft(event.remaining), 12, kSessionStatsWhite, SessionStatsAlign::Center,
            time);
-  b.Text(10, 36, w - 20, 44, event.title, 15, kSessionStatsWhite, SessionStatsAlign::Left, box, true);
-  const auto change = session_stats_event_log.ScoreChange(event);
+  // The title on one line under a picture, else on up to two.
+  const float title_h = picture ? 22 : 44;
+  b.Text(10, top, w - 20, title_h, event.title, 15, kSessionStatsWhite, SessionStatsAlign::Left, box, !picture);
+  const float rank_y = top + title_h + 2;
+  const float big    = picture ? 26 : 30;
+  const auto  change = session_stats_event_log.ScoreChange(event);
   if (event.rank > 0) {
     const auto rank_change = session_stats_event_log.RankChange(event);
-    b.Text(10, 82, 120, 38, std::format("#{}", event.rank), 30, kSessionStatsGold, SessionStatsAlign::Left, box);
-    b.Text(130, 90, w - 140, 26, SessionStatsRankChange(rank_change, symbols), 16,
+    b.Text(10, rank_y, 120, big + 8, std::format("#{}", event.rank), big, kSessionStatsGold, SessionStatsAlign::Left,
+           box);
+    b.Text(130, rank_y + 8, w - 140, 26, SessionStatsRankChange(rank_change, symbols), 16,
            rank_change > 0   ? kSessionStatsGreen
            : rank_change < 0 ? kSessionStatsRed
                              : kSessionStatsMuted,
            SessionStatsAlign::Left, box);
-    b.Text(10, 122, w - 20, 22, std::format("{} Pkt.", session_stats::Short(event.score)), 14, kSessionStatsWhite,
-           SessionStatsAlign::Left, box);
+    if (!picture)
+      b.Text(10, 122, w - 20, 22, std::format("{} Pkt.", session_stats::Short(event.score)), 14, kSessionStatsWhite,
+             SessionStatsAlign::Left, box);
   } else {
-    b.Text(10, 82, w - 20, 38, std::format("{} Pkt.", session_stats::Short(event.score)), 26, kSessionStatsGold,
-           SessionStatsAlign::Left, box);
-    b.Text(10, 122, w - 20, 22,
-           event.next_reward > event.score
-               ? std::format("Meilenstein · nächste bei {}", session_stats::Short(event.next_reward))
-               : std::string("Meilenstein"),
-           13, kSessionStatsWhite, SessionStatsAlign::Left, box);
+    b.Text(10, rank_y, w - 20, big + 8, std::format("{} Pkt.", session_stats::Short(event.score)), big - 4,
+           kSessionStatsGold, SessionStatsAlign::Left, box);
+    if (!picture)
+      b.Text(10, 122, w - 20, 22,
+             event.next_reward > event.score
+                 ? std::format("Meilenstein · nächste bei {}", session_stats::Short(event.next_reward))
+                 : std::string("Meilenstein"),
+             13, kSessionStatsWhite, SessionStatsAlign::Left, box);
   }
-  b.Text(10, 146, w - 20, 22,
-         change != 0 ? std::format("{} seit Beginn", session_stats::Signed(change)) : std::string("+0 seit Beginn"), 12,
-         change > 0 ? kSessionStatsGreen : kSessionStatsMuted, SessionStatsAlign::Left, box);
+  std::string last = change != 0 ? std::format("{} seit Beginn", session_stats::Signed(change))
+                                 : std::string("+0 seit Beginn");
+  if (picture && event.rank > 0)
+    last = std::format("{} Pkt. · {}", session_stats::Short(event.score), last);
+  b.Text(10, 146, w - 20, 22, last, 12, change > 0 ? kSessionStatsGreen : kSessionStatsMuted, SessionStatsAlign::Left,
+         box);
 }
 
 void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
@@ -1164,6 +1885,149 @@ void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, 
     if (auto  box = b.Box(14 + 3 * (cw + 10), 42 + 186, cw, 176, kSessionStatsTile, card))
       b.Text(10, 0, cw - 20, 176, std::format("+{} weitere Events", shown.events.size() - 7), 18, kSessionStatsMuted,
              SessionStatsAlign::Center, box);
+  if (!b.Drawing()
+      && std::ranges::any_of(shown.events, [](const auto& event) { return !SessionStatsArtOf(event); }))
+    b.Text(14, h - 24, w - 28, 18,
+           "Die Bilder erscheinen, sobald der Event-Bildschirm des Spiels sie einmal gezeigt hat.", 12,
+           kSessionStatsMuted, SessionStatsAlign::Left, card);
+}
+
+// A table of six columns: the first left-aligned up to its edge, the others right-aligned up to theirs.
+using SessionStatsColumns = std::array<float, 6>;
+using SessionStatsCells   = std::array<std::string, 6>;
+
+void SessionStatsRow(SessionStatsBuilder& b, SessionStatsNode card, const SessionStatsColumns& edges, float y,
+                     const SessionStatsCells& cells, float size, unity::Color color, unity::Color last)
+{
+  b.Text(14, y, edges[0] - 14, 26, cells[0], size, color, SessionStatsAlign::Left, card);
+  for (size_t i = 1; i < cells.size(); ++i)
+    b.Text(edges[i - 1] + 4, y, edges[i] - edges[i - 1] - 4, 26, cells[i], size, i + 1 == cells.size() ? last : color,
+           SessionStatsAlign::Right, card);
+}
+
+void SessionStatsHeadings(SessionStatsBuilder& b, SessionStatsNode card, const SessionStatsColumns& edges, float w,
+                          const SessionStatsCells& cells)
+{
+  SessionStatsRow(b, card, edges, 38, cells, 12, kSessionStatsMuted, kSessionStatsMuted);
+  b.Box(14, 66, w - 28, 1, kSessionStatsLine, card);
+}
+
+std::string SessionStatsReputationCell(int64_t reputation)
+{ return reputation == 0 ? std::string("0") : session_stats::Signed(reputation); }
+
+// Today's sessions from the day book, the running one marked, and the battles fought between them.
+void SessionStatsSessions(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "SITZUNGEN HEUTE");
+  if (!card || shown.days.empty())
+    return;
+  const auto&               day = shown.days.front();
+  const SessionStatsColumns edges{200, 290, 380, 470, 580, w - 14};
+  SessionStatsHeadings(b, card, edges, w, {"von – bis", "Dauer", "Kämpfe", "verloren", "Kisten", "Ruf"});
+  const auto rows = static_cast<size_t>(std::max(1.0f, (h - 76 - 30) / 28));
+  float      ry   = 72;
+  size_t     row  = 0;
+  int32_t    in_sessions = 0;
+  for (const auto& [start, part] : day.sessions) {
+    in_sessions += part.battles;
+    if (row++ >= rows)
+      continue;
+    const bool running = start == shown.start;
+    if (running)
+      b.Box(8, ry, w - 16, 28, kSessionStatsRunning, card);
+    SessionStatsRow(b, card, edges, ry + 1,
+                    {std::format("{} – {}", session_stats::Clock(part.start),
+                                 running ? std::string("jetzt") : session_stats::Clock(part.end)),
+                     session_stats::Duration(part.end - part.start), battle_stats::Number(part.battles),
+                     battle_stats::Number(part.losses), battle_stats::Number(part.chests),
+                     SessionStatsReputationCell(part.reputation)},
+                    14, kSessionStatsWhite, part.reputation < 0 ? kSessionStatsRed : kSessionStatsGreen);
+    ry += 28;
+  }
+  if (day.sessions.size() > rows)
+    b.Text(14, ry, w - 28, 26, std::format("und {} weitere", day.sessions.size() - rows), 13, kSessionStatsMuted,
+           SessionStatsAlign::Left, card);
+  if (const auto between = day.counts.total.battles - in_sessions; between > 0)
+    b.Text(14, h - 30, w - 28, 22,
+           std::format("+ {} Kämpfe zwischen den Sitzungen (aus der Liste des Spiels nachgezählt)",
+                       battle_stats::Number(between)),
+           12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  if (day.sessions.empty())
+    b.Text(14, 76, w - 28, 24, "noch keine Sitzung", 14, kSessionStatsMuted, SessionStatsAlign::Left, card);
+}
+
+// The own ships destroyed, most often first.
+void SessionStatsLosses(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "EIGENE VERLUSTE");
+  if (!card)
+    return;
+  const auto lost = shown.sum.Lost();
+  b.Text(14, 38, w - 28, 22,
+         std::format("{} Kämpfe verloren · {} {} zerstört", battle_stats::Number(shown.counts.total.losses),
+                     battle_stats::Number(lost), lost == 1 ? "Schiff" : "Schiffe"),
+         13, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  b.Box(14, 66, w - 28, 1, kSessionStatsLine, card);
+  if (shown.sum.lost.empty()) {
+    b.Text(14, 76, w - 28, 24, "kein Schiff verloren", 14, kSessionStatsMuted, SessionStatsAlign::Left, card);
+    return;
+  }
+  std::vector<std::pair<std::string, int32_t>> ships(shown.sum.lost.begin(), shown.sum.lost.end());
+  std::ranges::stable_sort(ships, [](const auto& x, const auto& y) { return x.second > y.second; });
+  const auto   rows       = static_cast<size_t>(std::max(1.0f, (h - 76) / 28));
+  const bool   more       = ships.size() > rows;
+  const size_t shown_rows = more ? rows - 1 : ships.size();
+  for (size_t i = 0; i < shown_rows; ++i) {
+    const float ry = 72 + static_cast<float>(i) * 28;
+    b.Box(14, ry + 9, 10, 10, kSessionStatsRed, card);
+    b.Text(32, ry, w - 110, 28, ships[i].first, 14, kSessionStatsWhite, SessionStatsAlign::Left, card);
+    b.Text(w - 80, ry, 66, 28, std::format("{}×", ships[i].second), 14, kSessionStatsRed, SessionStatsAlign::Right,
+           card);
+  }
+  if (more)
+    b.Text(32, 72 + static_cast<float>(shown_rows) * 28, w - 46, 28,
+           std::format("und {} weitere", ships.size() - shown_rows), 13, kSessionStatsMuted, SessionStatsAlign::Left,
+           card);
+}
+
+// The week's days, today marked, and the week summed.
+void SessionStatsDays(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "DIE TAGE DER WOCHE");
+  if (!card)
+    return;
+  const SessionStatsColumns edges{140, 240, 330, 420, 530, w - 14};
+  SessionStatsHeadings(b, card, edges, w, {"Tag", "Spielzeit", "Kämpfe", "verloren", "Kisten", "Ruf"});
+  float ry = 72;
+  for (size_t i = 0; i < shown.days.size(); ++i, ry += 34) {
+    const auto& day   = shown.days[i];
+    const auto  index = shown.first + static_cast<int64_t>(i);
+    if (index == shown.today)
+      b.Box(8, ry, w - 16, 32, kSessionStatsRunning, card);
+    if (index > shown.today) {
+      b.Text(14, ry + 3, edges[0] - 14, 26, session_stats::DayLabel(index), 14, kSessionStatsMuted,
+             SessionStatsAlign::Left, card);
+      b.Text(edges[0] + 4, ry + 3, w - 18 - edges[0], 26, "noch offen", 13, kSessionStatsMuted,
+             SessionStatsAlign::Right, card);
+      continue;
+    }
+    const bool detailed = day.Detailed();
+    SessionStatsRow(b, card, edges, ry + 3,
+                    {session_stats::DayLabel(index),
+                     day.seconds > 0 ? session_stats::Duration(day.seconds) : std::string("-"),
+                     battle_stats::Number(day.counts.total.battles), battle_stats::Number(day.counts.total.losses),
+                     detailed ? battle_stats::Number(day.chests) : std::string("-"),
+                     detailed ? SessionStatsReputationCell(day.Reputation()) : std::string("-")},
+                    14, detailed || day.counts.total.battles > 0 ? kSessionStatsWhite : kSessionStatsMuted,
+                    !detailed ? kSessionStatsMuted : day.Reputation() < 0 ? kSessionStatsRed : kSessionStatsGreen);
+  }
+  b.Box(14, ry + 4, w - 28, 1, kSessionStatsLine, card);
+  SessionStatsRow(b, card, edges, ry + 10,
+                  {"Woche", session_stats::Duration(shown.sum.seconds),
+                   battle_stats::Number(shown.counts.total.battles), battle_stats::Number(shown.counts.total.losses),
+                   battle_stats::Number(shown.chests),
+                   SessionStatsReputationCell(shown.reputation_net)},
+                  15, kSessionStatsWhite, shown.reputation_net < 0 ? kSessionStatsRed : kSessionStatsGreen);
 }
 
 // The whole panel inside its one-unit edge, for the game and for the image alike.
@@ -1172,11 +2036,30 @@ void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown, 
   b.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
   SessionStatsTop(b, shown);
   SessionStatsKpis(b, shown, symbols);
-  SessionStatsTimeline(b, shown);
-  SessionStatsFoes(b, shown);
-  SessionStatsReputation(b, shown);
-  SessionStatsLoot(b, shown);
-  SessionStatsEvents(b, shown, symbols);
+  switch (shown.tab) {
+  case SessionStatsTab::kSession:
+    SessionStatsTimeline(b, shown);
+    SessionStatsFoes(b, shown.counts, SessionStatsX(4), 212, SessionStatsSpan(5), 268, 6, 66);
+    SessionStatsReputation(b, shown, SessionStatsX(9), 212, SessionStatsSpan(3), 268);
+    SessionStatsLoot(b, shown, SessionStatsX(0), 492, SessionStatsSpan(4), 430);
+    SessionStatsEvents(b, shown, symbols);
+    break;
+  case SessionStatsTab::kToday:
+    SessionStatsDayTimeline(b, shown);
+    SessionStatsFoes(b, shown.counts, SessionStatsX(4), 212, SessionStatsSpan(5), 268, 6, 66);
+    SessionStatsReputation(b, shown, SessionStatsX(9), 212, SessionStatsSpan(3), 268);
+    SessionStatsLoot(b, shown, SessionStatsX(0), 492, SessionStatsSpan(4), 430);
+    SessionStatsSessions(b, shown, SessionStatsX(4), 492, SessionStatsSpan(5), 430);
+    SessionStatsLosses(b, shown, SessionStatsX(9), 492, SessionStatsSpan(3), 430);
+    break;
+  case SessionStatsTab::kWeek:
+    SessionStatsWeekChart(b, shown);
+    SessionStatsFoes(b, shown.counts, SessionStatsX(7), 212, SessionStatsSpan(5), 300, 8, 50);
+    SessionStatsReputation(b, shown, SessionStatsX(0), 524, SessionStatsSpan(3), 398);
+    SessionStatsLoot(b, shown, SessionStatsX(3), 524, SessionStatsSpan(4), 398);
+    SessionStatsDays(b, shown, SessionStatsX(7), 524, SessionStatsSpan(5), 398);
+    break;
+  }
 }
 
 void CloseSessionStats()
@@ -1214,7 +2097,9 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
               {0, 0});
   SessionStatsBuilder builder{rect, font, unit};
   const auto          symbols = SessionStatsSymbolsFor(font);
-  SessionStatsLayout(builder, SessionStatsGather(symbols.star), symbols);
+  if (session_stats_tab == SessionStatsTab::kSession)
+    SessionStatsFindSprites(session_stats_events);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab), symbols);
   rect->SetAsLastSibling();
   object->SetActive(true);
   session_stats_panel = il2cpp::GcHandle::Strong(object);
@@ -1257,7 +2142,7 @@ bool CopySessionStatsImage()
   builder.fonts = &fonts;
   const SessionStatsSymbols symbols;
   builder.Box(0, 0, kSessionStatsWidth, kSessionStatsHeight, kSessionStatsBorder);
-  SessionStatsLayout(builder, SessionStatsGather(symbols.star), symbols);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab), symbols);
   GdiFlush();
 
   // CF_DIB: the header, then the rows bottom-up, each padded to four bytes, as the DIB section holds them.
@@ -1360,8 +2245,7 @@ void HideSessionStatsButton()
     button->SetActive(false);
 }
 
-// Places the button left of the battle statistics' button (or of the close button without it), as tall as the close
-// button; below the battle statistics' button when the title bar has no room left.
+// Places the button left of the close button, as tall as it; below it when the title bar has no room left.
 void PlaceSessionStatsButton(PlayerProfileViewController* view)
 {
   auto*       transform = view->transform();
@@ -1372,27 +2256,20 @@ void PlaceSessionStatsButton(PlayerProfileViewController* view)
     HideSessionStatsButton();
     how = "no title bar found";
   } else {
-    const float height = bar->close.height;
-    const float gap    = height * 0.3f;
-    auto*       other  = transform->FindNamed("CommunityMod_BattleStatsButton");
-    auto*       other_object = other ? other->gameObject() : nullptr;
-    auto*       other_rect   = other_object && other_object->activeInHierarchy()
-                                   ? other->As<unity::RectTransform>()
-                                   : nullptr;
-    const auto  neighbour = other_rect ? other_rect->RectIn(space) : bar->close;
+    const float height    = bar->close.height;
+    const float gap       = height * 0.3f;
+    const auto  neighbour = bar->close;
     const float right     = neighbour.x - gap;
     const float room      = right - (bar->title_end + gap);
     float       width     = std::min(room, height * 4.2f);
     unity::Rect place{};
     if (width >= height * 2.6f) {
       place = {right - width, bar->close.y, width, height};
-      how   = std::format("left of the {} ({:.0f} wide)", other_rect ? "battle statistics' button" : "close button",
-                          width);
+      how   = std::format("left of the close button ({:.0f} wide)", width);
     } else {
       width = height * 4.2f;
       place = {neighbour.x + neighbour.width - width, neighbour.y - height - gap * 0.5f, width, height};
-      how   = std::format("below the {} (title bar room {:.0f})",
-                          other_rect ? "battle statistics' button" : "close button", room);
+      how   = std::format("below the close button (title bar room {:.0f})", room);
     }
     auto* button = session_stats_button.Get<unity::GameObject>();
     if (!unity::Alive(button) || button->transform()->parent() != transform) {
@@ -1412,7 +2289,7 @@ void PlaceSessionStatsButton(PlayerProfileViewController* view)
           label->SetRaycastTarget(false);
           label->SetEnableWordWrapping(false);
           label->SetOverflowMode(unity::TMP_Text::Overflow::Ellipsis);
-          label->SetText("Sitzung");
+          label->SetText("Statistik");
           label_rect->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-height * 0.3f, 0}, {0, 0});
           text.Get<unity::GameObject>()->SetActive(true);
         }
@@ -1482,10 +2359,22 @@ void SessionStatsProfileFrame()
         auto* rect = control.rect.Get<unity::RectTransform>();
         if (!unity::Alive(rect) || !MouseOver(rect))
           continue;
-        if (control.action == SessionStatsAction::kClose)
+        switch (control.action) {
+        case SessionStatsAction::kClose:
           CloseSessionStats();
-        else
+          break;
+        case SessionStatsAction::kCopy:
           SessionStatsCopy();
+          break;
+        case SessionStatsAction::kSession:
+        case SessionStatsAction::kToday:
+        case SessionStatsAction::kWeek:
+          session_stats_tab = control.action == SessionStatsAction::kSession ? SessionStatsTab::kSession
+                              : control.action == SessionStatsAction::kToday ? SessionStatsTab::kToday
+                                                                             : SessionStatsTab::kWeek;
+          ShowSessionStats(space, text->font());
+          break;
+        }
         return;
       }
     auto* button = session_stats_button.Get<unity::GameObject>();
@@ -1528,7 +2417,11 @@ void SessionStatsFrame()
     session_stats_first_frame = now;
     session_stats_logged      = now;
     session_stats_battles     = session_stats::Battles(session_stats_start);
+    session_stats_flushed     = now;
+    session_stats_saved       = now;
   }
+  if (!session_stats_book_loaded)
+    SessionStatsLoadBook();
   SessionStatsProfileFrame();
   if (now - session_stats_battles_checked >= kSessionStatsBattlePeriod) {
     session_stats_battles_checked = now;
@@ -1549,7 +2442,16 @@ void SessionStatsFrame()
       && now - session_stats_events_checked >= kSessionStatsEventPeriod) {
     session_stats_events_checked = now;
     SessionStatsReadEvents();
+    SessionStatsFindSprites(session_stats_events);
   }
+  if (now - session_stats_art_checked >= kSessionStatsArtPeriod) {
+    session_stats_art_checked = now;
+    SessionStatsCollectArt();
+  }
+  if (now - session_stats_flushed >= kSessionStatsFlushPeriod)
+    SessionStatsFlush();
+  if (now - session_stats_saved >= kSessionStatsSavePeriod)
+    SessionStatsSaveBook();
   if (now - session_stats_logged >= kSessionStatsLogPeriod) {
     session_stats_logged = now;
     SessionStatsLog();
@@ -1558,7 +2460,12 @@ void SessionStatsFrame()
 
 void ResetSessionStats()
 {
-  // The session's numbers stay; the game's objects are gone.
+  // The day book is written now; the session's numbers stay; the game's objects are gone.
+  SessionStatsFlush();
+  SessionStatsSaveBook();
+  session_stats_art.clear();
+  session_stats_sprites.clear();
+  session_stats_sprites_ever = false;
   session_stats_button     = il2cpp::GcHandle();
   session_stats_panel      = il2cpp::GcHandle();
   session_stats_view       = il2cpp::GcHandle();
