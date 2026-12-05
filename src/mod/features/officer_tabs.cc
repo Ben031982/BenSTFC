@@ -797,8 +797,8 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
 
   const auto& state   = officer_tabs_state;
   const float width   = kOfficerTabsDialogW;
-  const float deleting = officer_tabs_deleting ? 110.0f : 0.0f;
-  const float height  = 130 + kOfficerTabsRow * static_cast<float>(state.tabs.size() + 1) + 70 + deleting + 20;
+  // The question whether to delete a tab stands in that tab's row, so the window keeps its size and rows.
+  const float height = 130 + kOfficerTabsRow * static_cast<float>(state.tabs.size() + 1) + 70 + 20;
   auto*       panel   = unity::CreateUiObject("NgoPanel", shade, panel_root);
   if (!panel)
     return;
@@ -832,11 +832,18 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
       if (tab.id == officer_tabs_focus)
         field->ActivateInputField();
     }
-    const auto count = officer_tabs::Count(state, officer_tabs_slots, tab.id);
-    b.Text(width - 230, y + 8, 140, 36, std::to_string(count) + (count == 1 ? " Crew" : " Crews"), kOfficerTabsSmall,
-           kOfficerTabsGrey);
-    b.Button(width - 28 - 44, y + 4, 44, 40, "X", kOfficerTabsRedBox, kOfficerTabsRed, OfficerTabsAction::kDelete,
-             tab.id, kOfficerTabsFont);
+    if (tab.id == officer_tabs_deleting) {
+      b.Button(width - 28 - 110 - 8 - 110, y + 4, 110, 40, "Löschen", kOfficerTabsRedBox, kOfficerTabsRed,
+               OfficerTabsAction::kConfirmDelete, tab.id);
+      b.Button(width - 28 - 110, y + 4, 110, 40, "Abbrechen", kOfficerTabsButton, kOfficerTabsWhite,
+               OfficerTabsAction::kCancelDelete);
+    } else {
+      const auto count = officer_tabs::Count(state, officer_tabs_slots, tab.id);
+      b.Text(width - 230, y + 8, 140, 36, std::to_string(count) + (count == 1 ? " Crew" : " Crews"),
+             kOfficerTabsSmall, kOfficerTabsGrey);
+      b.Button(width - 28 - 44, y + 4, 44, 40, "X", kOfficerTabsRedBox, kOfficerTabsRed, OfficerTabsAction::kDelete,
+               tab.id, kOfficerTabsFont);
+    }
     y += kOfficerTabsRow;
   }
   y += 14;
@@ -848,19 +855,6 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
   }
   b.Button(width - 28 - 180, y, 180, 48, "FERTIG", kOfficerTabsGreen, kOfficerTabsWhite, OfficerTabsAction::kDone, 0,
            kOfficerTabsFont);
-  y += 66;
-  if (const auto* tab = state.Find(officer_tabs_deleting)) {
-    const auto count = officer_tabs::Count(state, officer_tabs_slots, tab->id);
-    b.Box(x, y, width - 56, 100, kOfficerTabsWarn);
-    b.Text(x + 14, y + 8, width - 84, 36,
-           "Reiter <b>„" + tab->name + "“</b> löschen? " + std::to_string(count)
-               + (count == 1 ? " Crew darin bleibt" : " Crews darin bleiben") + " unter „Alle“.",
-           kOfficerTabsSmall, kOfficerTabsWhite);
-    b.Button(x + 14, y + 50, 150, 40, "Löschen", kOfficerTabsRedBox, kOfficerTabsRed,
-             OfficerTabsAction::kConfirmDelete, tab->id);
-    b.Button(x + 176, y + 50, 150, 40, "Abbrechen", kOfficerTabsButton, kOfficerTabsWhite,
-             OfficerTabsAction::kCancelDelete);
-  }
   OfficerTabsBuilder::Show(panel);
   shade->Call<"SetAsLastSibling">();
   OfficerTabsBuilder::Show(shade);
@@ -910,10 +904,14 @@ void OfficerTabsRun(OfficerPresetsViewController* view, const OfficerTabsControl
     return;
   case OfficerTabsAction::kDelete:
     OfficerTabsTakeNames();
-    officer_tabs_deleting = control.value;
-    officer_tabs_focus    = 0;
-    OfficerTabsBuildDialog(view);
-    return;
+    officer_tabs_focus = 0;
+    // A tab without crews goes at once; one with crews asks in its row first.
+    if (officer_tabs::Count(state, officer_tabs_slots, control.value) > 0) {
+      officer_tabs_deleting = control.value;
+      OfficerTabsBuildDialog(view);
+      return;
+    }
+    [[fallthrough]];
   case OfficerTabsAction::kConfirmDelete: {
     OfficerTabsTakeNames();
     const bool shown = state.Selected() == control.value;
