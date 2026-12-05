@@ -1806,39 +1806,69 @@ void SessionStats()
         "a list returns what came in since the one before");
   Check(Ledger().Update({{1, 100}}).empty(), "the first list brings nothing in");
 
-  // What came in, put to its source: chests, a fleet's cargo, an event's reward, the battle just before, the rest.
+  // What came in, put to its source: chests, the war room's chest, the refinery, an event's reward, a fleet's cargo,
+  // the battle just before, the rest.
+  const NameOf name = [](int64_t id) -> std::string {
+    switch (id) {
+    case 10:
+      return "Resource_Warchest_Keys";
+    case 11:
+      return "Resource_G7_Ore_Raw";
+    case 12:
+      return "Resource_G7_Ore_R1";
+    case 13:
+      return "Resource_Parsteel_T2_Raw";
+    case 14:
+      return "Resource_Parsteel_T2";
+    default:
+      return "Resource_Parsteel";
+    }
+  };
+  Check(OpensWarchest({{10, 5}}, name) && !OpensWarchest({{1, 5}}, name), "the war room's chest by its keys");
+  Check(Refines({{14, 3}}, {{13, 50}}, name) && Refines({{12, 40}}, {{11, 1000}}, name)
+            && !Refines({{12, 40}}, {{13, 50}}, name) && !Refines({{1, 40}}, {}, name),
+        "the refinery: a raw resource out, a refined one of it in");
   Attribution attribution;
   attribution.AddBattle(100, 1000, Kind::kRaid, 7);
   attribution.AddBattle(101, 1200, Kind::kHostile, 8);
   attribution.AddBattle(102, 1230, Kind::kPlayer, 9);
-  attribution.AddClaim(1305, 55);
   attribution.AddGains(1012, false, {}, "234", {{1, 500}});
+  Check(attribution.Settle(1056, name).empty() && attribution.Pending() == 1, "a list without a sign waits 45 s");
   attribution.AddGains(1015, true, {8}, "234 237", {{2, 6}});
+  attribution.AddGains(1016, false, {}, "47 234", {{1, 900}}, {{10, 5}});
+  attribution.AddGains(1017, false, {}, "234", {{12, 40}, {14, 3}}, {{11, 1000}, {13, 50}});
+  const auto early = attribution.Settle(1020, name);
+  Check(early.size() == 3 && early[0].source == Source::kChest && early[1].source == Source::kEvent
+            && early[1].rule == "Kriegsraum" && early[2].source == Source::kRefinery,
+        "chests, the war room's chest and the refinery at once");
+  Check(attribution.Settle(1057, name).size() == 1 && attribution.Gained()[0].at(1) == 500,
+        "after the wait to the battle just before: a raid");
+  attribution.AddClaim(1305, 55);
+  attribution.AddGains(1302, false, {}, "234 249", {{6, 21}});
+  attribution.AddGains(1303, false, {}, "234 249", {{6, 5}});
+  const auto rewarded = attribution.Settle(1306, name);
+  Check(rewarded.size() == 1 && rewarded[0].source == Source::kEvent && rewarded[0].event == 55,
+        "an event's reward at once, to one list");
   attribution.AddGains(1215, false, {7}, "234 249 250", {{1, 70}});
   attribution.AddGains(1220, false, {}, "234", {{3, 9}});
   attribution.AddGains(1225, false, {5}, "234 249 250", {{4, 2}});
-  attribution.AddGains(1300, false, {}, "234 249", {{6, 21}});
+  attribution.AddGains(1300, false, {9}, "234 249 250", {{5, 1}});
   attribution.AddGains(1400, false, {}, "234", {{1, 1}});
-  attribution.AddGains(1500, false, {}, "234", {});
-  Check(attribution.Settle(1056).empty() && attribution.Settle(1057).size() == 1
-            && attribution.Gained()[0].at(1) == 500,
-        "a list waits 45 s, then goes to the battle just before: a raid");
-  const auto settled = attribution.Settle(1500);
-  Check(settled.size() == 6 && settled[0].source == Source::kChest && settled[0].rule == "Kiste",
-        "with opened chests to the chests, even with a fleet's cargo");
+  const auto settled = attribution.Settle(1500, name);
+  Check(settled.size() == 6 && settled[0].source != Source::kEvent, "a reward goes to one list only");
   Check(settled[1].source == Source::kRaid && settled[1].rule == "Flotte" && settled[1].battle == 100
             && settled[1].fleet == 7,
         "a fleet's cargo to that fleet's last battle, not to the later battle of another fleet");
   Check(settled[2].source == Source::kPve && settled[2].battle == 101 && settled[2].rule == "Zeit",
         "without cargo to the battle that started last before, not to one that starts after");
   Check(settled[3].source == Source::kOther && settled[3].rule == "Flotte", "the cargo of a fleet without battle");
-  Check(settled[4].source == Source::kEvent && settled[4].event == 55 && settled[4].rule == "Event",
-        "with an event's reward counter going up within 10 s to the events");
+  Check(settled[4].source == Source::kPvp && settled[4].rule == "Flotte", "the cargo of the player's fleet");
   Check(settled[5].source == Source::kOther && settled[5].rule == "Rest", "else Sonstiges");
   Check(attribution.Gained()[static_cast<size_t>(Source::kRaid)].at(1) == 570
             && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(6) == 21
-            && attribution.Settle(9999).empty(),
-        "the amounts by source; each list once, an empty one not at all");
+            && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(1) == 900
+            && attribution.Settle(9999, name).empty() && attribution.Pending() == 0,
+        "the amounts by source; each list once");
   RewardCounters counters;
   Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) && !counters.See(56, 0),
         "a reward counter going up is a reward paid; the first look only learns it");
