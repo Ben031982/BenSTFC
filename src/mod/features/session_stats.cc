@@ -10,9 +10,9 @@
 //     player or the alliance has a place; milestone events report a meaningless place): place and points, and the
 //     change since first seen this session.
 // A "Sitzung" button in the own profile's title bar, left of the "Kampf-Statistik" button, opens a large panel; on
-// Windows its "Für Discord kopieren" button puts the statistics on the clipboard as an image. Generic symbols stand in
-// for the game's pictures, and the resource and event names come from the internal names while the game's German
-// names are not found. German text.
+// Windows its "Für Discord kopieren" button puts the panel, drawn the same way with GDI, on the clipboard as an image.
+// Generic symbols stand in for the game's pictures, and the resource and event names come from the internal names
+// while the game's German names are not found. German text.
 
 #include "config.h"
 #include "features/features.h"
@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <ctime>
@@ -698,49 +699,115 @@ constexpr float SessionStatsSpan(int columns)
 
 using SessionStatsAlign = unity::TMP_Text::Alignment;
 
-// Builds in base units from the top left of `parent`; `unit` scales them to the profile canvas.
+// Where a piece goes: its Unity parent while the panel is built, and its top left in base units from the panel's top
+// left, which the Discord image draws at.
+struct SessionStatsNode {
+  unity::Transform* transform = nullptr;
+  float             x         = 0;
+  float             y         = 0;
+  bool              valid     = true;
+
+  explicit operator bool() const
+  { return valid; }
+};
+
+#if _WIN32
+COLORREF SessionStatsRgb(unity::Color color)
+{
+  const auto byte = [](float value) { return static_cast<BYTE>(std::clamp(value, 0.0f, 1.0f) * 255 + 0.5f); };
+  return RGB(byte(color.r), byte(color.g), byte(color.b));
+}
+
+std::wstring SessionStatsWide(std::string_view text)
+{
+  if (text.empty())
+    return {};
+  const int    size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+  std::wstring wide(static_cast<size_t>(size), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
+  return wide;
+}
+#endif
+
+// Builds the panel in base units: as Unity objects under `parent`, `unit` scaling them to the profile canvas, or, on
+// Windows with `dc` set, drawn into the Discord image at one pixel per base unit, without the buttons.
 struct SessionStatsBuilder {
   unity::Transform* parent;
   il2cpp::Object*   font;
   float             unit;
+#if _WIN32
+  HDC                   dc = nullptr;
+  std::map<int, HFONT>* fonts = nullptr;
+#endif
 
-  unity::RectTransform* Rect(const char* name, float x, float y, float w, float h, unity::Transform* in = nullptr)
+  bool Drawing() const
   {
-    il2cpp::GcHandle root;
-    auto*            rect = unity::CreateUiObject(name, in ? in : parent, root);
-    if (!rect)
-      return nullptr;
-    rect->Place({0, 1}, {0, 1}, {0, 1}, {w * unit, h * unit}, {x * unit, -y * unit});
-    rect->gameObject()->SetActive(true);
-    return rect;
+#if _WIN32
+    return dc != nullptr;
+#else
+    return false;
+#endif
   }
 
-  unity::RectTransform* Box(float x, float y, float w, float h, unity::Color color, unity::Transform* in = nullptr)
+  SessionStatsNode Place(const char* name, float x, float y, float w, float h, SessionStatsNode in)
   {
-    auto* rect = Rect("NgoSessionStatsBox", x, y, w, h, in);
-    if (auto* image = rect ? rect->gameObject()->AddComponent<unity::Image>() : nullptr) {
+    SessionStatsNode node{nullptr, in.x + x, in.y + y, true};
+    if (Drawing())
+      return node;
+    il2cpp::GcHandle root;
+    auto*            rect = unity::CreateUiObject(name, in.transform ? in.transform : parent, root);
+    if (!rect)
+      return {nullptr, node.x, node.y, false};
+    rect->Place({0, 1}, {0, 1}, {0, 1}, {w * unit, h * unit}, {x * unit, -y * unit});
+    rect->gameObject()->SetActive(true);
+    node.transform = rect;
+    return node;
+  }
+
+  SessionStatsNode Box(float x, float y, float w, float h, unity::Color color, SessionStatsNode in = {})
+  {
+    auto node = Place("NgoSessionStatsBox", x, y, w, h, in);
+#if _WIN32
+    if (Drawing()) {
+      RECT area{static_cast<LONG>(std::lround(node.x)), static_cast<LONG>(std::lround(node.y)),
+                static_cast<LONG>(std::lround(node.x + w)), static_cast<LONG>(std::lround(node.y + h))};
+      area.right  = std::max(area.right, area.left + 1);
+      area.bottom = std::max(area.bottom, area.top + 1);
+      HBRUSH brush = CreateSolidBrush(SessionStatsRgb(color));
+      FillRect(dc, &area, brush);
+      DeleteObject(brush);
+      return node;
+    }
+#endif
+    if (auto* image = node.transform ? node.transform->gameObject()->AddComponent<unity::Image>() : nullptr) {
       image->SetColor(color);
       image->SetRaycastTarget(true);
     }
-    return rect;
+    return node;
   }
 
   // A card with a thin edge and an upper-case heading.
-  unity::RectTransform* Card(float x, float y, float w, float h, std::string_view heading)
+  SessionStatsNode Card(float x, float y, float w, float h, std::string_view heading)
   {
     Box(x - 1, y - 1, w + 2, h + 2, kSessionStatsCardEdge);
-    auto* card = Box(x, y, w, h, kSessionStatsCard);
+    auto card = Box(x, y, w, h, kSessionStatsCard);
     if (card && !heading.empty())
       Text(14, 10, w - 28, 22, heading, 14, kSessionStatsHeading, SessionStatsAlign::Left, card);
     return card;
   }
 
   unity::TMP_Text* Text(float x, float y, float w, float h, std::string_view text, float size, unity::Color color,
-                        SessionStatsAlign alignment = SessionStatsAlign::Left, unity::Transform* in = nullptr,
+                        SessionStatsAlign alignment = SessionStatsAlign::Left, SessionStatsNode in = {},
                         bool wrap = false)
   {
-    auto* rect  = Rect("NgoSessionStatsText", x, y, w, h, in);
-    auto* label = rect ? rect->gameObject()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
+    auto node = Place("NgoSessionStatsText", x, y, w, h, in);
+#if _WIN32
+    if (Drawing()) {
+      Paint(node, w, h, text, size, color, alignment, wrap);
+      return nullptr;
+    }
+#endif
+    auto* label = node.transform ? node.transform->gameObject()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
     if (!label)
       return nullptr;
     label->SetFont(font);
@@ -754,21 +821,56 @@ struct SessionStatsBuilder {
     return label;
   }
 
-  // A generic symbol: letters on a coloured square, where the game's picture would be.
-  void Symbol(float x, float y, float size, std::string_view mark, unity::Color color, unity::Transform* in)
+#if _WIN32
+  // The text in Segoe UI, centred on its box's height as the panel's texts are, cut with "..." when too long.
+  void Paint(SessionStatsNode node, float w, float h, std::string_view text, float size, unity::Color color,
+                SessionStatsAlign alignment, bool wrap)
   {
-    if (auto* box = Box(x, y, size, size, color, in))
+    const int pixels = std::max(6, static_cast<int>(std::lround(size)));
+    auto&     font_of = (*fonts)[pixels];
+    if (!font_of)
+      font_of = CreateFontW(-pixels, 0, 0, 0, pixels >= 24 ? FW_SEMIBOLD : FW_NORMAL, FALSE, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                            DEFAULT_PITCH, L"Segoe UI");
+    SelectObject(dc, font_of);
+    SetTextColor(dc, SessionStatsRgb(color));
+    auto wide = SessionStatsWide(text);
+    RECT area{static_cast<LONG>(std::lround(node.x)), static_cast<LONG>(std::lround(node.y)),
+              static_cast<LONG>(std::lround(node.x + w)), static_cast<LONG>(std::lround(node.y + h))};
+    UINT flags = DT_NOPREFIX | DT_END_ELLIPSIS
+                 | (alignment == SessionStatsAlign::Center  ? DT_CENTER
+                    : alignment == SessionStatsAlign::Right ? DT_RIGHT
+                                                            : DT_LEFT);
+    if (!wrap) {
+      DrawTextW(dc, wide.data(), static_cast<int>(wide.size()), &area, flags | DT_SINGLELINE | DT_VCENTER);
+      return;
+    }
+    RECT measure = area;
+    DrawTextW(dc, wide.data(), static_cast<int>(wide.size()), &measure, flags | DT_WORDBREAK | DT_CALCRECT);
+    const LONG used = std::min(measure.bottom - measure.top, area.bottom - area.top);
+    area.top += (area.bottom - area.top - used) / 2;
+    DrawTextW(dc, wide.data(), static_cast<int>(wide.size()), &area, flags | DT_WORDBREAK);
+  }
+#endif
+
+  // A generic symbol: letters on a coloured square, where the game's picture would be.
+  void Symbol(float x, float y, float size, std::string_view mark, unity::Color color, SessionStatsNode in)
+  {
+    if (auto box = Box(x, y, size, size, color, in))
       Text(0, 0, size, size, mark, size * (mark.size() > 2 ? 0.30f : 0.38f), kSessionStatsWhite,
            SessionStatsAlign::Center, box);
   }
 
+  // A clickable box; the image leaves the buttons out.
   unity::TMP_Text* Button(float x, float y, float w, float h, std::string_view label, unity::Color color,
                           SessionStatsAction action)
   {
-    auto* rect = Box(x, y, w, h, color);
-    if (!rect)
+    if (Drawing())
       return nullptr;
-    session_stats_controls.push_back({il2cpp::GcHandle::Strong(rect), action});
+    auto rect = Box(x, y, w, h, color);
+    if (!rect.transform)
+      return nullptr;
+    session_stats_controls.push_back({il2cpp::GcHandle::Strong(rect.transform), action});
     return Text(0, 0, w, h, label, 17, kSessionStatsWhite, SessionStatsAlign::Center, rect);
   }
 };
@@ -779,7 +881,7 @@ void SessionStatsKpi(SessionStatsBuilder& b, int index, std::string_view label, 
   constexpr float y = 78;
   const float     x = SessionStatsX(index * 2);
   const float     w = SessionStatsSpan(2);
-  auto*           card = b.Card(x, y, w, 122, "");
+  auto            card = b.Card(x, y, w, 122, "");
   if (!card)
     return;
   b.Box(0, 0, 4, 122, color, card);
@@ -795,10 +897,14 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   b.Box(0, 63, w, 1, kSessionStatsBorder);
   b.Text(22, 12, 300, 40, "SITZUNGSSTATISTIK", 27, kSessionStatsWhite);
   b.Box(330, 27, 10, 10, kSessionStatsGreen);
-  b.Text(348, 14, 420, 36,
-         std::format("online seit {} · {}", SessionStatsClockOf(shown.start),
-                     session_stats::Duration(shown.now - shown.start)),
+  b.Text(348, 14, 600, 36,
+         std::format("{}online seit {} · {}", b.Drawing() ? SessionStatsDate(shown.start) + " · " : std::string(),
+                     SessionStatsClockOf(shown.start), session_stats::Duration(shown.now - shown.start)),
          18, kSessionStatsMuted);
+  if (b.Drawing()) {
+    b.Text(w - 22 - 400, 12, 400, 40, "NGO Community Mod", 16, kSessionStatsMuted, SessionStatsAlign::Right);
+    return;
+  }
   b.Button(w - 22 - 48, 12, 48, 40, "X", kSessionStatsClose, SessionStatsAction::kClose);
 #if _WIN32
   auto* label = b.Button(w - 22 - 48 - 12 - 280, 12, 280, 40, "Für Discord kopieren", kSessionStatsDiscord,
@@ -848,7 +954,7 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, co
 void SessionStatsTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const float x = SessionStatsX(0), y = 212, w = SessionStatsSpan(4), h = 268;
-  auto*       card = b.Card(x, y, w, h, "VERLAUF DER SITZUNG");
+  auto        card = b.Card(x, y, w, h, "VERLAUF DER SITZUNG");
   if (!card)
     return;
   b.Box(w - 250, 16, 10, 10, kSessionStatsBar, card);
@@ -898,7 +1004,7 @@ void SessionStatsTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown
 void SessionStatsFoes(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const float x = SessionStatsX(4), y = 212, w = SessionStatsSpan(5), h = 268;
-  auto*       card = b.Card(x, y, w, h, "KÄMPFE NACH GEGNERGRUPPE");
+  auto        card = b.Card(x, y, w, h, "KÄMPFE NACH GEGNERGRUPPE");
   if (!card)
     return;
   const auto  groups = SessionStatsGroups(shown.battles, false);
@@ -908,7 +1014,7 @@ void SessionStatsFoes(SessionStatsBuilder& b, const SessionStatsShown& shown)
     const auto& [group, tally] = groups[i];
     const float tx            = 14 + static_cast<float>(i % 2) * (tile + 8);
     const float ty            = 40 + static_cast<float>(i / 2) * 74;
-    auto*       box           = b.Box(tx, ty, tile, 66, kSessionStatsTile, card);
+    auto        box           = b.Box(tx, ty, tile, 66, kSessionStatsTile, card);
     if (!box)
       continue;
     const bool rest = i == 5 && group == Group::kHostile && groups.size() == 6
@@ -931,7 +1037,7 @@ void SessionStatsFoes(SessionStatsBuilder& b, const SessionStatsShown& shown)
 void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const float x = SessionStatsX(9), y = 212, w = SessionStatsSpan(3), h = 268;
-  auto*       card = b.Card(x, y, w, h, "RUF BEI DEN FRAKTIONEN");
+  auto        card = b.Card(x, y, w, h, "RUF BEI DEN FRAKTIONEN");
   if (!card)
     return;
   for (size_t i = 0; i < shown.factions.size(); ++i) {
@@ -955,7 +1061,7 @@ void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& sho
 void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const float x = SessionStatsX(0), y = 492, w = SessionStatsSpan(4), h = 430;
-  auto*       card = b.Card(x, y, w, h, "BEUTE");
+  auto        card = b.Card(x, y, w, h, "BEUTE");
   if (!card)
     return;
   const float spent_at  = w - 14 - 80;
@@ -988,16 +1094,16 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown)
            SessionStatsAlign::Left, card);
 }
 
-void SessionStatsEventCard(SessionStatsBuilder& b, unity::Transform* card, float x, float y, float w,
+void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float x, float y, float w,
                            const session_stats::Event& event, const SessionStatsSymbols& symbols)
 {
   constexpr float h   = 176;
-  auto*           box = b.Box(x, y, w, h, kSessionStatsTile, card);
+  auto            box = b.Box(x, y, w, h, kSessionStatsTile, card);
   if (!box)
     return;
   b.Box(0, 0, w, 32, kSessionStatsScopes[static_cast<size_t>(event.scope)], box);
   b.Text(10, 0, w - 110, 32, session_stats::Tag(event), 13, kSessionStatsWhite, SessionStatsAlign::Left, box);
-  if (auto* time = b.Box(w - 96, 6, 88, 20, kSessionStatsTime, box))
+  if (auto time = b.Box(w - 96, 6, 88, 20, kSessionStatsTime, box))
     b.Text(0, 0, 88, 20, session_stats::TimeLeft(event.remaining), 12, kSessionStatsWhite, SessionStatsAlign::Center,
            time);
   b.Text(10, 36, w - 20, 44, event.title, 15, kSessionStatsWhite, SessionStatsAlign::Left, box, true);
@@ -1031,7 +1137,7 @@ void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, 
   const float x = SessionStatsX(4), y = 492, w = SessionStatsSpan(8), h = 430;
   const auto  heading =
       std::format("BESTENLISTEN · DEINE PLÄTZE (VERÄNDERUNG SEIT {})", SessionStatsClockOf(shown.start));
-  auto*       card    = b.Card(x, y, w, h, heading);
+  auto        card    = b.Card(x, y, w, h, heading);
   if (!card)
     return;
   constexpr std::array<std::string_view, 3> kScopeNames{"Solo", "Allianz", "Server"};
@@ -1055,9 +1161,22 @@ void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, 
     SessionStatsEventCard(b, card, 14 + static_cast<float>(i % 4) * (cw + 10), 42 + static_cast<float>(i / 4) * 186,
                           cw, shown.events[i], symbols);
   if (more)
-    if (auto* box = b.Box(14 + 3 * (cw + 10), 42 + 186, cw, 176, kSessionStatsTile, card))
+    if (auto  box = b.Box(14 + 3 * (cw + 10), 42 + 186, cw, 176, kSessionStatsTile, card))
       b.Text(10, 0, cw - 20, 176, std::format("+{} weitere Events", shown.events.size() - 7), 18, kSessionStatsMuted,
              SessionStatsAlign::Center, box);
+}
+
+// The whole panel inside its one-unit edge, for the game and for the image alike.
+void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
+{
+  b.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
+  SessionStatsTop(b, shown);
+  SessionStatsKpis(b, shown, symbols);
+  SessionStatsTimeline(b, shown);
+  SessionStatsFoes(b, shown);
+  SessionStatsReputation(b, shown);
+  SessionStatsLoot(b, shown);
+  SessionStatsEvents(b, shown, symbols);
 }
 
 void CloseSessionStats()
@@ -1094,16 +1213,8 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
   rect->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kSessionStatsWidth * unit, kSessionStatsHeight * unit},
               {0, 0});
   SessionStatsBuilder builder{rect, font, unit};
-  builder.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
-  const auto symbols = SessionStatsSymbolsFor(font);
-  const auto shown   = SessionStatsGather(symbols.star);
-  SessionStatsTop(builder, shown);
-  SessionStatsKpis(builder, shown, symbols);
-  SessionStatsTimeline(builder, shown);
-  SessionStatsFoes(builder, shown);
-  SessionStatsReputation(builder, shown);
-  SessionStatsLoot(builder, shown);
-  SessionStatsEvents(builder, shown, symbols);
+  const auto          symbols = SessionStatsSymbolsFor(font);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star), symbols);
   rect->SetAsLastSibling();
   object->SetActive(true);
   session_stats_panel = il2cpp::GcHandle::Strong(object);
@@ -1113,37 +1224,16 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
 // --- The Discord image ---
 
 #if _WIN32
-std::wstring SessionStatsWide(std::string_view text)
-{
-  if (text.empty())
-    return {};
-  const int    size = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-  std::wstring wide(static_cast<size_t>(size), L'\0');
-  MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), size);
-  return wide;
-}
-
-// Draws the statistics on a dark background, a column of battles and reputation beside a column of loot, the events
-// below, and puts it on the clipboard as a bitmap (CF_DIB), which Discord pastes as an image. Nothing is saved.
+// Draws the panel as the game shows it, at one pixel per base unit and without its buttons, and puts it on the
+// clipboard as a bitmap (CF_DIB), which Discord pastes as an image. Nothing is saved.
 bool CopySessionStatsImage()
 {
-  const SessionStatsSymbols symbols;
-  const auto                shown  = SessionStatsGather(symbols.star);
-  const auto                groups = SessionStatsGroups(shown.battles, true);
-  const size_t              loot   = std::min<size_t>(shown.loot.size(), 14);
-
-  constexpr int kWidth = 1100, kPad = 28, kRow = 27, kColumn = 520;
-  const int     left_rows  = 1 + std::max<int>(1, static_cast<int>(groups.size())) + 2 + 3;
-  const int     right_rows = 1 + std::max<int>(1, static_cast<int>(loot));
-  const int     event_rows = 1 + std::max<int>(1, static_cast<int>(shown.events.size()));
-  const int     columns_y  = kPad + 48 + 70;
-  const int     events_y   = columns_y + std::max(left_rows, right_rows) * kRow + 18;
-  const int     height     = events_y + event_rows * kRow + 44;
-
-  BITMAPINFO info{};
+  constexpr int kWidth  = static_cast<int>(kSessionStatsWidth);
+  constexpr int kHeight = static_cast<int>(kSessionStatsHeight);
+  BITMAPINFO    info{};
   info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
   info.bmiHeader.biWidth       = kWidth;
-  info.bmiHeader.biHeight      = height;
+  info.bmiHeader.biHeight      = kHeight;
   info.bmiHeader.biPlanes      = 1;
   info.bmiHeader.biBitCount    = 24;
   info.bmiHeader.biCompression = BI_RGB;
@@ -1157,131 +1247,22 @@ bool CopySessionStatsImage()
       DeleteDC(dc);
     return false;
   }
-  const auto font_of = [](int size, int weight) {
-    return CreateFontW(-size, 0, 0, 0, weight, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                       CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
-  };
-  HFONT text_font     = font_of(18, FW_NORMAL);
-  HFONT small_font    = font_of(15, FW_NORMAL);
-  HFONT section_font  = font_of(17, FW_BOLD);
-  HFONT value_font    = font_of(26, FW_BOLD);
-  HFONT headline_font = font_of(30, FW_BOLD);
-  auto* old_bitmap    = SelectObject(dc, bitmap);
-  auto* old_font      = SelectObject(dc, text_font);
-
-  RECT   all{0, 0, kWidth, height};
-  HBRUSH background = CreateSolidBrush(RGB(11, 22, 38));
-  FillRect(dc, &all, background);
-  DeleteObject(background);
+  auto* old_bitmap = SelectObject(dc, bitmap);
+  auto* old_font   = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
   SetBkMode(dc, TRANSPARENT);
 
-  constexpr COLORREF kWhite = RGB(227, 237, 245), kGrey = RGB(143, 163, 184), kHead = RGB(143, 180, 220),
-                     kGreen = RGB(95, 224, 138), kRed = RGB(255, 138, 138), kGold = RGB(255, 213, 74);
-  const auto draw = [&](int x, int y, std::string_view text, HFONT font, COLORREF color, bool right = false) {
-    SelectObject(dc, font);
-    SetTextColor(dc, color);
-    const auto wide = SessionStatsWide(text);
-    SIZE       extent{};
-    GetTextExtentPoint32W(dc, wide.c_str(), static_cast<int>(wide.size()), &extent);
-    TextOutW(dc, right ? x - extent.cx : x, y, wide.c_str(), static_cast<int>(wide.size()));
-    return static_cast<int>(extent.cx);
-  };
-
-  // The headline and the numbers on top.
-  draw(kPad, kPad - 4, "Sitzungsstatistik", headline_font, kWhite);
-  draw(kWidth - kPad, kPad + 6,
-       std::format("{} · {}–{} · {}", SessionStatsDate(shown.start), SessionStatsClockOf(shown.start),
-                   SessionStatsClockOf(shown.now), session_stats::Duration(shown.now - shown.start)),
-       small_font, kGrey, true);
-  const auto& total = shown.battles.Total();
-  const std::array<std::tuple<std::string, std::string, COLORREF>, 4> numbers{{
-      {"Kämpfe", std::format("{} ({} verloren)", battle_stats::Number(total.battles), total.losses), kWhite},
-      {"Rufpunkte", session_stats::Signed(shown.reputation_net), shown.reputation_net >= 0 ? kGreen : kRed},
-      {"Kisten", battle_stats::Number(shown.chests), kGold},
-      {"Raids", battle_stats::Number(shown.battles[battle_stats::Kind::kRaid].battles), kWhite},
-  }};
-  for (size_t i = 0; i < numbers.size(); ++i) {
-    const int x = kPad + static_cast<int>(i) * (kWidth - 2 * kPad) / 4;
-    draw(x, kPad + 48, std::get<0>(numbers[i]), small_font, kHead);
-    draw(x, kPad + 68, std::get<1>(numbers[i]), value_font, std::get<2>(numbers[i]));
-  }
-
-  // Left: the enemy groups and the reputation.
-  int y = columns_y;
-  draw(kPad, y, "Kämpfe nach Gegnergruppe", section_font, kHead);
-  y += kRow;
-  if (groups.empty()) {
-    draw(kPad, y, "noch keine Kämpfe", text_font, kGrey);
-    y += kRow;
-  }
-  for (const auto& [group, tally] : groups) {
-    draw(kPad, y, session_stats::kGroupNames[static_cast<size_t>(group)], text_font, kWhite);
-    if (tally.losses > 0)
-      draw(kPad + kColumn - 90, y + 2, std::format("{} verloren", tally.losses), small_font, kRed, true);
-    draw(kPad + kColumn, y, battle_stats::Number(tally.battles), text_font, kWhite, true);
-    y += kRow;
-  }
-  y += kRow;
-  draw(kPad, y, "Ruf bei den Fraktionen", section_font, kHead);
-  y += kRow;
-  for (const auto& faction : shown.factions) {
-    draw(kPad, y, faction.name, text_font, kWhite);
-    if (faction.spent > 0)
-      draw(kPad + kColumn - 130, y + 2, std::format("-{} verloren", session_stats::Short(faction.spent)), small_font,
-           kRed, true);
-    draw(kPad + kColumn, y, session_stats::Signed(faction.net), text_font, faction.net >= 0 ? kGreen : kRed, true);
-    y += kRow;
-  }
-
-  // Right: the loot.
-  const int rx = kWidth - kPad - kColumn;
-  y            = columns_y;
-  draw(rx, y, "Beute", section_font, kHead);
-  y += kRow;
-  if (loot == 0) {
-    draw(rx, y, "noch nichts bewegt", text_font, kGrey);
-    y += kRow;
-  }
-  for (size_t i = 0; i < loot; ++i) {
-    const auto& row = shown.loot[i];
-    draw(rx, y, row.text, text_font, kWhite);
-    if (row.spent > 0)
-      draw(rx + kColumn - 120, y + 2, "-" + session_stats::Short(row.spent), small_font, kRed, true);
-    if (row.gained > 0)
-      draw(rx + kColumn, y, session_stats::Signed(row.gained), text_font, kGreen, true);
-    y += kRow;
-  }
-
-  // Below: the events.
-  y = events_y;
-  draw(kPad, y, std::format("Bestenlisten · Plätze (Veränderung seit {})", SessionStatsClockOf(shown.start)),
-       section_font, kHead);
-  y += kRow;
-  if (shown.events.empty())
-    draw(kPad, y, "keine laufende Bestenliste mit Platz", text_font, kGrey);
-  for (const auto& event : shown.events) {
-    draw(kPad, y + 2, session_stats::Tag(event), small_font, kGrey);
-    draw(kPad + 150, y, event.title, text_font, kWhite);
-    if (event.rank > 0) {
-      const int width = draw(kPad + 560, y, std::format("#{}", event.rank), text_font, kGold);
-      const auto change = session_stats_event_log.RankChange(event);
-      if (change != 0)
-        draw(kPad + 568 + width, y + 2, SessionStatsRankChange(change, symbols), small_font,
-             change > 0 ? kGreen : kRed);
-    }
-    const auto gained = session_stats_event_log.ScoreChange(event);
-    draw(kPad + 690, y, std::format("{} Pkt.", session_stats::Short(event.score)), text_font, kWhite);
-    if (gained > 0)
-      draw(kPad + 860, y + 2, session_stats::Signed(gained), small_font, kGreen);
-    draw(kWidth - kPad, y + 2, "noch " + session_stats::TimeLeft(event.remaining), small_font, kGrey, true);
-    y += kRow;
-  }
-  draw(kWidth - kPad, height - 30, "NGO Community Mod", small_font, kGrey, true);
+  std::map<int, HFONT> fonts;
+  SessionStatsBuilder  builder{nullptr, nullptr, 1};
+  builder.dc    = dc;
+  builder.fonts = &fonts;
+  const SessionStatsSymbols symbols;
+  builder.Box(0, 0, kSessionStatsWidth, kSessionStatsHeight, kSessionStatsBorder);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star), symbols);
   GdiFlush();
 
   // CF_DIB: the header, then the rows bottom-up, each padded to four bytes, as the DIB section holds them.
   const size_t stride = (static_cast<size_t>(kWidth) * 3 + 3) & ~static_cast<size_t>(3);
-  const size_t bytes  = stride * static_cast<size_t>(height);
+  const size_t bytes  = stride * static_cast<size_t>(kHeight);
   bool         copied = false;
   if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + bytes)) {
     if (auto* target = static_cast<unsigned char*>(GlobalLock(memory))) {
@@ -1305,7 +1286,7 @@ bool CopySessionStatsImage()
 
   SelectObject(dc, old_font);
   SelectObject(dc, old_bitmap);
-  for (HFONT font : {text_font, small_font, section_font, value_font, headline_font})
+  for (const auto& [size, font] : fonts)
     DeleteObject(font);
   DeleteObject(bitmap);
   DeleteDC(dc);
