@@ -1084,4 +1084,93 @@ private:
   std::deque<int64_t>         recent_;
   std::unordered_set<int64_t> seen_;
 };
+
+// --- Event pictures kept over a restart ---
+
+// Which picture file each running event uses and until when (Unix seconds); events with the same picture share the
+// file. The file names are the game's own (40 hex digits, ".png"), so a changed list cannot point anywhere else.
+class PictureIndex
+{
+public:
+  static constexpr int64_t kMaxSeconds = 14 * 86400;
+
+  struct Entry {
+    std::string picture;
+    int64_t     until = 0;
+  };
+
+  static bool ValidName(std::string_view name)
+  {
+    return name.size() == 44 && name.ends_with(".png")
+           && std::ranges::all_of(name.substr(0, 40), [](char c) {
+                return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+              });
+  }
+
+  // False when the name is no picture file or nothing changed.
+  bool Set(int64_t event, std::string_view picture, int64_t until, int64_t now)
+  {
+    if (!ValidName(picture))
+      return false;
+    const Entry entry{std::string(picture), std::min(until, now + kMaxSeconds)};
+    auto&       kept = entries_[event];
+    if (kept.picture == entry.picture && kept.until == entry.until)
+      return false;
+    kept = entry;
+    return true;
+  }
+
+  // Drops the events that ended; true when one went.
+  bool Expire(int64_t now)
+  { return std::erase_if(entries_, [&](const auto& entry) { return entry.second.until <= now; }) > 0; }
+
+  const Entry* Of(int64_t event) const
+  {
+    const auto found = entries_.find(event);
+    return found != entries_.end() ? &found->second : nullptr;
+  }
+
+  // The picture files still in use.
+  std::unordered_set<std::string> Pictures() const
+  {
+    std::unordered_set<std::string> pictures;
+    for (const auto& [event, entry] : entries_)
+      pictures.insert(entry.picture);
+    return pictures;
+  }
+
+  const std::map<int64_t, Entry>& Entries() const
+  { return entries_; }
+
+  toml::table ToToml() const
+  {
+    toml::table events;
+    for (const auto& [event, entry] : entries_)
+      events.insert(std::to_string(event), toml::table{{"picture", entry.picture}, {"until", entry.until}});
+    return toml::table{{"version", 1}, {"events", std::move(events)}};
+  }
+
+  // Reads what ToToml wrote; entries with a bad id or file name are left out.
+  static PictureIndex FromToml(const toml::table& root)
+  {
+    PictureIndex index;
+    if (const auto* events = root["events"].as_table())
+      for (const auto& [key, node] : *events) {
+        int64_t    event = 0;
+        const auto text  = key.str();
+        const auto end   = text.data() + text.size();
+        const auto read  = std::from_chars(text.data(), end, event);
+        const auto* entry = node.as_table();
+        if (read.ec != std::errc() || read.ptr != end || !entry)
+          continue;
+        const auto picture = (*entry)["picture"].value_or(std::string());
+        if (ValidName(picture))
+          index.entries_[event] = {picture, (*entry)["until"].value_or(int64_t{0})};
+      }
+    return index;
+  }
+
+private:
+  std::map<int64_t, Entry> entries_;
+};
 } // namespace session_stats

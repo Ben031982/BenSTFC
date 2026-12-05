@@ -8,7 +8,8 @@
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
-//     pictures once the game's event screen showed them (a small copy of its downloaded picture, else its generic one).
+//     pictures once the game's event screen showed them (a small copy of its downloaded picture, else its generic one);
+//     the copies are kept as PNG files in community_patch_event_pictures while their events run.
 // A day book keeps per game day (from [ngo] battle_stats_reset_hour) the battles, losses, resources, chests, time
 // played and sessions in community_patch_session_history.toml for 14 days; on its first start it takes over the days
 // of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
@@ -48,6 +49,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -699,7 +701,15 @@ struct SessionStatsArt {
   float            height = 0;
   unity::Rect      region{};
   std::string      source;
+  // A copy the mod can save as PNG, and whether it is saved.
+  bool readable = false;
+  bool stored   = false;
 };
+// The copies kept over a restart: a folder in the mod's directory with the pictures and their list.
+constexpr std::string_view kSessionStatsPictureDir   = "community_patch_event_pictures";
+constexpr std::string_view kSessionStatsPictureIndex = "pictures.toml";
+auto& session_stats_pictures        = *new session_stats::PictureIndex;
+bool  session_stats_pictures_loaded = false;
 // The copies of each event's own picture, by event id, as its event screen showed it; the generic pictures by name.
 auto&                         session_stats_art     = *new std::unordered_map<int64_t, SessionStatsArt>;
 auto&                         session_stats_sprites = *new std::unordered_map<std::string, SessionStatsArt>;
@@ -817,14 +827,31 @@ void SessionStatsKeepArt(int64_t event, unity::Texture2D* texture)
   copy->Set<"hideFlags">(kSessionStatsKeepLoaded);
   SessionStatsGraphics::Class::Call<"Blit", void>(texture, copy);
   constexpr auto size = static_cast<float>(kSessionStatsArtSize);
-  const bool     again = !art.source.empty();
-  art.texture          = il2cpp::GcHandle::Strong(copy);
-  art.width            = size;
-  art.height           = size;
-  art.region           = {0, 0, size, size};
-  art.source           = name;
-  spdlog::info("[SessionStats] picture of event {}: {} ({}x{}) copied{}", event, name, width, height,
-               again ? " again" : "");
+  // Read back into a plain texture, which can be saved as PNG and keeps its pixels when the graphics device resets;
+  // the render texture stays only when that fails.
+  il2cpp::Object* kept = copy;
+  // Texture2D(width, height, TextureFormat.RGBA32, mipChain).
+  auto* readable = il2cpp::New<unity::Texture2D>(kSessionStatsArtSize, kSessionStatsArtSize, int32_t{4}, false);
+  if (readable) {
+    auto* previous = SessionStatsRenderTexture::Class::Get<"active", SessionStatsRenderTexture*>();
+    SessionStatsRenderTexture::Class::Set<"active">(copy);
+    readable->Call<"ReadPixels", void>(unity::Rect{0, 0, size, size}, int32_t{0}, int32_t{0});
+    readable->Call<"Apply", void>(false, false);
+    SessionStatsRenderTexture::Class::Set<"active">(previous);
+    readable->Set<"hideFlags">(kSessionStatsKeepLoaded);
+    unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(copy);
+    kept = readable;
+  }
+  const bool again = !art.source.empty();
+  art.texture      = il2cpp::GcHandle::Strong(kept);
+  art.width        = size;
+  art.height       = size;
+  art.region       = {0, 0, size, size};
+  art.source       = name;
+  art.readable     = readable != nullptr;
+  art.stored       = false;
+  spdlog::info("[SessionStats] picture of event {}: {} ({}x{}) copied{}{}", event, name, width, height,
+               again ? " again" : "", readable ? "" : " (not readable: for this session only)");
 }
 
 // While the game's event screen is open: the pictures of its event cards and of its detail view.
@@ -914,6 +941,130 @@ const SessionStatsArt* SessionStatsArtOf(const session_stats::Event& event)
     spdlog::info("[SessionStats] card of event {} ({}): {}", event.id, event.title, used);
   }
   return art;
+}
+
+// --- Event pictures kept over a restart ---
+
+std::filesystem::path SessionStatsPictureDir()
+{ return File::Path(kSessionStatsPictureDir); }
+
+void SessionStatsSavePictureIndex()
+{
+  std::error_code error;
+  std::filesystem::create_directories(SessionStatsPictureDir(), error);
+  const auto path      = SessionStatsPictureDir() / File::FromUtf8(kSessionStatsPictureIndex);
+  auto       temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    file << "# Bilder der laufenden Events für die Statistik der NGO-Mod; die Mod schreibt diese Datei selbst.\n\n"
+         << session_stats_pictures.ToToml() << '\n';
+    if (!file) {
+      spdlog::warn("[SessionStats] could not write the event pictures' list");
+      return;
+    }
+  }
+  std::filesystem::rename(temporary, path, error);
+  if (error)
+    spdlog::warn("[SessionStats] could not replace the event pictures' list: {}", error.message());
+}
+
+// Reads the kept pictures of the events that still run, drops the ended ones and deletes the picture files no event
+// uses any more. Once per game start.
+void SessionStatsLoadPictures()
+{
+  session_stats_pictures_loaded = true;
+  const auto      dir = SessionStatsPictureDir();
+  std::error_code error;
+  if (!std::filesystem::is_directory(dir, error))
+    return;
+  const auto index_path = dir / File::FromUtf8(kSessionStatsPictureIndex);
+  if (std::filesystem::exists(index_path, error)) {
+    try {
+      const auto name = index_path.u8string();
+      session_stats_pictures = session_stats::PictureIndex::FromToml(
+          toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size())));
+    } catch (const std::exception& exception) {
+      spdlog::warn("[SessionStats] could not read the event pictures' list: {}", exception.what());
+    }
+  }
+  const bool expired = session_stats_pictures.Expire(SessionStatsNow());
+  // Each file decoded once, shared by the events that use it.
+  std::unordered_map<std::string, il2cpp::GcHandle> decoded;
+  int32_t                                           loaded = 0;
+  for (const auto& [event, entry] : session_stats_pictures.Entries()) {
+    auto& handle = decoded[entry.picture];
+    if (!handle.Get()) {
+      std::ifstream        file(dir / File::FromUtf8(entry.picture), std::ios::binary);
+      std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+      auto*                texture = bytes.empty() ? nullptr : unity::Texture2D::Decode(bytes.data(), bytes.size());
+      if (!texture)
+        continue;
+      texture->Set<"hideFlags">(kSessionStatsKeepLoaded);
+      handle = il2cpp::GcHandle::Strong(texture);
+    }
+    auto* texture = handle.Get<unity::Texture2D>();
+    auto& art     = session_stats_art[event];
+    art.texture   = il2cpp::GcHandle::Strong(texture);
+    art.width     = static_cast<float>(texture->width());
+    art.height    = static_cast<float>(texture->height());
+    art.region    = {0, 0, art.width, art.height};
+    art.source    = entry.picture;
+    art.readable  = true;
+    art.stored    = true;
+    ++loaded;
+  }
+  // Only picture files of the mod's own naming go.
+  const auto used    = session_stats_pictures.Pictures();
+  int32_t    removed = 0;
+  for (const auto& item : std::filesystem::directory_iterator(dir, error)) {
+    const auto file = item.path().filename().u8string();
+    const auto name = std::string(file.begin(), file.end());
+    if (session_stats::PictureIndex::ValidName(name) && !used.contains(name) && std::filesystem::remove(item, error))
+      ++removed;
+  }
+  if (expired)
+    SessionStatsSavePictureIndex();
+  spdlog::info("[SessionStats] kept event pictures: {} events loaded, {} files removed", loaded, removed);
+}
+
+// Saves the copies of the running events' pictures that are not saved yet, with when the event ends.
+void SessionStatsStorePictures()
+{
+  if (!session_stats_pictures_loaded)
+    return;
+  const auto now     = SessionStatsNow();
+  bool       changed = false;
+  for (const auto& event : session_stats_events) {
+    auto found = session_stats_art.find(event.id);
+    if (found == session_stats_art.end())
+      continue;
+    auto& art     = found->second;
+    auto* texture = art.texture.Get<unity::Texture2D>();
+    if (art.stored || !art.readable || !session_stats::PictureIndex::ValidName(art.source) || !unity::Alive(texture))
+      continue;
+    art.stored = true;
+    std::error_code error;
+    std::filesystem::create_directories(SessionStatsPictureDir(), error);
+    const auto path = SessionStatsPictureDir() / File::FromUtf8(art.source);
+    if (!std::filesystem::exists(path, error)) {
+      using ImageConversion = il2cpp::Class<"UnityEngine.ImageConversionModule", "UnityEngine", "ImageConversion">;
+      auto*         png     = ImageConversion::Call<"EncodeToPNG", il2cpp::Array<uint8_t>*>(texture);
+      std::ofstream file(path, std::ios::binary | std::ios::trunc);
+      if (png && png->size() > 0)
+        file.write(reinterpret_cast<const char*>(png->data()), static_cast<std::streamsize>(png->size()));
+      if (!png || png->size() == 0 || !file) {
+        file.close();
+        std::filesystem::remove(path, error);
+        spdlog::warn("[SessionStats] could not save the picture of event {}", event.id);
+        continue;
+      }
+      spdlog::info("[SessionStats] saved the picture of event {} ({}, {} bytes)", event.id, art.source, png->size());
+    }
+    changed = session_stats_pictures.Set(event.id, art.source, now + event.remaining, now) || changed;
+  }
+  if (changed)
+    SessionStatsSavePictureIndex();
 }
 
 // --- What the panel and the image show ---
@@ -2484,6 +2635,8 @@ void SessionStatsFrame()
   }
   if (!session_stats_book_loaded)
     SessionStatsLoadBook();
+  if (!session_stats_pictures_loaded)
+    SessionStatsLoadPictures();
   SessionStatsProfileFrame();
   if (now - session_stats_battles_checked >= kSessionStatsBattlePeriod) {
     session_stats_battles_checked = now;
@@ -2509,6 +2662,7 @@ void SessionStatsFrame()
   if (now - session_stats_art_checked >= kSessionStatsArtPeriod) {
     session_stats_art_checked = now;
     SessionStatsCollectArt();
+    SessionStatsStorePictures();
   }
   if (now - session_stats_flushed >= kSessionStatsFlushPeriod)
     SessionStatsFlush();

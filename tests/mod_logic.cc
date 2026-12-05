@@ -1914,6 +1914,34 @@ void SessionStats()
   back.Prune(dec5 + 12);
   Check(!back.Days().contains(dec5 - 3) && back.Days().contains(dec5 - 1), "the book keeps 14 days");
 
+  // The kept event pictures: the game's file names only, until the event ends, at most 14 days.
+  const std::string a_png = "83351cfb4090cbd3401da391769282d423963da4.png";
+  const std::string b_png = "3f85202a116bd43601cd63888ccad344f797bbdc.png";
+  Check(PictureIndex::ValidName(a_png) && !PictureIndex::ValidName("../community_patch_settings.toml")
+            && !PictureIndex::ValidName("83351CFB4090CBD3401DA391769282D423963DA4.png")
+            && !PictureIndex::ValidName("83351cfb4090cbd3401da391769282d423963da4.jpg"),
+        "only the game's picture names");
+  PictureIndex pictures;
+  const int64_t now = 1'800'000'000;
+  Check(pictures.Set(1, a_png, now + 3600, now) && !pictures.Set(1, a_png, now + 3600, now), "set once");
+  Check(!pictures.Set(2, "evil/../x.png", now + 60, now), "a bad name is refused");
+  pictures.Set(2, a_png, now + 60, now);
+  pictures.Set(3, b_png, now + 100 * 86400, now);
+  Check(pictures.Of(3)->until == now + PictureIndex::kMaxSeconds && pictures.Pictures().size() == 2,
+        "at most 14 days, shared files counted once");
+  std::ostringstream pictures_text;
+  pictures_text << pictures.ToToml();
+  auto read_pictures = PictureIndex::FromToml(toml::parse(pictures_text.str()));
+  Check(read_pictures.Entries().size() == 3 && read_pictures.Of(1)->picture == a_png
+            && read_pictures.Of(2)->until == now + 60,
+        "the list's file keeps the events");
+  Check(read_pictures.Expire(now + 61) && !read_pictures.Of(2) && read_pictures.Of(1)
+            && !read_pictures.Expire(now + 61),
+        "ended events go");
+  const auto tampered = PictureIndex::FromToml(
+      toml::parse("[events]\n\"5\" = { picture = \"../../x.png\", until = 1 }\nx = { picture = \"" + a_png + "\" }"));
+  Check(tampered.Entries().empty(), "a changed list cannot point elsewhere");
+
   toml::table effective;
   Check(Config::Parse(toml::table{}, effective, false)->ui.session_stats, "on by default");
   Check(!Config::Parse(toml::parse("[ngo]\nsession_stats = false"), effective, false)->ui.session_stats,

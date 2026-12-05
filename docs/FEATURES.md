@@ -77,7 +77,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   the three factions' reputation from the full resource lists the server sends anyway (the first list is the
   start); chests opened; the running leaderboards in which the player or the alliance has a place, with place and
   points and the change since first seen (milestone events are left out), with the event's picture once the
-  game's event screen showed it. A day book keeps per game day (from `[ngo] battle_stats_reset_hour` local time,
+  game's event screen showed it (a 256×256 copy, kept as PNG in `community_patch_event_pictures` while the event
+  runs, so it is there after a restart). A day book keeps per game day (from `[ngo] battle_stats_reset_hour` local time,
   5 by default; a week from Monday) the battles, losses, resources, chests, time played, sessions and battles and
   reputation per hour in `community_patch_session_history.toml`, 14 days; battles fought between sessions are
   counted from the game's list on the next start, and the days of the earlier battle statistics
