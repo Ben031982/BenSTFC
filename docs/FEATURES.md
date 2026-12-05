@@ -84,7 +84,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   counted from the game's list on the next start, and the days of the earlier battle statistics
   (`community_patch_battle_stats.toml`) are taken over once, by kind only. Nothing is asked from the server. A
   "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
-  "Woche"; on Windows "Für Discord kopieren" puts the open tab on the clipboard as an image. Generic symbols
+  "Woche" (the leaderboards scroll with the mouse wheel); on Windows "Für Discord kopieren" puts the open tab on
+  the clipboard as an image. Generic symbols
   stand in for the groups and factions, and resource and event names come from internal names. Test build.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by

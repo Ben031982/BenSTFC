@@ -1069,11 +1069,10 @@ void SessionStatsStorePictures()
 
 // --- What the panel and the image show ---
 
-// What the font can draw, so the texts fall back to plain letters where it cannot.
+// What the font can draw, so the texts fall back to plain letters where it cannot. A place's change is written as
+// "+2" and "-2": the game's font claims the triangles but draws another sign for them.
 struct SessionStatsSymbols {
   std::string star = "★";
-  std::string up   = "▲";
-  std::string down = "▼";
 };
 
 SessionStatsSymbols SessionStatsSymbolsFor(il2cpp::Object* font)
@@ -1085,9 +1084,7 @@ SessionStatsSymbols SessionStatsSymbolsFor(il2cpp::Object* font)
   checked       = font;
   const auto has = [&](int32_t codepoint) { return font->Call<"HasCharacter", bool>(codepoint); };
   symbols.star  = has(0x2605) ? "★" : "G";
-  symbols.up    = has(0x25B2) ? "▲" : "+";
-  symbols.down  = has(0x25BC) ? "▼" : "-";
-  spdlog::info("[SessionStats] the panel's font draws {} {} {}", symbols.star, symbols.up, symbols.down);
+  spdlog::info("[SessionStats] the panel's font draws {}", symbols.star);
   return symbols;
 }
 
@@ -1274,12 +1271,12 @@ std::string SessionStatsTallyText(const session_stats::Tally& tally)
                      battle_stats::Number(tally.losses));
 }
 
-std::string SessionStatsRankChange(int64_t change, const SessionStatsSymbols& symbols)
+std::string SessionStatsRankChange(int64_t change)
 {
   if (change > 0)
-    return symbols.up + " " + std::to_string(change);
+    return "+" + std::to_string(change);
   if (change < 0)
-    return symbols.down + " " + std::to_string(-change);
+    return "-" + std::to_string(-change);
   return "=";
 }
 
@@ -1659,7 +1656,7 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
 #endif
 }
 
-void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
+void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const auto& total = shown.counts.total;
   SessionStatsKpi(b, 0, "KÄMPFE", battle_stats::Number(total.battles), kSessionStatsWhite,
@@ -1692,7 +1689,7 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, co
                     : best.count > 1 ? std::format("{}× #{}", best.count, best.rank)
                                      : std::format("#{}", best.rank),
                     kSessionStatsGold,
-                    climber ? std::format("{} {} {}", symbols.up, by, climber->title)
+                    climber ? std::format("+{} {}", by, climber->title)
                     : shown.events.empty() ? std::string("keine Bestenliste mit Platz")
                                            : std::string("seit Beginn unverändert"));
     return;
@@ -2007,7 +2004,7 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
 // An event: its picture with the tag and the time left on it when the game has shown one, else a coloured band; then
 // the title, the place and the points.
 void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float x, float y, float w,
-                           const session_stats::Event& event, const SessionStatsSymbols& symbols)
+                           const session_stats::Event& event)
 {
   constexpr float h   = 176;
   auto            box = b.Box(x, y, w, h, kSessionStatsTile, card);
@@ -2040,7 +2037,7 @@ void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float 
     const auto rank_change = session_stats_event_log.RankChange(event);
     b.Text(10, rank_y, 120, big + 8, std::format("#{}", event.rank), big, kSessionStatsGold, SessionStatsAlign::Left,
            box);
-    b.Text(130, rank_y + 8, w - 140, 26, SessionStatsRankChange(rank_change, symbols), 16,
+    b.Text(130, rank_y + 8, w - 140, 26, SessionStatsRankChange(rank_change), 16,
            rank_change > 0   ? kSessionStatsGreen
            : rank_change < 0 ? kSessionStatsRed
                              : kSessionStatsMuted,
@@ -2066,7 +2063,49 @@ void SessionStatsEventCard(SessionStatsBuilder& b, SessionStatsNode card, float 
          box);
 }
 
-void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
+struct SessionStatsScrollRect : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "ScrollRect">;
+};
+struct SessionStatsRectMask : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RectMask2D">;
+};
+
+// The leaderboards' scrolling: the list and the scroll bar's thumb while the panel is open, the sizes in base units,
+// and how far the list is scrolled, kept over the panel's rebuilds.
+struct SessionStatsScroll {
+  il2cpp::GcHandle list;
+  il2cpp::GcHandle thumb;
+  float            view   = 0;
+  float            total  = 0;
+  float            unit   = 1;
+  float            offset = 0;
+};
+auto& session_stats_scroll = *new SessionStatsScroll;
+
+// How far the list is scrolled, in base units: from the open panel, else as kept.
+float SessionStatsScrolled()
+{
+  auto* list = session_stats_scroll.list.Get<unity::RectTransform>();
+  if (unity::Alive(list) && session_stats_scroll.unit > 0)
+    session_stats_scroll.offset = list->Get<"anchoredPosition", unity::Vector2>().y / session_stats_scroll.unit;
+  return session_stats_scroll.offset;
+}
+
+// Moves the scroll bar's thumb to where the list is; every frame while the panel is open.
+void SessionStatsScrollFrame()
+{
+  auto*       thumb  = session_stats_scroll.thumb.Get<unity::RectTransform>();
+  const float view   = session_stats_scroll.view;
+  const float total  = session_stats_scroll.total;
+  if (!unity::Alive(thumb) || total <= view)
+    return;
+  const float offset = std::clamp(SessionStatsScrolled(), 0.0f, total - view);
+  const float top    = (view - view * view / total) * offset / (total - view);
+  thumb->Set<"anchoredPosition">(
+      unity::Vector2{thumb->Get<"anchoredPosition", unity::Vector2>().x, -top * session_stats_scroll.unit});
+}
+
+void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   const float x = SessionStatsX(4), y = 492, w = SessionStatsSpan(8), h = 430;
   const auto  heading =
@@ -2088,19 +2127,64 @@ void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, 
            14, kSessionStatsMuted, SessionStatsAlign::Left, card);
     return;
   }
-  const float cw     = (w - 28 - 30) / 4;
-  const bool  more   = shown.events.size() > 8;
-  const auto  cards  = more ? size_t{7} : shown.events.size();
-  for (size_t i = 0; i < cards; ++i)
-    SessionStatsEventCard(b, card, 14 + static_cast<float>(i % 4) * (cw + 10), 42 + static_cast<float>(i / 4) * 186,
-                          cw, shown.events[i], symbols);
-  if (more)
-    if (auto  box = b.Box(14 + 3 * (cw + 10), 42 + 186, cw, 176, kSessionStatsTile, card))
-      b.Text(10, 0, cw - 20, 176, std::format("+{} weitere Events", shown.events.size() - 7), 18, kSessionStatsMuted,
-             SessionStatsAlign::Center, box);
-  if (!b.Drawing()
-      && std::ranges::any_of(shown.events, [](const auto& event) { return !SessionStatsArtOf(event); }))
-    b.Text(14, h - 24, w - 28, 18,
+  const float cw = (w - 28 - 30) / 4;
+  // The image cannot scroll: seven cards and how many more.
+  if (b.Drawing()) {
+    const bool more  = shown.events.size() > 8;
+    const auto cards = more ? size_t{7} : shown.events.size();
+    for (size_t i = 0; i < cards; ++i)
+      SessionStatsEventCard(b, card, 14 + static_cast<float>(i % 4) * (cw + 10),
+                            42 + static_cast<float>(i / 4) * 186, cw, shown.events[i]);
+    if (more)
+      if (auto box = b.Box(14 + 3 * (cw + 10), 42 + 186, cw, 176, kSessionStatsTile, card))
+        b.Text(10, 0, cw - 20, 176, std::format("+{} weitere Events", shown.events.size() - 7), 18,
+               kSessionStatsMuted, SessionStatsAlign::Center, box);
+    return;
+  }
+  // In the game every event, four to a row and two rows in view; the mouse wheel or dragging scrolls the rest into
+  // view. The view cuts off what sticks out; the list starts above the view by as far as it was scrolled.
+  constexpr float view  = 362;
+  const auto      rows  = (shown.events.size() + 3) / 4;
+  const float     total = std::max(view, static_cast<float>(rows) * 186 - 10);
+  auto            frame = b.Box(14, 42, w - 28, view, unity::Color{0, 0, 0, 0}, card);
+  if (!frame.transform)
+    return;
+  auto* object = frame.transform->gameObject();
+  object->AddComponent<SessionStatsRectMask>();
+  const float offset = std::clamp(session_stats_scroll.offset, 0.0f, total - view);
+  auto        list   = b.Place("NgoSessionStatsEventList", 0, -offset, w - 28, total, frame);
+  if (!list.transform)
+    return;
+  for (size_t i = 0; i < shown.events.size(); ++i)
+    SessionStatsEventCard(b, list, static_cast<float>(i % 4) * (cw + 10), static_cast<float>(i / 4) * 186, cw,
+                          shown.events[i]);
+  session_stats_scroll.list   = il2cpp::GcHandle::Strong(list.transform);
+  session_stats_scroll.view   = view;
+  session_stats_scroll.total  = total;
+  session_stats_scroll.unit   = b.unit;
+  session_stats_scroll.offset = offset;
+  if (total > view) {
+    if (auto* scroll = object->AddComponent<SessionStatsScrollRect>()) {
+      scroll->Set<"content">(list.transform);
+      scroll->Set<"viewport">(frame.transform);
+      scroll->Set<"horizontal">(false);
+      scroll->Set<"vertical">(true);
+      // MovementType.Clamped: no bouncing past the ends.
+      scroll->Set<"movementType">(int32_t{2});
+      scroll->Set<"inertia">(false);
+      scroll->Set<"scrollSensitivity">(60 * b.unit);
+    }
+    // The scroll bar in the card's right edge.
+    if (auto track = b.Box(w - 11, 42, 5, view, kSessionStatsBarBack, card)) {
+      const float height = view * view / total;
+      auto        thumb  = b.Box(0, (view - height) * offset / (total - view), 5, height, kSessionStatsHeading, track);
+      session_stats_scroll.thumb = thumb.transform ? il2cpp::GcHandle::Strong(thumb.transform) : il2cpp::GcHandle();
+    }
+    b.Text(w - 274, h - 24, 260, 18, "Mausrad: weitere Events", 12, kSessionStatsMuted, SessionStatsAlign::Right,
+           card);
+  }
+  if (std::ranges::any_of(shown.events, [](const auto& event) { return !SessionStatsArtOf(event); }))
+    b.Text(14, h - 24, w - 300, 18,
            "Die Bilder erscheinen, sobald der Event-Bildschirm des Spiels sie einmal gezeigt hat.", 12,
            kSessionStatsMuted, SessionStatsAlign::Left, card);
 }
@@ -2244,18 +2328,18 @@ void SessionStatsDays(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
 }
 
 // The whole panel inside its one-unit edge, for the game and for the image alike.
-void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
+void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   b.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
   SessionStatsTop(b, shown);
-  SessionStatsKpis(b, shown, symbols);
+  SessionStatsKpis(b, shown);
   switch (shown.tab) {
   case SessionStatsTab::kSession:
     SessionStatsTimeline(b, shown);
     SessionStatsFoes(b, shown.counts, SessionStatsX(4), 212, SessionStatsSpan(5), 268, 6, 66);
     SessionStatsReputation(b, shown, SessionStatsX(9), 212, SessionStatsSpan(3), 268);
     SessionStatsLoot(b, shown, SessionStatsX(0), 492, SessionStatsSpan(4), 430);
-    SessionStatsEvents(b, shown, symbols);
+    SessionStatsEvents(b, shown);
     break;
   case SessionStatsTab::kToday:
     SessionStatsDayTimeline(b, shown);
@@ -2282,12 +2366,17 @@ void CloseSessionStats()
   session_stats_panel      = il2cpp::GcHandle();
   session_stats_copy_label = il2cpp::GcHandle();
   session_stats_controls.clear();
-  session_stats_open = false;
+  session_stats_open   = false;
+  session_stats_scroll = SessionStatsScroll{};
 }
 
-// Builds the panel anew in the middle of the profile, as large as the profile allows.
+// Builds the panel anew in the middle of the profile, as large as the profile allows; the leaderboards stay scrolled
+// as they were.
 void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
 {
+  SessionStatsScrolled();
+  session_stats_scroll.list  = il2cpp::GcHandle();
+  session_stats_scroll.thumb = il2cpp::GcHandle();
   if (auto* panel = session_stats_panel.Get<unity::GameObject>(); unity::Alive(panel))
     unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(panel);
   session_stats_controls.clear();
@@ -2312,7 +2401,7 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
   const auto          symbols = SessionStatsSymbolsFor(font);
   if (session_stats_tab == SessionStatsTab::kSession)
     SessionStatsFindSprites(session_stats_events);
-  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab), symbols);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab));
   rect->SetAsLastSibling();
   object->SetActive(true);
   session_stats_panel = il2cpp::GcHandle::Strong(object);
@@ -2355,7 +2444,7 @@ bool CopySessionStatsImage()
   builder.fonts = &fonts;
   const SessionStatsSymbols symbols;
   builder.Box(0, 0, kSessionStatsWidth, kSessionStatsHeight, kSessionStatsBorder);
-  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab), symbols);
+  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab));
   GdiFlush();
 
   // CF_DIB: the header, then the rows bottom-up, each padded to four bytes, as the DIB section holds them.
@@ -2611,6 +2700,7 @@ void SessionStatsProfileFrame()
     }
     if (SessionStatsClock::now() - session_stats_built >= kSessionStatsRebuild)
       ShowSessionStats(space, text->font());
+    SessionStatsScrollFrame();
   }
 }
 
@@ -2686,7 +2776,8 @@ void ResetSessionStats()
   session_stats_view       = il2cpp::GcHandle();
   session_stats_copy_label = il2cpp::GcHandle();
   session_stats_controls.clear();
-  session_stats_open = false;
+  session_stats_open   = false;
+  session_stats_scroll = SessionStatsScroll{};
 }
 
 bool InstallSessionStats()
