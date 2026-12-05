@@ -124,6 +124,8 @@ const SettingItem kSettingItems[] = {
      0, 0, false, [](const Config& c) { return c.ui.battle_stats ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0,
      0, false, [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Offizier-Voreinstellungen", "Eigene Reiter und Reihenfolge", "officer_tabs",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.officer_tabs ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1,
