@@ -175,6 +175,7 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "battle_summary"},
     {"ui", "battle_stats"},
     {"ui", "battle_stats_reset_hour"},
+    {"ui", "session_stats"},
     {"ui", "refinery_all"},
     {"ui", "officer_tabs"},
     {"ui", "update_check"},
@@ -966,6 +967,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "battle_summary", u.battle_summary);
   r.Read("ui", "battle_stats", u.battle_stats);
   r.ReadValid("ui", "battle_stats_reset_hour", u.battle_stats_reset_hour, [](int32_t v) { return v >= 0 && v <= 23; });
+  r.Read("ui", "session_stats", u.session_stats);
   r.Read("ui", "refinery_all", u.refinery_all);
   r.Read("ui", "officer_tabs", u.officer_tabs);
   r.Read("ui", "update_check", u.update_check);

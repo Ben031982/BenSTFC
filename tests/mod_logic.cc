@@ -6,6 +6,7 @@
 #include "features/territory_schedule.h"
 #include "features/mouse_navigation.h"
 #include "features/notification_audio.h"
+#include "features/session_stats.h"
 #include "features/ship_shortcut_hint.h"
 #include "features/toast_text.h"
 #include "features/announcements.h"
@@ -1764,6 +1765,98 @@ void BattleStats()
   Check(!set->ui.battle_stats && set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats and its reset hour");
 }
 
+// [ngo] session_stats: enemy groups, the resource ledger, German resource names, event tags and the texts.
+void SessionStats()
+{
+  using namespace session_stats;
+  using battle_stats::Kind;
+  Check(GroupOf(Kind::kHostile, "Hull_L70_Survey_Mirror_Universe_Romulan_Empire_Uncommon") == Group::kMirror,
+        "a mirror universe hostile");
+  Check(GroupOf(Kind::kHostile, "Hull_L68_Destroyer_Klg_Polaron_S1E1_G6") == Group::kPolaron, "a polaron prototype");
+  Check(GroupOf(Kind::kHostile, "Hull_L60_Battleship_AGG_Boss") == Group::kFaction, "a faction hostile");
+  Check(GroupOf(Kind::kHostile, "Hull_L50_Explorer_WOK_D3") == Group::kAugment, "an augment");
+  Check(GroupOf(Kind::kHostile, "Hull_L30_Destroyer_Klingon_LIVE") == Group::kHostile, "any other hostile");
+  Check(GroupOf(Kind::kPlayer, "Hull_L68_Destroyer_Klg_Polaron_S1E1_G6") == Group::kPlayer, "a player by kind");
+  Check(GroupOf(Kind::kRaid, "") == Group::kOther && GroupOf(Kind::kArmada, "Polaron") == Group::kOther,
+        "armadas, raids and the station together");
+
+  Battles battles(1000);
+  Check(battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "a battle at the start counts");
+  Check(!battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "the same battle counts once");
+  Check(!battles.Add(2, 999, Group::kMirror, Kind::kHostile, true, true), "a battle before the session does not");
+  battles.Add(3, 1310, Group::kPolaron, Kind::kHostile, false, false);
+  battles.Add(4, 1320, Group::kOther, Kind::kRaid, true, true);
+  Check(battles.Total().battles == 3 && battles.Total().losses == 1 && battles.Rewarded() == 2, "the totals");
+  Check(battles[Group::kPolaron].losses == 1 && battles[Kind::kRaid].wins == 1, "by group and by kind");
+  Check(battles.Buckets().at(0) == 1 && battles.Buckets().at(1) == 2, "per 5 minutes since the start");
+  Check(BucketsPerBar(12, 24) == 1 && BucketsPerBar(30, 24) == 2 && BucketsPerBar(100, 24) == 6,
+        "the timeline sums buckets to fit");
+
+  Ledger ledger;
+  ledger.Update({{1, 100}, {2, 50}});
+  ledger.Update({{1, 130}, {2, 40}, {3, 5}});
+  ledger.Update({{1, 120}, {2, 45}, {3, 5}});
+  Check(ledger.Start(1) == 100 && ledger.Now(1) == 120 && ledger.Gained(1) == 30 && ledger.Spent(1) == 10,
+        "gained and spent apart");
+  Check(ledger.Net(2) == -5 && ledger.Gained(2) == 5 && ledger.Spent(2) == 10, "the net change");
+  Check(ledger.Start(3) == 0 && ledger.Gained(3) == 5, "a resource first seen later starts at 0");
+  Check(ledger.Moved().size() == 3 && ledger.Lists() == 3, "what moved");
+
+  Check(LabelOf("Resource_FactionPoint_Romulan", "").reputation, "the reputation is no loot");
+  Check(LabelOf("Resource_Parts_Battleship_G6_Raw", "", "*").text == "Kampfschiff-Teile *6 (roh)", "parts");
+  Check(LabelOf("Resource_Parts_Survey_G6_R2", "").text == "Miner-Teile ★6 (ungewöhnlich)", "refined parts");
+  Check(LabelOf("Resource_G7_Hydrocarbon_Raw", "").text == "Kohlenwasserstoff ★7 (roh)", "a material");
+  Check(LabelOf("Resource_Tritanium_T2_Raw", "").text == "Tritanium (roh)", "raw tritanium");
+  Check(LabelOf("Resource_ROM_Polaron_Loot_G6_Raw", "ROM Crystals G6").key == "polaron_loot", "polaron loot");
+  Check(LabelOf("Resource_Token_CrescendoWarpUnc", "Crescendo Uncommon Warp Token").text
+            == "Crescendo Uncommon Warp Token",
+        "the spec's plain name when there is no German one");
+  Check(LabelOf("Resource_Gacha2", "Resource_GachaPrem").text == "Gacha2", "the id when the name is only an id");
+
+  const auto rows = LootRows({
+      {LabelOf("Resource_Agg_Loot_Raw_R1", ""), 100, 0},
+      {LabelOf("Resource_Agg_Loot_Raw_R2", ""), 50, 0},
+      {LabelOf("Resource_Tritanium_T2_Raw", ""), 1000, 0},
+      {LabelOf("Resource_FactionPoint_Klingon", ""), 5000, 10},
+      {LabelOf("Resource_MU_Travel_Voucher", ""), 0, 300},
+  });
+  Check(rows.size() == 3 && rows[0].text == "Tritanium (roh)" && rows[1].text == "Gruppierungsbeute (2 Sorten)"
+            && rows[1].gained == 150 && rows[2].spent == 300,
+        "the loot rows sum by label, leave the reputation out and put what only went out last");
+
+  Check(Short(9999) == "9.999" && Short(23456) == "23 Tsd." && Short(1250000) == "1,25 Mio"
+            && Short(13111543) == "13,1 Mio" && Short(309000000) == "309 Mio" && Short(40100000000) == "40,1 Mrd",
+        "short German numbers");
+  Check(Signed(13111543) == "+13,1 Mio" && Signed(-300) == "-300" && Signed(0) == "0", "signed numbers");
+  Check(TimeLeft(45 * 60) == "45 min" && TimeLeft(5 * 3600 + 7 * 60) == "5 h 07"
+            && TimeLeft(2 * 86400 + 5 * 3600 + 59) == "2 T 5 h" && TimeLeft(0) == "vorbei",
+        "the time left");
+  Check(Duration(29 * 60 + 5) == "0:29 h" && Clock(86400 * 3 + 12 * 3600 + 25 * 60) == "12:25", "duration, clock");
+
+  Event solo{.id = 1, .scope = Scope::kSolo, .ranked = true, .rank = 5, .score = 100, .remaining = 600};
+  Event ally{.id = 2, .scope = Scope::kAlliance, .ranked = false, .remaining = 60};
+  Event cross{.id = 3, .scope = Scope::kAlliance, .cross = true, .ranked = true, .rank = 1, .remaining = 30};
+  Event server{.id = 4, .scope = Scope::kServer, .remaining = 10};
+  Check(Tag(solo) == "SOLO · EBL" && Code(ally) == "AMS" && Code(cross) == "XABL" && Code(server) == "GMS",
+        "the event tags");
+  Check(TitleFromAsset("m96_polaron_war_strongholds_sms_visual_asset_filename") == "Polaron War Strongholds"
+            && TitleFromAsset("postbug_borg_visual_asset_filename") == "Borg"
+            && TitleFromAsset("m89_borgsphere_sms_yellow_visual_asset_filename") == "Borgsphere",
+        "a title from the art name");
+  EventLog log;
+  log.See(solo);
+  auto later  = solo;
+  later.rank  = 3;
+  later.score = 250;
+  log.See(later);
+  Check(log.RankChange(later) == 2 && log.ScoreChange(later) == 150, "the change since first seen");
+  const auto running = Running({server, ally, solo, Event{.id = 5, .remaining = 0}, cross});
+  Check(running.size() == 4 && running[0].id == 1 && running[1].id == 3 && running[2].id == 2 && running[3].id == 4,
+        "running events: solo, alliance, server, the one ending soonest first");
+  const auto best = BestRank(running);
+  Check(best.rank == 1 && best.count == 1, "the best place");
+}
+
 void OfficerTabs()
 {
   using namespace officer_tabs;
@@ -1866,6 +1959,7 @@ int main()
   Announcements();
   BattleSummary();
   BattleStats();
+  SessionStats();
   OfficerTabs();
   NgoSettingsFile();
   SyncTokenSettings();

@@ -250,6 +250,9 @@ std::time_t GameTerritoriesReadAt();
 // battle_stats.cc
 extern const Feature kBattleStats;
 
+// session_stats.cc
+extern const Feature kSessionStats;
+
 // battle_stats_probe.cc (temporary read test)
 extern const Feature kBattleStatsProbe;
 

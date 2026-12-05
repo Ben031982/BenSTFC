@@ -418,6 +418,8 @@ public:
     // this local hour, a week on Monday at that hour.
     bool    battle_stats            = true;
     int32_t battle_stats_reset_hour = 5;
+    // The current session's battles, loot, reputation and events, behind a button in the own profile.
+    bool session_stats = true;
     // A button in the refinery that refines every tab's selected, ready bundles in turn.
     bool refinery_all = true;
     bool officer_tabs = true;
