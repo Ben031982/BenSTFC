@@ -18,9 +18,11 @@
 
 namespace officer_tabs
 {
-// The two fixed tabs: every preset, and the presets in no own tab.
+// The fixed tab with every preset, and "in no own tab" (shown as "ohne" at a preset, not as a tab).
 inline constexpr int64_t kAll  = 0;
 inline constexpr int64_t kNone = -1;
+// At most this many own tabs, so the column of tabs fits on the screen.
+inline constexpr size_t kMaxTabs = 15;
 // The game's last row, to unlock more slots, has no slot of its own.
 inline constexpr int64_t kNoSlot = -1;
 // Names are cut to this many bytes, on a character boundary.
@@ -50,9 +52,9 @@ struct State {
     const auto found = assigned.find(slot);
     return found != assigned.end() && Find(found->second) ? found->second : kNone;
   }
-  // The selected tab; "Alle" when the selected one was deleted.
+  // The selected tab; "Alle" when the selected one was deleted, or was "Ohne Reiter" in an older file.
   int64_t Selected() const
-  { return selected == kAll || selected == kNone || Find(selected) ? selected : kAll; }
+  { return selected == kAll || Find(selected) ? selected : kAll; }
 };
 
 // The tabs a new file starts with.
@@ -107,8 +109,14 @@ inline std::vector<size_t> Shown(const State& state, const std::vector<int64_t>&
   return rows;
 }
 
+inline bool CanAdd(const State& state)
+{ return state.tabs.size() < kMaxTabs; }
+
+// Adds a tab at the end and returns its id; 0 when there are kMaxTabs already.
 inline int64_t AddTab(State& state, std::string_view name)
 {
+  if (!CanAdd(state))
+    return 0;
   const int64_t id = state.next_id++;
   state.tabs.push_back({id, CleanName(name)});
   return id;
@@ -121,7 +129,7 @@ inline void RenameTab(State& state, int64_t id, std::string_view name)
       tab.name = CleanName(name);
 }
 
-// Deletes the tab; its presets are in no tab afterwards.
+// Deletes the tab; its presets are in no tab afterwards and show under "Alle" only.
 inline void DeleteTab(State& state, int64_t id)
 {
   std::erase_if(state.tabs, [&](const Tab& tab) { return tab.id == id; });

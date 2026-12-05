@@ -1,7 +1,9 @@
 // [ngo] officer_tabs: own tabs on the officer presets screen (Offizier-Voreinstellungen), stage 1.
-//   - Above the list: "Alle", the own tabs and "Ohne Reiter" with their counts, "+" and "Reiter bearbeiten".
-//   - At each preset, right of its pencil, a tag naming its tab; a click opens a small list to put it into a tab.
-//   - "Reiter bearbeiten" opens a window to rename, move (< >) and delete the tabs and to add one.
+//   - A column left of the list: "Alle" and the own tabs (at most 15) with their counts, "+ Reiter" and
+//     "Reiter bearbeiten".
+//   - On each preset's top edge a tag naming its tab, or "ohne"; a click opens a small list to put it into a tab or
+//     take it out.
+//   - "Reiter bearbeiten" opens a window to rename, move (hoch, runter) and delete the tabs and to add one.
 // The game's list stays as it is: the scroller gets a copy with the rows of the chosen tab, when the game fills it
 // (SmartScrollerBase.ClearAndGenerateContents) and when a tab is chosen. A refresh of one row by its index in the
 // game's list is mapped to the copy. The tabs are kept per preset slot in community_patch_officer_presets.toml, on
@@ -40,7 +42,12 @@ using PresetList = il2cpp::List<OfficerPresetItemContext*>;
 constexpr std::string_view kOfficerTabsFile = "community_patch_officer_presets.toml";
 
 // Sizes in the screen's canvas units, where a preset's row is about 1290 wide and 160 high.
-constexpr float kOfficerTabsBar     = 60;
+constexpr float kOfficerTabsTabH      = 52;
+constexpr float kOfficerTabsTabGap    = 6;
+constexpr float kOfficerTabsColumnMin = 180;
+constexpr float kOfficerTabsColumnMax = 340;
+// The scroller's padding above its first card.
+constexpr float kOfficerTabsListTop = 10;
 constexpr float kOfficerTabsGap     = 8;
 constexpr float kOfficerTabsFont    = 26;
 constexpr float kOfficerTabsSmall   = 20;
@@ -54,8 +61,12 @@ constexpr unity::Color kOfficerTabsGrey{0.56f, 0.64f, 0.72f, 1};
 constexpr unity::Color kOfficerTabsBlue{0.42f, 0.66f, 1, 1};
 constexpr unity::Color kOfficerTabsYellow{1, 0.84f, 0.29f, 1};
 constexpr unity::Color kOfficerTabsRed{1, 0.54f, 0.54f, 1};
-constexpr unity::Color kOfficerTabsOn{0.16f, 0.39f, 0.72f, 1};
-constexpr unity::Color kOfficerTabsOff{0.08f, 0.14f, 0.23f, 0.95f};
+constexpr unity::Color kOfficerTabsBright{1, 1, 1, 1};
+constexpr unity::Color kOfficerTabsLight{0.78f, 0.84f, 0.9f, 1};
+constexpr unity::Color kOfficerTabsCount{0.62f, 0.71f, 0.81f, 1};
+// The chosen tab, and the others.
+constexpr unity::Color kOfficerTabsOn{0.23f, 0.51f, 0.88f, 1};
+constexpr unity::Color kOfficerTabsOff{0.13f, 0.22f, 0.35f, 0.97f};
 constexpr unity::Color kOfficerTabsButton{0.12f, 0.25f, 0.42f, 1};
 constexpr unity::Color kOfficerTabsGreen{0.12f, 0.6f, 0.23f, 1};
 constexpr unity::Color kOfficerTabsRedBox{0.29f, 0.14f, 0.16f, 1};
@@ -71,8 +82,8 @@ enum class OfficerTabsAction : uint8_t {
   kAdd,
   kEdit,
   kAssign,
-  kMoveLeft,
-  kMoveRight,
+  kMoveUp,
+  kMoveDown,
   kDelete,
   kConfirmDelete,
   kCancelDelete,
@@ -100,15 +111,14 @@ auto& officer_tabs_view     = *new il2cpp::GcHandle;
 auto& officer_tabs_scroller = *new il2cpp::GcHandle;
 auto& officer_tabs_full     = *new il2cpp::GcHandle;
 auto& officer_tabs_shown    = *new il2cpp::GcHandle;
-// The mod's own UI: the bar above the list, the list of tabs at a tag, the window to edit the tabs.
+// The mod's own UI: the column of tabs left of the list, the list of tabs at a tag, the window to edit the tabs.
 auto& officer_tabs_font   = *new il2cpp::GcHandle;
 auto& officer_tabs_bar    = *new il2cpp::GcHandle;
 auto& officer_tabs_popup  = *new il2cpp::GcHandle;
 auto& officer_tabs_dialog = *new il2cpp::GcHandle;
-// The game's scroll area, made lower by the bar's height once; its top edge before.
-auto&          officer_tabs_scroll = *new il2cpp::GcHandle;
-unity::Vector2 officer_tabs_scroll_top{};
-// Where the scroll area was, in its parent's space, when the bar was placed above it.
+// The game's scroll area, which the column stands left of.
+auto& officer_tabs_scroll = *new il2cpp::GcHandle;
+// Where the scroll area was, in its parent's space, when the column was placed next to it.
 unity::Rect officer_tabs_bar_box{};
 
 auto& officer_tabs_bar_controls    = *new std::vector<OfficerTabsControl>;
@@ -412,25 +422,37 @@ il2cpp::Object* OfficerTabsFont(OfficerPresetsViewController* view)
   return font;
 }
 
-// The game's scroll area, made lower by the bar's height the first time.
+// The game's scroll area, which the column of tabs stands left of.
 unity::RectTransform* OfficerTabsScrollArea(SmartScrollerBase* scroller)
 {
   auto* view_component = scroller->scrollView();
   auto* transform      = unity::Alive(view_component) ? view_component->transform() : nullptr;
   auto* scroll         = transform ? transform->As<unity::RectTransform>() : nullptr;
-  if (!scroll)
-    return nullptr;
-  if (officer_tabs_scroll.Get<unity::RectTransform>() != scroll) {
-    officer_tabs_scroll_top = scroll->offsetMax();
-    const float lower = kOfficerTabsBar + 2 * kOfficerTabsGap;
-    scroll->SetOffsetMax({officer_tabs_scroll_top.x, officer_tabs_scroll_top.y - lower});
+  if (scroll && officer_tabs_scroll.Get<unity::RectTransform>() != scroll)
     officer_tabs_scroll = il2cpp::GcHandle::Weak(scroll);
-    // The scroller measured its area before; it measures again when it fills itself.
-    OfficerTabsShow();
-  }
   return scroll;
 }
 
+// One tab in the column: its name on the left, cut with "..." when long, and its count on the right.
+void OfficerTabsColumnTab(OfficerTabsBuilder& b, float y, float width, std::string_view name, int32_t count,
+                          bool selected, OfficerTabsAction action, int64_t value)
+{
+  auto* rect = b.Box(0, y, width, kOfficerTabsTabH, selected ? kOfficerTabsOn : kOfficerTabsOff, true);
+  if (!rect)
+    return;
+  if (auto* label = b.Text(14, 0, width - 28 - 44, kOfficerTabsTabH, name, kOfficerTabsFont,
+                           selected ? kOfficerTabsBright : kOfficerTabsLight, false, rect)) {
+    label->SetRichText(false);
+    label->SetOverflowMode(unity::TMP_Text::Overflow::Ellipsis);
+  }
+  if (count >= 0)
+    if (auto* number = b.Text(width - 14 - 44, 0, 44, kOfficerTabsTabH, std::to_string(count), kOfficerTabsSmall,
+                              selected ? kOfficerTabsBright : kOfficerTabsCount, false, rect))
+      number->SetAlignment(unity::TMP_Text::Alignment::Right);
+  b.controls->push_back({il2cpp::GcHandle::Strong(rect), action, value});
+}
+
+// The column of tabs left of the list: "Alle", the own tabs, "+ Reiter" and "Reiter bearbeiten".
 void OfficerTabsBuildBar(OfficerPresetsViewController* view, SmartScrollerBase* scroller)
 {
   officer_tabs_bar_dirty = false;
@@ -446,34 +468,44 @@ void OfficerTabsBuildBar(OfficerPresetsViewController* view, SmartScrollerBase* 
   auto*            bar = unity::CreateUiObject("CommunityMod_OfficerTabs", parent, root);
   if (!bar)
     return;
-  const auto box    = scroll->RectIn(parent);
-  const auto origin = OfficerTabsOrigin(parent_rect);
-  bar->Place(origin, origin, {0, 1}, {box.width, kOfficerTabsBar},
-             {box.x, box.y + box.height + kOfficerTabsGap + kOfficerTabsBar});
+  const auto& state = officer_tabs_state;
+  const auto  box   = scroll->RectIn(parent);
+  const auto  area  = parent_rect->rect();
+  // As wide as the room left of the list allows, within limits; a narrow window cuts the names sooner.
+  const float room   = box.x - area.x - 2 * kOfficerTabsGap;
+  const float width  = std::clamp(room, kOfficerTabsColumnMin, kOfficerTabsColumnMax);
+  const float step   = kOfficerTabsTabH + kOfficerTabsTabGap;
+  const float height = step * static_cast<float>(state.tabs.size() + 3) + 3 * kOfficerTabsGap;
+  const auto  origin = OfficerTabsOrigin(parent_rect);
+  // Top level with the first preset, below the scroller's top padding.
+  bar->Place(origin, origin, {0, 1}, {width, height},
+             {box.x - kOfficerTabsGap - width, box.y + box.height - kOfficerTabsListTop});
   officer_tabs_bar     = il2cpp::GcHandle::Strong(bar);
   officer_tabs_bar_box = box;
   // Shown before the tabs go in: TextMeshPro measures a text only once it is active in the hierarchy.
   OfficerTabsBuilder::Show(bar);
 
   OfficerTabsBuilder b{bar, font, &officer_tabs_bar_controls};
-  const auto&        state    = officer_tabs_state;
   const auto         selected = state.Selected();
-  float              x        = 0;
-  const auto         tab = [&](int64_t id, std::string_view name) {
-    const auto  label = OfficerTabsCount(name, officer_tabs::Count(state, officer_tabs_slots, id));
-    const float width = b.Width(label, kOfficerTabsFont) + 36;
-    b.Button(x, 4, width, kOfficerTabsBar - 4, label, id == selected ? kOfficerTabsOn : kOfficerTabsOff,
-             id == selected ? kOfficerTabsWhite : kOfficerTabsGrey, OfficerTabsAction::kSelect, id, kOfficerTabsFont);
-    x += width + 6;
-  };
-  tab(officer_tabs::kAll, "Alle");
-  for (const auto& own : state.tabs)
-    tab(own.id, own.name);
-  tab(officer_tabs::kNone, "Ohne Reiter");
-  b.Button(x, 4, 52, kOfficerTabsBar - 4, "+", kOfficerTabsOff, kOfficerTabsYellow, OfficerTabsAction::kAdd, 0,
-           kOfficerTabsFont + 6);
-  const float edit = b.Width("Reiter bearbeiten", kOfficerTabsSmall) + 32;
-  b.Button(box.width - edit, 10, edit, kOfficerTabsBar - 16, "Reiter bearbeiten", kOfficerTabsOff, kOfficerTabsBlue,
+  float              y        = 0;
+  OfficerTabsColumnTab(b, y, width, "Alle", officer_tabs::Count(state, officer_tabs_slots, officer_tabs::kAll),
+                       selected == officer_tabs::kAll, OfficerTabsAction::kSelect, officer_tabs::kAll);
+  y += step + kOfficerTabsGap;
+  for (const auto& tab : state.tabs) {
+    OfficerTabsColumnTab(b, y, width, tab.name, officer_tabs::Count(state, officer_tabs_slots, tab.id),
+                         selected == tab.id, OfficerTabsAction::kSelect, tab.id);
+    y += step;
+  }
+  y += kOfficerTabsGap;
+  if (officer_tabs::CanAdd(state)) {
+    b.Button(0, y, width, kOfficerTabsTabH, "+ Reiter", kOfficerTabsOff, kOfficerTabsYellow, OfficerTabsAction::kAdd,
+             0, kOfficerTabsFont);
+  } else {
+    b.Box(0, y, width, kOfficerTabsTabH, kOfficerTabsOff);
+    b.Text(0, y, width, kOfficerTabsTabH, "+ Reiter (max. 15)", kOfficerTabsSmall, kOfficerTabsGrey, true);
+  }
+  y += step;
+  b.Button(0, y, width, kOfficerTabsTabH, "Reiter bearbeiten", kOfficerTabsOff, kOfficerTabsBlue,
            OfficerTabsAction::kEdit);
 }
 
@@ -578,10 +610,12 @@ void OfficerTabsOpenPopup(OfficerPresetsViewController* view, unity::RectTransfo
     return;
   const auto& state  = officer_tabs_state;
   const float width  = 300;
-  const float height = 48 + 44 * static_cast<float>(state.tabs.size() + 1) + 8;
+  const float height = 48 + 44 * static_cast<float>(state.tabs.size() + 1) + 16;
   const auto  box    = chip->RectIn(parent);
+  const auto  area   = root_rect->rect();
   const auto  origin = OfficerTabsOrigin(root_rect);
-  popup->Place(origin, origin, {0, 1}, {width, height}, {box.x, box.y - 4});
+  // Below the tag, or as low as still fits on the screen.
+  popup->Place(origin, origin, {0, 1}, {width, height}, {box.x, std::max(box.y - 4, area.y + height + 8)});
   if (auto* image = popup->gameObject()->AddComponent<unity::Image>()) {
     image->SetColor(kOfficerTabsPanel);
     image->SetRaycastTarget(true);
@@ -598,8 +632,9 @@ void OfficerTabsOpenPopup(OfficerPresetsViewController* view, unity::RectTransfo
              OfficerTabsAction::kAssign, tab.id);
     y += 44;
   }
-  b.Button(8, y, width - 16, 40, "Ohne Reiter", current == officer_tabs::kNone ? kOfficerTabsOn : kOfficerTabsOff,
-           kOfficerTabsGrey, OfficerTabsAction::kAssign, officer_tabs::kNone);
+  if (current != officer_tabs::kNone)
+    b.Button(8, y + 8, width - 16, 40, "Aus Reiter nehmen", kOfficerTabsPanel, kOfficerTabsLight,
+             OfficerTabsAction::kAssign, officer_tabs::kNone);
   popup->Call<"SetAsLastSibling">();
   OfficerTabsBuilder::Show(popup);
 }
@@ -661,7 +696,7 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
   const auto& state   = officer_tabs_state;
   const float width   = kOfficerTabsDialogW;
   const float deleting = officer_tabs_deleting ? 110.0f : 0.0f;
-  const float height  = 130 + kOfficerTabsRow * static_cast<float>(state.tabs.size() + 2) + 70 + deleting + 20;
+  const float height  = 130 + kOfficerTabsRow * static_cast<float>(state.tabs.size() + 1) + 70 + deleting + 20;
   auto*       panel   = unity::CreateUiObject("NgoPanel", shade, panel_root);
   if (!panel)
     return;
@@ -674,23 +709,23 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
   OfficerTabsBuilder b{panel, font, &officer_tabs_dialog_controls};
   const float        x = 28;
   b.Text(x, 20, width - 56, 40, "<b>Reiter bearbeiten</b>", kOfficerTabsFont + 4, kOfficerTabsWhite);
-  b.Text(x, 66, width - 56, 30, "Namen anklicken zum Umbenennen · < > verschiebt den Reiter · X löscht",
+  b.Text(x, 66, width - 56, 30, "Namen anklicken zum Umbenennen · hoch / runter verschiebt den Reiter · X löscht",
          kOfficerTabsSmall, kOfficerTabsGrey);
   float      y     = 110;
   const auto fixed = [&](std::string_view name) {
-    b.Text(x + 104, y + 8, 400, 36, name, kOfficerTabsFont, kOfficerTabsGrey);
+    b.Text(x + 184, y + 8, 340, 36, name, kOfficerTabsFont, kOfficerTabsGrey);
     b.Text(width - 230, y + 8, 140, 36, "fest", kOfficerTabsSmall, kOfficerTabsGrey);
     y += kOfficerTabsRow;
   };
   fixed("Alle");
   for (size_t index = 0; index < state.tabs.size(); ++index) {
     const auto& tab = state.tabs[index];
-    b.Button(x, y + 4, 44, 40, "<", index > 0 ? kOfficerTabsButton : kOfficerTabsOff,
-             index > 0 ? kOfficerTabsWhite : kOfficerTabsGrey, OfficerTabsAction::kMoveLeft, tab.id, kOfficerTabsFont);
-    b.Button(x + 50, y + 4, 44, 40, ">", index + 1 < state.tabs.size() ? kOfficerTabsButton : kOfficerTabsOff,
-             index + 1 < state.tabs.size() ? kOfficerTabsWhite : kOfficerTabsGrey, OfficerTabsAction::kMoveRight,
-             tab.id, kOfficerTabsFont);
-    if (auto* field = b.Input(x + 104, y + 4, 420, 42, tab.name)) {
+    const bool up = index > 0, down = index + 1 < state.tabs.size();
+    b.Button(x, y + 4, 84, 40, "hoch", up ? kOfficerTabsButton : kOfficerTabsPanel,
+             up ? kOfficerTabsWhite : kOfficerTabsGrey, OfficerTabsAction::kMoveUp, tab.id);
+    b.Button(x + 90, y + 4, 84, 40, "runter", down ? kOfficerTabsButton : kOfficerTabsPanel,
+             down ? kOfficerTabsWhite : kOfficerTabsGrey, OfficerTabsAction::kMoveDown, tab.id);
+    if (auto* field = b.Input(x + 184, y + 4, 340, 42, tab.name)) {
       officer_tabs_fields.emplace_back(tab.id, il2cpp::GcHandle::Strong(field));
       if (tab.id == officer_tabs_focus)
         field->ActivateInputField();
@@ -702,10 +737,13 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
              tab.id, kOfficerTabsFont);
     y += kOfficerTabsRow;
   }
-  fixed("Ohne Reiter");
   y += 14;
-  b.Button(x, y, 280, 48, "+ Reiter hinzufügen", kOfficerTabsButton, kOfficerTabsWhite,
-           OfficerTabsAction::kAddInDialog);
+  if (officer_tabs::CanAdd(state)) {
+    b.Button(x, y, 280, 48, "+ Reiter hinzufügen", kOfficerTabsButton, kOfficerTabsWhite,
+             OfficerTabsAction::kAddInDialog);
+  } else {
+    b.Text(x, y, 400, 48, "Höchstens 15 Reiter", kOfficerTabsSmall, kOfficerTabsGrey);
+  }
   b.Button(width - 28 - 180, y, 180, 48, "FERTIG", kOfficerTabsGreen, kOfficerTabsWhite, OfficerTabsAction::kDone, 0,
            kOfficerTabsFont);
   y += 66;
@@ -714,7 +752,7 @@ void OfficerTabsBuildDialog(OfficerPresetsViewController* view)
     b.Box(x, y, width - 56, 100, kOfficerTabsWarn);
     b.Text(x + 14, y + 8, width - 84, 36,
            "Reiter <b>„" + tab->name + "“</b> löschen? " + std::to_string(count)
-               + (count == 1 ? " Crew landet" : " Crews landen") + " unter „Ohne Reiter“.",
+               + (count == 1 ? " Crew darin bleibt" : " Crews darin bleiben") + " unter „Alle“.",
            kOfficerTabsSmall, kOfficerTabsWhite);
     b.Button(x + 14, y + 50, 150, 40, "Löschen", kOfficerTabsRedBox, kOfficerTabsRed,
              OfficerTabsAction::kConfirmDelete, tab->id);
@@ -760,10 +798,10 @@ void OfficerTabsRun(OfficerPresetsViewController* view, const OfficerTabsControl
       OfficerTabsShow();
     return;
   }
-  case OfficerTabsAction::kMoveLeft:
-  case OfficerTabsAction::kMoveRight:
+  case OfficerTabsAction::kMoveUp:
+  case OfficerTabsAction::kMoveDown:
     OfficerTabsTakeNames();
-    officer_tabs::MoveTab(state, control.value, control.action == OfficerTabsAction::kMoveLeft ? -1 : 1);
+    officer_tabs::MoveTab(state, control.value, control.action == OfficerTabsAction::kMoveUp ? -1 : 1);
     OfficerTabsSave();
     officer_tabs_focus = 0;
     OfficerTabsBuildDialog(view);
@@ -851,7 +889,7 @@ void OfficerTabsClick(OfficerPresetsViewController* view)
 
 // --- Frame ---
 
-// Back to the game's own screen: its whole list, its scroll area, no bar or tags.
+// Back to the game's own screen: its whole list, no column or tags.
 void OfficerTabsOff()
 {
   officer_tabs_active = false;
@@ -861,8 +899,6 @@ void OfficerTabsOff()
   for (auto& [widget, chip] : officer_tabs_chips)
     OfficerTabsDestroy(chip.rect);
   officer_tabs_chips.clear();
-  if (auto* scroll = officer_tabs_scroll.Get<unity::RectTransform>(); unity::Alive(scroll))
-    scroll->SetOffsetMax(officer_tabs_scroll_top);
   officer_tabs_scroll = il2cpp::GcHandle();
   OfficerTabsShow();
   spdlog::info("[OfficerTabs] off; the officer presets screen shows the game's list");

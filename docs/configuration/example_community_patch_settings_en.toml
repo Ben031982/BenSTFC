@@ -354,7 +354,7 @@ battle_stats_reset_hour = 5
 # message or no answer) is left out until the next game start. German text.
 refinery_all = true
 
-# Own tabs on the officer presets screen: "Alle", your tabs and "Ohne Reiter" above the list, a tag at each preset to
+# Own tabs on the officer presets screen: "Alle" and up to 15 own tabs left of the list, a tag at each preset to
 # put it into a tab, and "Reiter bearbeiten" to add, rename, move and delete tabs. Kept per preset slot in
 # community_patch_officer_presets.toml, on this PC only; nothing is sent to the server. German text.
 officer_tabs = true

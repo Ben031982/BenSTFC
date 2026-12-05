@@ -1786,7 +1786,9 @@ void OfficerTabs()
   state.selected = 1;
   DeleteTab(state, 1);
   Check(state.tabs.size() == 3 && state.Selected() == kAll && Count(state, slots, kNone) == 3,
-        "deleting a tab moves its presets to Ohne Reiter and selects Alle");
+        "deleting a tab takes its presets out of every tab and selects Alle");
+  state.selected = kNone;
+  Check(state.Selected() == kAll, "Ohne Reiter, selected in an older file, opens Alle");
   const auto added = AddTab(state, "  Gebiet  ");
   MoveTab(state, added, -1);
   Check(added == 5 && state.tabs[2].name == "Gebiet" && state.tabs[3].name == "Armada",
@@ -1811,6 +1813,11 @@ void OfficerTabs()
   Check(odd.tabs.size() == 1 && odd.assigned.size() == 1 && odd.TabOf(56) == 2 && odd.Selected() == kAll
             && odd.next_id == 3,
         "a damaged file keeps what is valid");
+  auto full = Defaults();
+  while (CanAdd(full))
+    AddTab(full, "x");
+  Check(full.tabs.size() == kMaxTabs && AddTab(full, "y") == 0 && full.tabs.size() == kMaxTabs,
+        "at most 15 own tabs");
   toml::table effective;
   Check(Config::Parse(toml::table{}, effective, false)->ui.officer_tabs
             && !Config::Parse(toml::parse("[ngo]\nofficer_tabs = false"), effective, false)->ui.officer_tabs,
