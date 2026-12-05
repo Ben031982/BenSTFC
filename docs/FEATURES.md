@@ -82,7 +82,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   enemy group from the enemy hull's internal name (mirror universe, polaron prototypes, faction hostiles, augments,
   Borg, Swarm, other hostiles), players, and armadas, raids and the own station; loot gained and spent and the three
   factions' reputation from the full resource lists the server sends anyway (the first list is the start); chests
-  opened; the running events' places and points with the change since first seen. Nothing is asked from the server
+  opened; the running leaderboards in which the player or the alliance has a place, with place and points and the
+  change since first seen (milestone events are left out). Nothing is asked from the server
   and nothing is kept after the game closes. A "Sitzung" button in the own profile's title bar opens a large panel;
   on Windows "Für Discord kopieren" puts it on the clipboard as an image. Generic symbols stand in for the game's
   pictures, and resource and event names come from internal names until the German ones are found. Test build.

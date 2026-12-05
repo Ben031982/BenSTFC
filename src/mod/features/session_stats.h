@@ -39,7 +39,7 @@ enum class Group : int32_t {
 inline constexpr size_t kGroups = 9;
 inline constexpr std::array<std::string_view, kGroups> kGroupNames{
     "Spiegeluniversum", "Polaron-Prototypen", "Gruppierungsfeinde", "Augmente (Khan)",          "Borg",
-    "Schwarm",          "Sonstige Feinde",    "Spieler (PvP)",      "Armadas · Raids · Station",
+    "Schwarm",          "Sonstige Feinde",    "Spieler (PvP)",      "Armadas & Stationen",
 };
 // The letters on a group's generic symbol.
 inline constexpr std::array<std::string_view, kGroups> kGroupMarks{
@@ -374,8 +374,9 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
   for (const auto& [internal, german] : basics)
     if (parts[0] == internal)
       return own(std::string(german) + (raw ? " (roh)" : ""));
-  constexpr std::array<std::pair<std::string_view, std::string_view>, 6> named{{
+  constexpr std::array<std::pair<std::string_view, std::string_view>, 7> named{{
       {"Latinum", "Latinum"},
+      {"ResonanceCharge", "Resonanzladung"},
       {"Intel", "Intel"},
       {"ShipXP", "Schiffs-EP"},
       {"RelocationToken", "Umzugsmarken"},
@@ -383,7 +384,7 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
       {"WOK_Champion_Token", "Champion-Marken (Khan)"},
   }};
   for (const auto& [internal, german] : named)
-    if (rest == internal)
+    if (rest == internal || plain == internal)
       return own(std::string(german));
   if (!plain.empty() && plain != id && !plain.starts_with("Resource_"))
     return own(std::string(plain));

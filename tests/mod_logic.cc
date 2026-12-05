@@ -1807,6 +1807,7 @@ void SessionStats()
   Check(LabelOf("Resource_Parts_Survey_G6_R2", "").text == "Miner-Teile ★6 (ungewöhnlich)", "refined parts");
   Check(LabelOf("Resource_G7_Hydrocarbon_Raw", "").text == "Kohlenwasserstoff ★7 (roh)", "a material");
   Check(LabelOf("Resource_Tritanium_T2_Raw", "").text == "Tritanium (roh)", "raw tritanium");
+  Check(LabelOf("Resource_ResonanceCharge", "ResonanceCharge").text == "Resonanzladung", "a named resource");
   Check(LabelOf("Resource_ROM_Polaron_Loot_G6_Raw", "ROM Crystals G6").key == "polaron_loot", "polaron loot");
   Check(LabelOf("Resource_Token_CrescendoWarpUnc", "Crescendo Uncommon Warp Token").text
             == "Crescendo Uncommon Warp Token",

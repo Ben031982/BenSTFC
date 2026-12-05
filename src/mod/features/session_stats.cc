@@ -6,8 +6,9 @@
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
 //   - chests from the opened chests the server sends;
-//   - the running events from the TournamentManager every 2 minutes: place and points, and the change since first
-//     seen this session.
+//   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
+//     player or the alliance has a place; milestone events report a meaningless place): place and points, and the
+//     change since first seen this session.
 // A "Sitzung" button in the own profile's title bar, left of the "Kampf-Statistik" button, opens a large panel; on
 // Windows its "Für Discord kopieren" button puts the statistics on the clipboard as an image. Generic symbols stand in
 // for the game's pictures, and the resource and event names come from the internal names while the game's German
@@ -391,10 +392,14 @@ std::vector<il2cpp::Object*> SessionStatsTournamentList(SessionStatsTournaments*
   return items;
 }
 
-// The event as the panel shows it; none when it does not run.
+// The leaderboard as the panel shows it; none when it does not run, is no leaderboard or has no place for the player.
 std::optional<session_stats::Event> SessionStatsEvent(il2cpp::Object* item)
 {
-  if (!SessionStatsFlag(item, "IsActive"))
+  if (!SessionStatsFlag(item, "IsActive") || !SessionStatsFlag(item, "IsRankProgression"))
+    return std::nullopt;
+  auto*      player = SessionStatsChild(item, "LocalPlayer");
+  const auto rank   = player ? static_cast<int64_t>(SessionStatsNumber(player, "Position")) : 0;
+  if (rank <= 0)
     return std::nullopt;
   auto* timer = SessionStatsChild(item, "Timer");
   auto  left  = timer ? SessionStatsSeconds(timer, "RemainingTime") : 0;
@@ -411,11 +416,10 @@ std::optional<session_stats::Event> SessionStatsEvent(il2cpp::Object* item)
                                                                         : session_stats::Scope::kServer;
   auto* meta      = SessionStatsChild(item, "MetaData");
   event.cross     = meta && SessionStatsFlag(meta, "IsCrossServer");
-  auto* player    = SessionStatsChild(item, "LocalPlayer");
-  event.rank      = player ? static_cast<int64_t>(SessionStatsNumber(player, "Position")) : 0;
-  event.ranked    = event.rank > 0 || SessionStatsFlag(item, "IsRankProgression");
-  event.score     = static_cast<int64_t>(player && event.rank > 0 ? SessionStatsNumber(player, "ScoreDouble")
-                                                                  : SessionStatsNumber(item, "PointsAccumulated"));
+  event.rank      = rank;
+  event.ranked    = true;
+  // A leaderboard's PointsAccumulated is only 1; the points are the player's entry in the ranking.
+  event.score = static_cast<int64_t>(SessionStatsNumber(player, "ScoreDouble"));
   event.next_reward = static_cast<int64_t>(SessionStatsNumber(item, "NextRewardScorePosition"));
   auto asset        = SessionStatsText(item, "LiveOpsImageId");
   if (asset.empty() || asset == "None")
@@ -818,7 +822,9 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, co
                     shown.resources ? "noch keine Beute" : "warte auf die Rohstoffliste");
   SessionStatsKpi(b, 2, "RUFPUNKTE", session_stats::Signed(shown.reputation_net),
                   shown.reputation_net >= 0 ? kSessionStatsGreen : kSessionStatsRed,
-                  std::format("3 Fraktionen · -{} verloren", session_stats::Short(shown.reputation_spent)));
+                  shown.reputation_spent > 0
+                      ? std::format("3 Fraktionen · -{} verloren", session_stats::Short(shown.reputation_spent))
+                      : std::string("3 Fraktionen · kein Verlust"));
   SessionStatsKpi(b, 3, "KISTEN", battle_stats::Number(shown.chests), kSessionStatsGold,
                   std::format("aus {} Kämpfen mit Belohnung", battle_stats::Number(shown.battles.Rewarded())));
   const auto& raids   = shown.battles[battle_stats::Kind::kRaid];
@@ -835,7 +841,8 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown, co
                                    : std::format("#{}", best.rank),
                   kSessionStatsGold,
                   climber ? std::format("{} {} {}", symbols.up, by, climber->title)
-                          : std::string(shown.events.empty() ? "keine laufenden Events" : "seit Beginn unverändert"));
+                  : shown.events.empty() ? std::string("keine Bestenliste mit Platz")
+                                         : std::string("seit Beginn unverändert"));
 }
 
 void SessionStatsTimeline(SessionStatsBuilder& b, const SessionStatsShown& shown)
@@ -1022,7 +1029,8 @@ void SessionStatsEventCard(SessionStatsBuilder& b, unity::Transform* card, float
 void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, const SessionStatsSymbols& symbols)
 {
   const float x = SessionStatsX(4), y = 492, w = SessionStatsSpan(8), h = 430;
-  const auto  heading = std::format("EVENTS · DEINE PLÄTZE (VERÄNDERUNG SEIT {})", SessionStatsClockOf(shown.start));
+  const auto  heading =
+      std::format("BESTENLISTEN · DEINE PLÄTZE (VERÄNDERUNG SEIT {})", SessionStatsClockOf(shown.start));
   auto*       card    = b.Card(x, y, w, h, heading);
   if (!card)
     return;
@@ -1036,7 +1044,7 @@ void SessionStatsEvents(SessionStatsBuilder& b, const SessionStatsShown& shown, 
     b.Text(14, 44, w - 28, 24,
            SessionStatsClock::now() - session_stats_first_frame < kSessionStatsEventDelay + std::chrono::seconds(5)
                ? "die Events werden 90 Sekunden nach dem Start gelesen"
-               : "keine laufenden Events gefunden",
+               : "keine laufende Bestenliste mit deinem Platz",
            14, kSessionStatsMuted, SessionStatsAlign::Left, card);
     return;
   }
@@ -1246,11 +1254,11 @@ bool CopySessionStatsImage()
 
   // Below: the events.
   y = events_y;
-  draw(kPad, y, std::format("Events · Plätze (Veränderung seit {})", SessionStatsClockOf(shown.start)), section_font,
-       kHead);
+  draw(kPad, y, std::format("Bestenlisten · Plätze (Veränderung seit {})", SessionStatsClockOf(shown.start)),
+       section_font, kHead);
   y += kRow;
   if (shown.events.empty())
-    draw(kPad, y, "keine laufenden Events", text_font, kGrey);
+    draw(kPad, y, "keine laufende Bestenliste mit Platz", text_font, kGrey);
   for (const auto& event : shown.events) {
     draw(kPad, y + 2, session_stats::Tag(event), small_font, kGrey);
     draw(kPad + 150, y, event.title, text_font, kWhite);
