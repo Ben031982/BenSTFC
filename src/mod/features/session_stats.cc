@@ -5,8 +5,9 @@
 //     players, raids, and armadas and the own station together; own ships lost by name;
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
-//     what came in is put to its source by the time: with opened chests to the chests, shortly after a battle to
-//     raids, PvP or PvE by the battle's kind, else to Sonstiges (the loot card's switches show one source);
+//     what came in is put to its source: with opened chests to the chests, with a fleet's cargo to the kind of that
+//     fleet's last battle (raids, PvP, PvE), with an event's reward counter going up to the events, shortly after a
+//     battle to its kind, else to Sonstiges (the loot card's switches show one source);
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
@@ -35,6 +36,7 @@
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
+#include <stfc.sync.pb.h>
 #include <unity/core.h>
 #include <unity/input.h>
 #include <unity/tracker.h>
@@ -89,6 +91,7 @@ constexpr auto kSessionStatsRebuild      = std::chrono::seconds(10);
 constexpr auto kSessionStatsFlushPeriod  = std::chrono::seconds(60);
 constexpr auto kSessionStatsSavePeriod   = std::chrono::minutes(2);
 constexpr auto kSessionStatsArtPeriod    = std::chrono::seconds(5);
+constexpr auto kSessionStatsClaimPeriod  = std::chrono::seconds(5);
 constexpr auto kSessionStatsSpritePeriod = std::chrono::minutes(2);
 constexpr std::string_view kSessionStatsBookFile   = "community_patch_session_history.toml";
 constexpr std::string_view kSessionStatsBattleFile = "community_patch_battle_stats.toml";
@@ -103,6 +106,8 @@ constexpr int64_t kSessionStatsCategories[] = {0, 28};
 int64_t                       session_stats_start = 0;
 SessionStatsClock::time_point session_stats_battles_checked{};
 SessionStatsClock::time_point session_stats_events_checked{};
+SessionStatsClock::time_point session_stats_claims_checked{};
+auto&                         session_stats_counters = *new session_stats::RewardCounters;
 SessionStatsClock::time_point session_stats_logged{};
 SessionStatsClock::time_point session_stats_first_frame{};
 auto& session_stats_battles    = *new session_stats::Battles;
@@ -160,6 +165,7 @@ enum class SessionStatsAction : int32_t {
   kLootRaid,
   kLootPvp,
   kLootPve,
+  kLootEvent,
   kLootChest,
   kLootOther,
 };
@@ -218,8 +224,9 @@ int64_t SessionStatsToday()
 // --- Server data ---
 
 // A full list into the ledger; what came in waits to be put to its source. `chests` when opened chests came in the
-// same answer; `groups` names the answer's parts for the log.
-void SessionStatsResources(ByteString* bytes, bool chests, const std::string& groups)
+// same answer, `fleets` the own fleets whose cargo it delivered; `groups` names the answer's parts for the log.
+void SessionStatsResources(ByteString* bytes, bool chests, const std::vector<int64_t>& fleets,
+                           const std::string& groups)
 {
   const auto                               span = bytes->Span();
   session_stats_pb::ResourcesResponse      message;
@@ -231,9 +238,21 @@ void SessionStatsResources(ByteString* bytes, bool chests, const std::string& gr
     amounts.emplace_back(resource.id(), resource.currentamount());
   std::scoped_lock lock(session_stats_mutex);
   const bool       first = !session_stats_ledger.Started();
-  session_stats_attribution.AddGains(SessionStatsNow(), chests, groups, session_stats_ledger.Update(amounts));
+  session_stats_attribution.AddGains(SessionStatsNow(), chests, fleets, groups, session_stats_ledger.Update(amounts));
   if (first)
     spdlog::info("[SessionStats] session start: {} resources in the first full list", amounts.size());
+}
+
+// The own fleets in a deployed fleets part, by id.
+std::vector<int64_t> SessionStatsFleets(ByteString* bytes)
+{
+  std::vector<int64_t>                       fleets;
+  const auto                                 span = bytes->Span();
+  session_stats_pb::MyDeployedFleetsResponse message;
+  if (message.ParseFromArray(span.data(), static_cast<int>(span.size())))
+    for (const auto& [id, fleet] : message.fleets())
+      fleets.push_back(id);
+  return fleets;
 }
 
 void SessionStatsChests(ByteString* bytes)
@@ -250,19 +269,25 @@ void SessionStats_ProcessResultInternal_Hook(auto original, void* _this, void* p
                                              ServiceResponse* service_response, MethodInfo* method)
 {
   if (Config::Get().ui.session_stats && service_response && service_response->Is<ServiceResponse>()) {
-    bool        chests = false;
+    // Opened chests, and the fleets (with their ships) when the answer delivered a fleet's cargo.
+    bool        chests = false, cargo = false;
+    ByteString* deployed = nullptr;
     std::string groups;
     for (auto* group : il2cpp::Items(service_response->EntityGroups()))
       if (group) {
         chests |= group->Type() == EntityGroup::Kind::OpenedChests;
+        cargo |= group->Type() == EntityGroup::Kind::Fleets;
+        if (group->Type() == EntityGroup::Kind::MyDeployedFleets)
+          deployed = group->Group();
         groups += std::format("{}{}", groups.empty() ? "" : " ", static_cast<int32_t>(group->Type()));
       }
+    const auto fleets = cargo && deployed ? SessionStatsFleets(deployed) : std::vector<int64_t>();
     for (auto* group : il2cpp::Items(service_response->EntityGroups())) {
       auto* bytes = group ? group->Group() : nullptr;
       if (!bytes)
         continue;
       if (group->Type() == EntityGroup::Kind::Resources)
-        SessionStatsResources(bytes, chests, groups);
+        SessionStatsResources(bytes, chests, fleets, groups);
       else if (group->Type() == EntityGroup::Kind::OpenedChests)
         SessionStatsChests(bytes);
     }
@@ -381,7 +406,7 @@ void SessionStatsCountBattles()
     const bool reward = header->Get<"HasReward", bool>();
     if (!in_session && session_stats_battles.Add(id, started, group, kind, won, reward)) {
       std::scoped_lock lock(session_stats_mutex);
-      session_stats_attribution.AddBattle(id, started, kind);
+      session_stats_attribution.AddBattle(id, started, kind, header->PlayerFleetId());
     }
     if (!in_book
         && session_stats_book.AddBattle(id, SessionStatsLocal(started), reset, group, kind, won, reward,
@@ -423,12 +448,18 @@ void SessionStatsSettle(bool all = false)
     }
     if (list.gains.size() > 6)
       gains += std::format(" and {} more", list.gains.size() - 6);
-    const auto source = session_stats::kSourceNames[static_cast<size_t>(list.source)];
-    spdlog::info("[SessionStats] loot of {} to {}{}: {} (answer parts {})", SessionStatsClockOf(list.at), source,
-                 list.battle != 0 ? std::format(" (battle {} started {}, {} s before)", list.battle,
-                                                SessionStatsClockOf(list.started), list.at - list.started)
-                                  : std::string(),
-                 gains, list.groups);
+    std::string why;
+    if (list.battle != 0)
+      why = std::format(", battle {} of fleet {} started {}, {} s before", list.battle, list.fleet,
+                        SessionStatsClockOf(list.started), list.at - list.started);
+    if (list.event != 0)
+      why = std::format(", reward of event {}", list.event);
+    std::string fleets;
+    for (const auto fleet : list.fleets)
+      fleets += std::format("{}{}", fleets.empty() ? "" : " ", fleet);
+    spdlog::info("[SessionStats] loot of {} to {} (by {}{}): {} (answer parts {}; cargo of fleets {})",
+                 SessionStatsClockOf(list.at), session_stats::kSourceNames[static_cast<size_t>(list.source)],
+                 list.rule, why, gains, list.groups, fleets.empty() ? "none" : fleets);
   }
 }
 
@@ -745,6 +776,30 @@ void SessionStatsReadEvents()
     return;
   session_stats_events_logged = ids;
   spdlog::info("[SessionStats] {} running events:{}", session_stats_events.size(), line);
+}
+
+// Looks at every event's reward counter (also milestone events'); a counter that went up is a reward paid now.
+void SessionStatsReadClaims()
+{
+  auto* manager = SessionStatsTournaments::Class::Field<"s_instance", SessionStatsTournaments*>();
+  if (!manager)
+    return;
+  const auto now = SessionStatsNow();
+  for (const auto category : kSessionStatsCategories)
+    for (auto* item : SessionStatsTournamentList(manager, category)) {
+      const auto id    = static_cast<int64_t>(SessionStatsNumber(item, "EventId"));
+      const auto index = static_cast<int64_t>(SessionStatsNumber(item, "LastClaimedRewardIndex"));
+      if (id == 0 || !session_stats_counters.See(id, index))
+        continue;
+      {
+        std::scoped_lock lock(session_stats_mutex);
+        session_stats_attribution.AddClaim(now, id);
+      }
+      auto asset = SessionStatsText(item, "LiveOpsImageId");
+      if (asset.empty() || asset == "None")
+        asset = SessionStatsText(item, "MarketingImageId");
+      spdlog::info("[SessionStats] event {} ({}) paid reward {}", id, session_stats::TitleFromAsset(asset), index);
+    }
 }
 
 // --- Event pictures ---
@@ -2092,7 +2147,7 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
   float top = 40;
   if (!b.Drawing()) {
     // The switches: Alle, then the sources.
-    constexpr std::array<float, session_stats::kSources + 1> kWidths{52, 64, 52, 52, 68, 96};
+    constexpr std::array<float, session_stats::kSources + 1> kWidths{46, 58, 46, 46, 62, 60, 88};
     float                                                    sx = x + 14;
     for (size_t i = 0; i < kWidths.size(); ++i) {
       const bool on    = filtered ? i == index + 1 : i == 0;
@@ -2819,6 +2874,7 @@ void SessionStatsProfileFrame()
         case SessionStatsAction::kLootRaid:
         case SessionStatsAction::kLootPvp:
         case SessionStatsAction::kLootPve:
+        case SessionStatsAction::kLootEvent:
         case SessionStatsAction::kLootChest:
         case SessionStatsAction::kLootOther:
           session_stats_source = static_cast<int32_t>(control.action)
@@ -2898,6 +2954,11 @@ void SessionStatsFrame()
     session_stats_events_checked = now;
     SessionStatsReadEvents();
     SessionStatsFindSprites(session_stats_events);
+  }
+  if (now - session_stats_first_frame >= kSessionStatsEventDelay
+      && now - session_stats_claims_checked >= kSessionStatsClaimPeriod) {
+    session_stats_claims_checked = now;
+    SessionStatsReadClaims();
   }
   if (now - session_stats_art_checked >= kSessionStatsArtPeriod) {
     session_stats_art_checked = now;

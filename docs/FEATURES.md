@@ -75,10 +75,13 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   hull's internal name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other
   hostiles), players, raids, and armadas and the own station, with own ships destroyed; loot gained and spent and
   the three factions' reputation from the full resource lists the server sends anyway (the first list is the
-  start), Sigma resources apart; what came in is put to its source by the time, as the server does not say: with
-  opened chests to "Kisten", up to 90 s after a battle started to "Raids", "PvP" or "PvE" by the battle's kind, else
-  to "Sonstiges" (event rewards, missions, mining among it); switches on the loot card show one source, the day book
-  keeps the sources too (older days only under "Alle"), and the log tells where each list went; chests opened; the running leaderboards in which the player or the alliance has a place, with place and
+  start), Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests
+  to "Kisten"; when the same answer delivers an own fleet's cargo, to the kind of that fleet's last battle ("Raids",
+  "PvP", "PvE"; a fleet without battle, as when mining, to "Sonstiges"); when an event's reward counter goes up within
+  10 s, to "Events"; else to the battle that started last up to 90 s before; the rest to "Sonstiges". Switches on
+  the loot card show one source, the day book keeps the sources too (older days only under "Alle"), and the log
+  tells where each list went and why; chests opened; the running leaderboards in which the player or the alliance
+  has a place, with place and
   points and the change since first seen (milestone events are left out), with the event's picture once the
   game's event screen showed it (a 256×256 copy, kept as PNG in `community_patch_event_pictures` while the event
   runs, so it is there after a restart). A day book keeps per game day (from `[ngo] battle_stats_reset_hour` local time,

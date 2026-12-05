@@ -1806,27 +1806,42 @@ void SessionStats()
         "a list returns what came in since the one before");
   Check(Ledger().Update({{1, 100}}).empty(), "the first list brings nothing in");
 
-  // What came in, put to its source by the time.
+  // What came in, put to its source: chests, a fleet's cargo, an event's reward, the battle just before, the rest.
   Attribution attribution;
-  attribution.AddBattle(100, 1000, Kind::kRaid);
-  attribution.AddBattle(101, 1200, Kind::kHostile);
-  attribution.AddBattle(102, 1210, Kind::kPlayer);
-  attribution.AddGains(1012, false, "234", {{1, 500}});
-  attribution.AddGains(1015, true, "234 237", {{2, 6}});
-  attribution.AddGains(1190, false, "234", {{1, 70}});
-  attribution.AddGains(1220, false, "234", {{3, 9}});
-  attribution.AddGains(1400, false, "234", {{1, 1}});
-  attribution.AddGains(1500, false, "234", {});
-  Check(attribution.Settle(1031).empty() && attribution.Settle(1032).size() == 1
+  attribution.AddBattle(100, 1000, Kind::kRaid, 7);
+  attribution.AddBattle(101, 1200, Kind::kHostile, 8);
+  attribution.AddBattle(102, 1230, Kind::kPlayer, 9);
+  attribution.AddClaim(1305, 55);
+  attribution.AddGains(1012, false, {}, "234", {{1, 500}});
+  attribution.AddGains(1015, true, {8}, "234 237", {{2, 6}});
+  attribution.AddGains(1215, false, {7}, "234 249 250", {{1, 70}});
+  attribution.AddGains(1220, false, {}, "234", {{3, 9}});
+  attribution.AddGains(1225, false, {5}, "234 249 250", {{4, 2}});
+  attribution.AddGains(1300, false, {}, "234 249", {{6, 21}});
+  attribution.AddGains(1400, false, {}, "234", {{1, 1}});
+  attribution.AddGains(1500, false, {}, "234", {});
+  Check(attribution.Settle(1056).empty() && attribution.Settle(1057).size() == 1
             && attribution.Gained()[0].at(1) == 500,
-        "a list waits 20 s, then goes to the battle just before: a raid");
+        "a list waits 45 s, then goes to the battle just before: a raid");
   const auto settled = attribution.Settle(1500);
-  Check(settled.size() == 4 && settled[0].source == Source::kChest && settled[1].source == Source::kPve
-            && settled[1].battle == 101 && settled[2].source == Source::kPvp && settled[3].source == Source::kOther,
-        "with chests to the chests; a hostile's start up to 15 s after the list; the latest battle; else Sonstiges");
-  Check(attribution.Gained()[static_cast<size_t>(Source::kPve)].at(1) == 70
-            && attribution.Gained()[static_cast<size_t>(Source::kOther)].at(1) == 1 && attribution.Settle(9999).empty(),
+  Check(settled.size() == 6 && settled[0].source == Source::kChest && settled[0].rule == "Kiste",
+        "with opened chests to the chests, even with a fleet's cargo");
+  Check(settled[1].source == Source::kRaid && settled[1].rule == "Flotte" && settled[1].battle == 100
+            && settled[1].fleet == 7,
+        "a fleet's cargo to that fleet's last battle, not to the later battle of another fleet");
+  Check(settled[2].source == Source::kPve && settled[2].battle == 101 && settled[2].rule == "Zeit",
+        "without cargo to the battle that started last before, not to one that starts after");
+  Check(settled[3].source == Source::kOther && settled[3].rule == "Flotte", "the cargo of a fleet without battle");
+  Check(settled[4].source == Source::kEvent && settled[4].event == 55 && settled[4].rule == "Event",
+        "with an event's reward counter going up within 10 s to the events");
+  Check(settled[5].source == Source::kOther && settled[5].rule == "Rest", "else Sonstiges");
+  Check(attribution.Gained()[static_cast<size_t>(Source::kRaid)].at(1) == 570
+            && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(6) == 21
+            && attribution.Settle(9999).empty(),
         "the amounts by source; each list once, an empty one not at all");
+  RewardCounters counters;
+  Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) && !counters.See(56, 0),
+        "a reward counter going up is a reward paid; the first look only learns it");
   Check(SourceOf(Kind::kStation) == Source::kPvp && SourceOf(Kind::kArmada) == Source::kPve, "sources by kind");
 
   Check(LabelOf("Resource_FactionPoint_Romulan", "").reputation, "the reputation is no loot");

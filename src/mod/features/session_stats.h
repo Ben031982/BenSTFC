@@ -14,6 +14,7 @@
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <format>
 #include <map>
@@ -524,12 +525,14 @@ enum class Source : int32_t {
   kRaid = 0,
   kPvp,
   kPve,
+  kEvent,
   kChest,
   kOther,
 };
-inline constexpr size_t kSources = 5;
-inline constexpr std::array<std::string_view, kSources> kSourceNames{"Raids", "PvP", "PvE", "Kisten", "Sonstiges"};
-inline constexpr std::array<std::string_view, kSources> kSourceKeys{"raid", "pvp", "pve", "chest", "other"};
+inline constexpr size_t kSources = 6;
+inline constexpr std::array<std::string_view, kSources> kSourceNames{"Raids",  "PvP",    "PvE",
+                                                                     "Events", "Kisten", "Sonstiges"};
+inline constexpr std::array<std::string_view, kSources> kSourceKeys{"raid", "pvp", "pve", "event", "chest", "other"};
 
 // What came in, by source and then by resource id.
 using SourceAmounts = std::array<std::map<int64_t, int64_t>, kSources>;
@@ -548,40 +551,83 @@ inline Source SourceOf(battle_stats::Kind kind)
   }
 }
 
-// What one full list brought, put to its source, with the battle it went to (0 for none) and, for the log, the
-// other parts of the server's answer it came in.
+// What one full list brought, put to its source by `rule` ("Kiste", "Flotte", "Event", "Zeit" or "Rest"), with the
+// battle it went to (0 for none), the event whose reward it was (0 for none), and for the log the own fleets the
+// answer delivered for and the other parts of the server's answer it came in.
 struct Attributed {
   int64_t                                  at      = 0;
   Source                                   source  = Source::kOther;
+  std::string_view                         rule    = "Rest";
   int64_t                                  battle  = 0;
   int64_t                                  started = 0;
+  int64_t                                  fleet   = 0;
+  int64_t                                  event   = 0;
+  std::vector<int64_t>                     fleets;
   std::string                              groups;
   std::vector<std::pair<int64_t, int64_t>> gains;
 };
 
-// Puts what came in to where it came from. The game does not say, so it goes by the time (Unix seconds): what came
-// with opened chests is the chests'; else what came up to kAfter seconds after a battle started (or up to kBefore
-// before, as the game's clock may differ) is that battle's, the latest one's when there are several; the rest is
-// Sonstiges. A list waits kSettle seconds, so the battle it belongs to is listed by then.
+// The events' reward counters (the index of the last reward paid out, per event): a counter that goes up is a
+// reward paid; the first look at an event only learns its counter.
+class RewardCounters
+{
+public:
+  // True when the event's counter went up since the last look.
+  bool See(int64_t event, int64_t index)
+  {
+    const auto [found, added] = last_.try_emplace(event, index);
+    if (added)
+      return false;
+    const bool paid = index > found->second;
+    found->second   = index;
+    return paid;
+  }
+
+private:
+  std::unordered_map<int64_t, int64_t> last_;
+};
+
+// Puts what came in to where it came from; the game does not say, so in this order (times in Unix seconds):
+//   1. with opened chests in the same answer to the chests;
+//   2. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (up to kFleetAfter
+//      before, or kFleetBefore after, as the game's clock may differ), else, as for mining, to Sonstiges;
+//   3. when an event's reward counter went up up to kClaim seconds before or after, to the events;
+//   4. to the kind of the battle that started last up to kAfter seconds before;
+//   5. else to Sonstiges.
+// A list waits kSettle seconds, so its battle is listed and a reward counter looked at by then.
 class Attribution
 {
 public:
-  static constexpr int64_t kSettle  = 20;
-  static constexpr int64_t kBefore  = 15;
-  static constexpr int64_t kAfter   = 90;
-  static constexpr size_t  kBattles = 64;
+  static constexpr int64_t kSettle      = 45;
+  static constexpr int64_t kAfter       = 90;
+  static constexpr int64_t kClaim       = 10;
+  static constexpr int64_t kFleetBefore = 30;
+  static constexpr int64_t kFleetAfter  = 30 * 60;
+  static constexpr size_t  kBattles     = 128;
+  static constexpr size_t  kClaims      = 64;
 
-  void AddBattle(int64_t id, int64_t started, battle_stats::Kind kind)
+  void AddBattle(int64_t id, int64_t started, battle_stats::Kind kind, int64_t fleet)
   {
-    battles_.push_back({id, started, kind});
+    battles_.push_back({id, started, kind, fleet});
     while (battles_.size() > kBattles)
       battles_.pop_front();
   }
 
-  void AddGains(int64_t at, bool chests, std::string groups, std::vector<std::pair<int64_t, int64_t>> gains)
+  // A reward of `event` paid out at `at`.
+  void AddClaim(int64_t at, int64_t event)
+  {
+    claims_.push_back({at, event});
+    while (claims_.size() > kClaims)
+      claims_.pop_front();
+  }
+
+  // What a full list brought: `chests` when opened chests came in the same answer, `fleets` the own fleets whose
+  // cargo the answer delivered (none when it delivered no cargo).
+  void AddGains(int64_t at, bool chests, std::vector<int64_t> fleets, std::string groups,
+                std::vector<std::pair<int64_t, int64_t>> gains)
   {
     if (!gains.empty())
-      pending_.push_back({at, chests, std::move(groups), std::move(gains)});
+      pending_.push_back({at, chests, std::move(fleets), std::move(groups), std::move(gains)});
   }
 
   // Puts the lists that waited long enough at `now` to their sources, and returns them.
@@ -590,14 +636,30 @@ public:
     std::vector<Attributed> done;
     while (!pending_.empty() && now - pending_.front().at >= kSettle) {
       auto&      list = pending_.front();
-      Attributed result{.at = list.at, .groups = std::move(list.groups), .gains = std::move(list.gains)};
-      if (list.chests)
-        result.source = Source::kChest;
-      else if (const auto* battle = BattleAt(list.at)) {
+      Attributed result{.at     = list.at,
+                        .fleets = std::move(list.fleets),
+                        .groups = std::move(list.groups),
+                        .gains  = std::move(list.gains)};
+      const auto take = [&](const Battle* battle, std::string_view rule) {
+        result.rule = rule;
+        if (!battle)
+          return;
         result.source  = SourceOf(battle->kind);
         result.battle  = battle->id;
         result.started = battle->started;
-      }
+        result.fleet   = battle->fleet;
+      };
+      if (list.chests) {
+        result.source = Source::kChest;
+        result.rule   = "Kiste";
+      } else if (!result.fleets.empty())
+        take(FleetBattle(list.at, result.fleets), "Flotte");
+      else if (const auto* claim = ClaimAt(list.at)) {
+        result.source = Source::kEvent;
+        result.rule   = "Event";
+        result.event  = claim->event;
+      } else if (const auto* battle = BattleAt(list.at))
+        take(battle, "Zeit");
       for (const auto& [id, amount] : result.gains)
         gained_[static_cast<size_t>(result.source)][id] += amount;
       done.push_back(std::move(result));
@@ -614,25 +676,53 @@ private:
     int64_t            id;
     int64_t            started;
     battle_stats::Kind kind;
+    int64_t            fleet;
+  };
+  struct Claim {
+    int64_t at;
+    int64_t event;
   };
   struct List {
     int64_t                                  at;
     bool                                     chests;
+    std::vector<int64_t>                     fleets;
     std::string                              groups;
     std::vector<std::pair<int64_t, int64_t>> gains;
   };
 
+  // The latest battle that started up to kAfter seconds before `at`.
   const Battle* BattleAt(int64_t at) const
   {
     const Battle* best = nullptr;
     for (const auto& battle : battles_)
-      if (battle.started - kBefore <= at && at - battle.started <= kAfter
-          && (!best || battle.started > best->started))
+      if (battle.started <= at && at - battle.started <= kAfter && (!best || battle.started > best->started))
         best = &battle;
     return best;
   }
 
+  // The latest battle of one of `fleets` around `at`.
+  const Battle* FleetBattle(int64_t at, const std::vector<int64_t>& fleets) const
+  {
+    const Battle* best = nullptr;
+    for (const auto& battle : battles_)
+      if (std::ranges::find(fleets, battle.fleet) != fleets.end() && battle.started <= at + kFleetBefore
+          && at - battle.started <= kFleetAfter && (!best || battle.started > best->started))
+        best = &battle;
+    return best;
+  }
+
+  // The reward paid out nearest to `at`, up to kClaim seconds away.
+  const Claim* ClaimAt(int64_t at) const
+  {
+    const Claim* best = nullptr;
+    for (const auto& claim : claims_)
+      if (std::abs(claim.at - at) <= kClaim && (!best || std::abs(claim.at - at) < std::abs(best->at - at)))
+        best = &claim;
+    return best;
+  }
+
   std::deque<Battle> battles_;
+  std::deque<Claim>  claims_;
   std::deque<List>   pending_;
   SourceAmounts      gained_{};
 };
