@@ -1,29 +1,25 @@
 // Temporary read test for a session statistics panel (Sitzungsstatistik). Log only, nothing is sent to the server: it
-// reads what the game receives anyway. Round 1 logs, with the prefix [SessionProbe]:
+// reads what the game receives or keeps anyway. Logged with the prefix [SessionProbe]:
 //   - which kinds of server data arrive during play: each kind the first time, with its size, and every 10 minutes
 //     how many of each arrived since;
-//   - the resources: how many at login, then every change with the resource's name from the game's specs, the new
-//     amount and the difference to the last one known;
-//   - the realtime resource messages (ResourcesChangeRtcParser): the first 30 in full, then how many;
-//   - opened chests: per chest each item with its type, reference id, count and amount;
-//   - battle reports the player opens: type, who won, the resources dropped and transferred, and the chests gained;
-//   - the running events, every 2 minutes from the TournamentManager, when something changed apart from times:
-//     category, name, the player's rank and points, solo or alliance, and the properties of the local participant
-//     and the event's metadata;
-//   - for the first resources, which localisation key gives their German name.
-// Round 2 adds where the game's pictures come from, again only logged:
-//   - every image identifier the game's ImageSelector components use, the first time, with the object path and the
-//     sprite shown right after (or that none is there yet), to learn the identifiers of logos, ships and events;
-//   - for each ship in an opened battle report: the hull spec (name, type, grade, faction, art ids) and the art
-//     reference the report itself carries for NPCs;
-//   - the factions from the FactionsDirector with their properties, spec and art ids, and its icon format;
-//   - which asset bundles the game loads during play, and whether each came from the cache or a download;
-//   - one hidden load test: an Image with an ImageSelector outside any canvas, set to a faction image identifier,
-//     logging whether a sprite arrives. The event metadata (icon and visual asset ids) is in the round 1 event lines.
-// The event lookups start 90 s after the game does, when the TournamentManager no longer throws. Remove before
-// Release 2.
+//   - the resources: the server sends the full list again and again, so the first list is the session's start and
+//     each later one is compared with the one before: what changed, with the resource's name and German name from
+//     the game's specs; every 10 minutes the session's sums per resource, gained and spent apart;
+//   - opened chests: per chest each item with its type, resource, count and amount;
+//   - battle reports the player opens: type, who won, the resources dropped and transferred, the chests gained, and
+//     each ship's hull spec;
+//   - new battles in the game's list of battle report headers, which needs no report opened: kind, who won, the
+//     enemy ship with name and hull type, and whether there was a reward; at start how many by enemy hull type;
+//   - the events, every 2 minutes from the TournamentManager, when something changed apart from times: category,
+//     name, the player's rank and points, solo or alliance, metadata, and the event's timers with their due times;
+//   - one hidden load test 60 s after start: an Image with an ImageSelector outside any canvas, set to the
+//     Federation logo "Factions/BasicIcon_0", logging whether a sprite arrives.
+// The specs come from the SpecService that the battle headers hold. The event lookups start 90 s after the game
+// does, when the TournamentManager no longer throws. Remove before Release 2.
 
 #include "features/features.h"
+#include "game/battle.h"
+#include "game/fleet.h"
 #include "game/server.h"
 #include "game/ui.h"
 
@@ -34,10 +30,11 @@
 #include <unity/core.h>
 #include <unity/ui.h>
 
-#include <cctype>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <map>
 #include <optional>
 #include <set>
@@ -54,17 +51,8 @@ namespace session_pb = Digit::PrimeServer::Models;
 struct SessionProbeTournaments : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Tournaments", "TournamentManager">;
 };
-using SessionProbeSpecs = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Navigation.Managers", "SpecManager">;
 struct SessionProbeImageSelector : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "ImageSelector">;
-};
-struct SessionProbeFactions : il2cpp::Object {
-  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Factions", "FactionsDirector">;
-};
-using SessionProbeBundles =
-    il2cpp::Class<"Digit.Engine.AssetBundle.Runtime", "Digit.Client.AssetBundles", "AssetBundleManager">;
-struct SessionProbeBundle : il2cpp::Object {
-  using Class = il2cpp::Class<"Digit.Engine.AssetBundle.Runtime", "Digit.Client.AssetBundles", "AssetBundleIndex">;
 };
 
 using SessionProbeClock = std::chrono::steady_clock;
@@ -73,9 +61,12 @@ constexpr auto kSessionProbeEventDelay  = std::chrono::seconds(90);
 constexpr auto kSessionProbeEventPeriod = std::chrono::minutes(2);
 constexpr auto kSessionProbeCountPeriod = std::chrono::minutes(10);
 constexpr int  kSessionProbeRealtimeLog = 30;
-constexpr size_t kSessionProbeImageLog  = 1500;
-constexpr int    kSessionProbeBundleLog = 300;
-constexpr auto   kSessionProbeLoadWait  = std::chrono::seconds(20);
+constexpr auto kSessionProbeLoadDelay    = std::chrono::seconds(60);
+constexpr auto kSessionProbeBattlePeriod = std::chrono::seconds(30);
+constexpr size_t kSessionProbeChangeLog  = 40;
+constexpr size_t kSessionProbeSumLog     = 80;
+constexpr int  kSessionProbeLocaliseLog  = 8;
+constexpr const char* kSessionProbeTestImage = "Factions/BasicIcon_0";
 // EventCategories values, as the daily read test logged them on 05.12.
 constexpr std::pair<int64_t, const char*> kSessionProbeCategories[] = {
     {0, "Standard"},          {3, "Leaderboard"},          {4, "Stat"},
@@ -95,76 +86,110 @@ auto& session_probe_classes       = *new std::set<Il2CppClass*>;
 auto& session_probe_getters       = *new std::map<Il2CppClass*, std::vector<const MethodInfo*>>;
 int   session_probe_realtime      = 0;
 int   session_probe_localised     = 0;
-bool  session_probe_specs_logged  = false;
-auto& session_probe_images        = *new std::set<std::string>;
 auto& session_probe_hulls         = *new std::set<int64_t>;
-int   session_probe_bundles       = 0;
-int   session_probe_bundles_cached = 0;
-bool  session_probe_factions_logged = false;
-bool  session_probe_factions_missing = false;
-// The hidden load test: the identifier to try, when it was seen, and the test object once made.
-std::string                   session_probe_test_identifier;
-SessionProbeClock::time_point session_probe_test_seen{};
+// The session's start amounts, and what came in and went out per resource since.
+auto& session_probe_start_amounts = *new std::unordered_map<int64_t, int64_t>;
+auto& session_probe_gained        = *new std::unordered_map<int64_t, int64_t>;
+auto& session_probe_spent         = *new std::unordered_map<int64_t, int64_t>;
+int   session_probe_lists         = 0;
+// Battle report headers already seen; the first look only primes it.
+auto&                         session_probe_battles = *new std::set<int64_t>;
+bool                          session_probe_battles_primed = false;
+SessionProbeClock::time_point session_probe_battles_checked{};
+SpecService*                  session_probe_spec_service = nullptr;
+// The hidden load test: when the test object was made, its image, and how often it was checked.
 SessionProbeClock::time_point session_probe_test_made{};
 unity::Image*                 session_probe_test_image  = nullptr;
 int                           session_probe_test_checks = 0;
 
-// --- Resource names ---
+// --- Specs and names ---
 
-// SpecManager.<name>(id) when it is a static method; `logged` makes the first call report what was found.
-il2cpp::Object* SessionProbeSpecCall(const il2cpp::Method& method, int64_t id, const char* name, bool& logged)
+// The battle report headers the game keeps, newest first; empty before the game has them.
+std::vector<BattleResultHeader*> SessionProbeHeaders()
 {
-  const auto* info          = method.Info();
-  const bool  static_method = info && (info->flags & METHOD_ATTRIBUTE_STATIC);
-  if (!logged) {
-    logged = true;
-    spdlog::info("[SessionProbe] SpecManager.{}: {}", name,
-                 !info ? "not found" : static_method ? "static" : "instance method, not called");
-  }
-  if (!static_method)
-    return nullptr;
-  int64_t argument = id;
-  void*   args[]   = {&argument};
-  return static_cast<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(info, nullptr, args));
+  std::vector<BattleResultHeader*> headers;
+  auto*                            manager = BattleResultsManager::Instance();
+  auto*                            service = manager ? manager->service() : nullptr;
+  auto*                            list    = service ? service->Headers() : nullptr;
+  if (!list)
+    return headers;
+  for (auto* header : il2cpp::Items(reinterpret_cast<il2cpp::List<BattleResultHeader*>*>(list)))
+    if (header)
+      headers.push_back(header);
+  return headers;
 }
 
-// The game's spec of resource `id` through SpecManager.GetResourceSpec.
-il2cpp::Object* SessionProbeSpec(int64_t id)
+// The game's SpecService, taken from a battle header once there is one.
+SpecService* SessionProbeSpecService()
 {
-  static const il2cpp::Method method = SessionProbeSpecs::Method("GetResourceSpec", 1);
-  return SessionProbeSpecCall(method, id, "GetResourceSpec", session_probe_specs_logged);
+  if (session_probe_spec_service)
+    return session_probe_spec_service;
+  for (auto* header : SessionProbeHeaders())
+    if (auto* service = header->specService()) {
+      session_probe_spec_service = service;
+      spdlog::info("[SessionProbe] SpecService found through the battle headers");
+      break;
+    }
+  return session_probe_spec_service;
 }
 
-// Which localisation key gives a resource's name: tried for the first few resources.
-void SessionProbeLocalise(int64_t id)
+// The localisation id of a spec, from its IdRefs; 0 when there is none.
+int64_t SessionProbeLocaId(il2cpp::Object* spec)
 {
-  if (session_probe_localised >= 5)
+  auto* refs = spec ? spec->Field<"idRefs_", IdRefs*>() : nullptr;
+  return refs ? refs->locaId() : 0;
+}
+
+// Which localisation key gives a resource's German name: tried for the first few resources.
+void SessionProbeLocalise(int64_t id, int64_t loca_id)
+{
+  if (session_probe_localised >= kSessionProbeLocaliseLog || loca_id <= 0)
     return;
   ++session_probe_localised;
   std::string text;
   for (const char* category : {"resources", "resource", "inventory", "items"}) {
-    auto* context = il2cpp::New<LocaleTextContext>(il2cpp::NewString("resource_name_" + std::to_string(id)),
+    auto* context = il2cpp::New<LocaleTextContext>(il2cpp::NewString("resource_name_" + std::to_string(loca_id)),
                                                    il2cpp::NewString(category));
     const auto name = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string("(no context)");
     text += std::string(", ") + category + " \"" + name + "\"";
   }
-  spdlog::info("[SessionProbe] localised resource_name_{}{}", id, text);
+  spdlog::info("[SessionProbe] localised resource {} as resource_name_{}{}", id, loca_id, text);
 }
 
-// "Resource_FactionPoint_Federation (Federation)" from the spec, or the id alone.
-const std::string& SessionProbeName(int64_t id)
+// "Resource_FactionPoint_Federation (Federation), grade 0" from the spec, or "?" while there is no spec yet. Only
+// found names are kept, so a resource seen before the SpecService gets its name later.
+std::string SessionProbeName(int64_t id)
 {
   if (auto found = session_probe_names.find(id); found != session_probe_names.end())
     return found->second;
-  std::string name;
-  if (auto* spec = SessionProbeSpec(id)) {
-    const auto resource = il2cpp::ToUtf8(spec->Field<"resourceId_", Il2CppString*>());
-    const auto plain    = il2cpp::ToUtf8(spec->Field<"name_", Il2CppString*>());
-    name = resource + (plain.empty() ? "" : " (" + plain + ")") + ", grade "
-           + std::to_string(spec->Field<"grade_", int32_t>());
-    SessionProbeLocalise(id);
-  }
-  return session_probe_names[id] = name.empty() ? "?" : name;
+  auto* service = SessionProbeSpecService();
+  auto* spec    = service ? service->Call<"GetResourceSpec", il2cpp::Object*>(id) : nullptr;
+  if (!spec)
+    return "?";
+  const auto resource = il2cpp::ToUtf8(spec->Field<"resourceId_", Il2CppString*>());
+  const auto plain    = il2cpp::ToUtf8(spec->Field<"name_", Il2CppString*>());
+  SessionProbeLocalise(id, SessionProbeLocaId(spec));
+  return session_probe_names[id] = resource + (plain.empty() ? "" : " (" + plain + ")") + ", grade "
+                                   + std::to_string(spec->Field<"grade_", int32_t>());
+}
+
+constexpr const char* kSessionProbeHullTypes[] = {"Destroyer (Abfangjaeger)", "Survey", "Explorer", "Battleship",
+                                                  "Defense", "ArmadaTarget"};
+
+// "Hull_L30_Destroyer_Klingon_LIVE \"Name\", type Destroyer" for a hull id, or why there is none.
+std::string SessionProbeHull(int64_t hull_id, int32_t* type_out = nullptr)
+{
+  auto* service = SessionProbeSpecService();
+  auto* hull    = service && hull_id > 0 ? service->GetHull(hull_id) : nullptr;
+  if (!hull)
+    return service ? "no hull spec" : "no SpecService yet";
+  const auto type = static_cast<int32_t>(hull->Type());
+  if (type_out)
+    *type_out = type;
+  const auto* type_name = type >= 0 && type < 6 ? kSessionProbeHullTypes[type] : "other";
+  auto*       ids       = hull->idRefs();
+  return il2cpp::ToUtf8(hull->name()) + " \"" + LocalizedShipName(ids ? ids->locaId() : 0) + "\", type " + type_name
+         + " (" + std::to_string(type) + ")";
 }
 
 // Defined with the events below.
@@ -182,14 +207,72 @@ template <typename Message> std::optional<Message> SessionProbeParse(ByteString*
   return message;
 }
 
+// The first full list is the session's start; each later one is compared with the one before.
 void SessionProbeResources(ByteString* bytes)
 {
   const auto message = SessionProbeParse<session_pb::ResourcesResponse>(bytes);
   if (!message)
     return;
-  for (const auto& resource : message->resources())
-    session_probe_amounts[resource.id()] = resource.currentamount();
-  spdlog::info("[SessionProbe] all resources: {} kinds", message->resources_size());
+  ++session_probe_lists;
+  const bool                                first = session_probe_start_amounts.empty();
+  std::vector<std::pair<int64_t, int64_t>> changes;
+  for (const auto& resource : message->resources()) {
+    const auto id     = resource.id();
+    const auto amount = resource.currentamount();
+    if (first) {
+      session_probe_start_amounts[id] = amount;
+      session_probe_amounts[id]       = amount;
+      continue;
+    }
+    const auto known = session_probe_amounts.find(id);
+    const auto last  = known != session_probe_amounts.end() ? known->second : 0;
+    if (known == session_probe_amounts.end())
+      session_probe_start_amounts[id] = 0;
+    session_probe_amounts[id] = amount;
+    if (amount == last)
+      continue;
+    changes.emplace_back(id, amount - last);
+    (amount > last ? session_probe_gained[id] : session_probe_spent[id]) += amount - last;
+  }
+  if (first) {
+    spdlog::info("[SessionProbe] session start: {} resources in the first full list", message->resources_size());
+    return;
+  }
+  if (changes.empty())
+    return;
+  std::string text;
+  for (size_t index = 0; index < changes.size() && index < kSessionProbeChangeLog; ++index) {
+    const auto [id, change] = changes[index];
+    text += "\n  " + std::to_string(id) + " " + SessionProbeName(id) + ": " + (change > 0 ? "+" : "")
+            + std::to_string(change) + ", now " + std::to_string(session_probe_amounts[id]);
+  }
+  spdlog::info("[SessionProbe] full list {}: {} resources changed{}", session_probe_lists, changes.size(), text);
+}
+
+// The session's sums per resource, the largest movements first.
+void SessionProbeSums()
+{
+  std::vector<int64_t> ids;
+  for (const auto& [id, amount] : session_probe_gained)
+    ids.push_back(id);
+  for (const auto& [id, amount] : session_probe_spent)
+    if (!session_probe_gained.contains(id))
+      ids.push_back(id);
+  auto moved = [](int64_t id) {
+    const auto gained = session_probe_gained.contains(id) ? session_probe_gained[id] : 0;
+    const auto spent  = session_probe_spent.contains(id) ? session_probe_spent[id] : 0;
+    return gained - spent;
+  };
+  std::ranges::sort(ids, [&](int64_t a, int64_t b) { return moved(a) > moved(b); });
+  std::string text;
+  for (size_t index = 0; index < ids.size() && index < kSessionProbeSumLog; ++index) {
+    const auto id = ids[index];
+    text += "\n  " + std::to_string(id) + " " + SessionProbeName(id) + ": gained "
+            + std::to_string(session_probe_gained[id]) + ", spent " + std::to_string(-session_probe_spent[id])
+            + ", net " + std::to_string(session_probe_amounts[id] - session_probe_start_amounts[id]);
+  }
+  spdlog::info("[SessionProbe] session sums ({} resources moved, {} full lists):{}", ids.size(), session_probe_lists,
+               text.empty() ? std::string(" none") : text);
 }
 
 void SessionProbeResourcesDelta(ByteString* bytes)
@@ -252,19 +335,12 @@ std::string SessionProbeResourceMap(const google::protobuf::Map<int64_t, int64_t
 // The hull spec of each ship on one side of a report, once per hull, and the art reference the report carries.
 void SessionProbeHulls(const session_pb::JournalFleetData& fleet, const char* side)
 {
-  static const il2cpp::Method method = SessionProbeSpecs::Method("GetHull", 1);
-  static bool                 logged = false;
   if (fleet.has_refids())
     spdlog::info("[SessionProbe]   {} art reference: file \"{}\", art id {}, loca id {}", side,
                  fleet.refids().artfilereference(), fleet.refids().artid(), fleet.refids().locaid());
-  for (const auto hull_id : fleet.hullids()) {
-    if (!session_probe_hulls.insert(hull_id).second)
-      continue;
-    auto* hull = SessionProbeSpecCall(method, hull_id, "GetHull", logged);
-    auto* refs = hull ? SessionProbeObject(hull, "IdRefs") : nullptr;
-    spdlog::info("[SessionProbe]   {} hull {}: {}\n    art: {}", side, hull_id,
-                 hull ? SessionProbeProperties(hull) : std::string("no spec"), SessionProbeProperties(refs));
-  }
+  for (const auto hull_id : fleet.hullids())
+    if (session_probe_hulls.insert(hull_id).second)
+      spdlog::info("[SessionProbe]   {} hull {}: {}", side, hull_id, SessionProbeHull(hull_id));
 }
 
 void SessionProbeJournal(ByteString* bytes)
@@ -374,11 +450,25 @@ std::string SessionProbeValue(il2cpp::Object* object, const MethodInfo* getter)
   const bool flag   = kind == IL2CPP_TYPE_BOOLEAN;
   const bool number = (kind >= IL2CPP_TYPE_I1 && kind <= IL2CPP_TYPE_R8)
                       || (kind == IL2CPP_TYPE_VALUETYPE && klass && il2cpp_class_is_enum(klass));
-  if (!text && !flag && !number)
+  const std::string_view struct_name =
+      kind == IL2CPP_TYPE_VALUETYPE && klass ? il2cpp_class_get_name(klass) : std::string_view();
+  const bool date = struct_name == "DateTime";
+  const bool span = struct_name == "TimeSpan";
+  if (!text && !flag && !number && !date && !span)
     return {};
   auto* result = il2cpp::detail::InvokeBoxed(getter, object, nullptr);
   if (!result)
     return "null";
+  if (date || span) {
+    int64_t raw = 0;
+    std::memcpy(&raw, il2cpp_object_unbox(result), sizeof(raw));
+    if (span)
+      return std::to_string(raw / 10000000) + " s";
+    const auto unix = unity::DateTime{static_cast<uint64_t>(raw)}.UnixSeconds();
+    if (!unix)
+      return "unset";
+    return "unix " + std::to_string(*unix) + " (in " + std::to_string((*unix - std::time(nullptr)) / 60) + " min)";
+  }
   if (text)
     return "\"" + il2cpp::ToUtf8(reinterpret_cast<Il2CppString*>(result)) + "\"";
   void* data = il2cpp_object_unbox(result);
@@ -505,27 +595,53 @@ void SessionProbeEvents()
       if (session_probe_events_logged[key] == state + player_state)
         continue;
       session_probe_events_logged[key] = state + player_state;
-      spdlog::info("[SessionProbe] event {}: {}\n  local participant: {}\n  metadata: {}", key, line, player_line,
-                   SessionProbeProperties(meta));
+      spdlog::info("[SessionProbe] event {}: {}\n  local participant: {}\n  metadata: {}\n  timer: {}\n  expiry "
+                   "timer: {}",
+                   key, line, player_line, SessionProbeProperties(meta),
+                   SessionProbeProperties(SessionProbeObject(item, "Timer")),
+                   SessionProbeProperties(SessionProbeObject(item, "ExpiryTimer")));
     }
   }
 }
 
-// --- Images ---
+// --- Battles ---
 
-// "Parent/Object" names of a component's object and up to three parents, nearest last.
-std::string SessionProbePath(il2cpp::Object* component)
+// New battles in the game's list of battle report headers; the first look only counts the ones there by enemy type.
+void SessionProbeBattles()
 {
-  auto*       object    = component->Get<"gameObject", unity::GameObject*>();
-  auto*       transform = object ? object->transform() : nullptr;
-  std::string path;
-  for (int depth = 0; transform && depth < 4; ++depth) {
-    auto* owner = transform->gameObject();
-    path        = (owner ? owner->Name() : std::string("?")) + (path.empty() ? "" : "/" + path);
-    transform   = transform->parent();
+  const auto headers = SessionProbeHeaders();
+  if (headers.empty())
+    return;
+  if (!session_probe_battles_primed) {
+    session_probe_battles_primed = true;
+    std::map<int32_t, int32_t> types;
+    for (auto* header : headers) {
+      session_probe_battles.insert(header->Id());
+      int32_t type = -1;
+      SessionProbeHull(header->EnemyShipHullId(), &type);
+      ++types[type];
+    }
+    std::string text;
+    for (const auto& [type, count] : types)
+      text += " " + std::string(type >= 0 && type < 6 ? kSessionProbeHullTypes[type] : "unknown") + ": "
+              + std::to_string(count) + ";";
+    spdlog::info("[SessionProbe] {} battles in the game's list, by enemy hull type:{}", headers.size(), text);
+    return;
   }
-  return path;
+  for (auto* header : headers) {
+    if (!session_probe_battles.insert(header->Id()).second)
+      continue;
+    spdlog::info("[SessionProbe] new battle {}: type {}, {}, pvp {}, armada {}, enemy station {}, own station {}, "
+                 "reward {}, chest {}\n  enemy hull {}: {}",
+                 header->Id(), static_cast<int32_t>(header->Type()), header->IsPlayerWinner() ? "won" : "lost",
+                 header->IsPlayerVersusPlayer() ? "yes" : "no", header->IsArmadaBattle() ? "yes" : "no",
+                 header->IsEnemyStarbase() ? "yes" : "no", header->IsPlayerStarbase() ? "yes" : "no",
+                 header->Get<"HasReward", bool>() ? "yes" : "no", header->Get<"UserChestId", int64_t>(),
+                 header->EnemyShipHullId(), SessionProbeHull(header->EnemyShipHullId()));
+  }
 }
+
+// --- Load test ---
 
 // "sprite \"name\"" for what the image shows, or that it shows nothing yet.
 std::string SessionProbeSprite(unity::Image* image)
@@ -538,95 +654,24 @@ std::string SessionProbeSprite(unity::Image* image)
   return sprite ? "sprite \"" + il2cpp::ToUtf8(sprite->Get<"name", Il2CppString*>()) + "\"" : "no sprite yet";
 }
 
-void SessionProbeImage(SessionProbeImageSelector* selector)
-{
-  if (!selector || session_probe_images.size() >= kSessionProbeImageLog)
-    return;
-  const auto identifier = il2cpp::ToUtf8(selector->Field<"m_identifier", Il2CppString*>());
-  const auto current    = il2cpp::ToUtf8(selector->Field<"m_currentIdentifier", Il2CppString*>());
-  if ((identifier.empty() && current.empty()) || !session_probe_images.insert(identifier + "|" + current).second)
-    return;
-  auto* image = static_cast<unity::Image*>(selector->Get<"Target", il2cpp::Object*>());
-  spdlog::info("[SessionProbe] image \"{}\" (current \"{}\") at {}: {}", identifier, current,
-               SessionProbePath(selector), SessionProbeSprite(image));
-  if (!session_probe_test_identifier.empty())
-    return;
-  std::string lower = identifier + " " + current;
-  for (auto& c : lower)
-    c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-  if (lower.find("faction") == std::string::npos)
-    return;
-  session_probe_test_identifier = current.empty() ? identifier : current;
-  session_probe_test_seen       = SessionProbeClock::now();
-}
-
-void SessionProbe_ImageLocalize_Hook(auto original, SessionProbeImageSelector* _this)
-{
-  original(_this);
-  SessionProbeImage(_this);
-}
-
-// Which bundles load, and whether from the cache; the first ones by name, then only how many.
-void* SessionProbe_LoadBundle_Hook(auto original, void* _this, SessionProbeBundle* bundle, int32_t priority)
-{
-  if (bundle) {
-    ++session_probe_bundles;
-    const bool cached = bundle->Field<"IsCached", bool>();
-    session_probe_bundles_cached += cached ? 1 : 0;
-    if (session_probe_bundles <= kSessionProbeBundleLog)
-      spdlog::info("[SessionProbe] bundle {} \"{}\": cached {}, prebundled {}", session_probe_bundles,
-                   il2cpp::ToUtf8(bundle->Field<"_name", Il2CppString*>()), cached ? "yes" : "no",
-                   bundle->Field<"PreBundled", bool>() ? "yes" : "no");
-  }
-  return original(_this, bundle, priority);
-}
-
-// The factions the FactionsDirector knows, once it exists: properties, spec and art ids, and its icon format.
-void SessionProbeFactionList()
-{
-  if (session_probe_factions_logged)
-    return;
-  auto* director = unity::FindObject<SessionProbeFactions>();
-  if (!director) {
-    if (!session_probe_factions_missing)
-      spdlog::info("[SessionProbe] FactionsDirector not there yet; open the factions screen once");
-    session_probe_factions_missing = true;
-    return;
-  }
-  session_probe_factions_logged = true;
-  spdlog::info("[SessionProbe] faction icon format \"{}\"",
-               il2cpp::ToUtf8(director->Field<"_factionsIconFormat", Il2CppString*>()));
-  const auto factions = SessionProbeItems(director->Call<"GetFactions", il2cpp::Object*>());
-  spdlog::info("[SessionProbe] {} factions", factions.size());
-  for (auto* faction : factions) {
-    auto* spec = SessionProbeObject(faction, "Spec");
-    if (!spec)
-      spec = SessionProbeObject(faction, "FactionSpec");
-    auto* refs = spec ? SessionProbeObject(spec, "IdRefs") : nullptr;
-    spdlog::info("[SessionProbe] faction: {}\n  spec: {}\n  art: {}", SessionProbeProperties(faction),
-                 SessionProbeProperties(spec), SessionProbeProperties(refs));
-  }
-}
-
-// The hidden load test: an Image with an ImageSelector on an object outside any canvas, so nothing is drawn, set
-// to the first faction identifier seen. Checked 5 and 30 seconds later, then switched off.
+// An Image with an ImageSelector on an object outside any canvas, so nothing is drawn, set to the Federation logo.
+// Checked 5 and 30 seconds later, then switched off.
 void SessionProbeLoadTest(SessionProbeClock::time_point now)
 {
-  if (session_probe_test_identifier.empty() || session_probe_test_checks >= 2
-      || now - session_probe_test_seen < kSessionProbeLoadWait)
+  if (session_probe_test_checks >= 2 || now - session_probe_start < kSessionProbeLoadDelay)
     return;
-  if (!session_probe_test_image) {
-    if (session_probe_test_made != SessionProbeClock::time_point{})
-      return;
+  if (session_probe_test_made == SessionProbeClock::time_point{}) {
     session_probe_test_made = now;
     auto* object            = unity::GameObject::Create("SessionProbeImageTest");
     auto* image             = object ? object->AddComponent<unity::Image>() : nullptr;
     auto* selector          = image ? object->AddComponent<SessionProbeImageSelector>() : nullptr;
-    spdlog::info("[SessionProbe] load test \"{}\": object {}, image {}, selector {}", session_probe_test_identifier,
+    spdlog::info("[SessionProbe] load test \"{}\": object {}, image {}, selector {}", kSessionProbeTestImage,
                  object ? "yes" : "no", image ? "yes" : "no", selector ? "yes" : "no");
-    if (!selector)
+    if (!selector) {
+      session_probe_test_checks = 2;
       return;
-    selector->Call<"set_Identifier", void>(il2cpp::NewString(session_probe_test_identifier));
+    }
+    selector->Call<"set_Identifier", void>(il2cpp::NewString(kSessionProbeTestImage));
     session_probe_test_image = image;
     return;
   }
@@ -655,18 +700,20 @@ void SessionProbeFrame()
     std::string text;
     for (const auto& [kind, count] : session_probe_kinds)
       text += " " + std::to_string(kind) + ":" + std::to_string(count);
-    spdlog::info("[SessionProbe] server data in the last 10 min (kind:count):{}; realtime resources so far {}; "
-                 "bundles loaded {} ({} from the cache); image identifiers {}",
-                 text.empty() ? std::string(" none") : text, session_probe_realtime, session_probe_bundles,
-                 session_probe_bundles_cached, session_probe_images.size());
+    spdlog::info("[SessionProbe] server data in the last 10 min (kind:count):{}; realtime resources so far {}",
+                 text.empty() ? std::string(" none") : text, session_probe_realtime);
     session_probe_kinds.clear();
+    SessionProbeSums();
+  }
+  if (now - session_probe_battles_checked >= kSessionProbeBattlePeriod) {
+    session_probe_battles_checked = now;
+    SessionProbeBattles();
   }
   SessionProbeLoadTest(now);
   if (now - session_probe_start < kSessionProbeEventDelay || now - session_probe_events < kSessionProbeEventPeriod)
     return;
   session_probe_events = now;
   SessionProbeEvents();
-  SessionProbeFactionList();
 }
 
 bool InstallSessionProbe()
@@ -675,8 +722,6 @@ bool InstallSessionProbe()
   IL2CPP_STAGE(hooks, GameServerModelRegistry::Method("ProcessResultInternal"),
                SessionProbe_ProcessResultInternal_Hook);
   IL2CPP_STAGE(hooks, ResourcesChangeRtcParser::Method("ParseFinalPayload"), SessionProbe_ResourcesChange_Hook);
-  IL2CPP_STAGE(hooks, SessionProbeImageSelector::Class::Method("Localize", 0), SessionProbe_ImageLocalize_Hook);
-  IL2CPP_STAGE(hooks, SessionProbeBundles::Method("LoadAssetBundleInternal", 2), SessionProbe_LoadBundle_Hook);
   return hooks.Commit();
 }
 } // namespace
