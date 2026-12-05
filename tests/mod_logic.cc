@@ -1777,15 +1777,16 @@ void SessionStats()
   Check(GroupOf(Kind::kHostile, "Hull_L50_Explorer_WOK_D3") == Group::kAugment, "an augment");
   Check(GroupOf(Kind::kHostile, "Hull_L30_Destroyer_Klingon_LIVE") == Group::kHostile, "any other hostile");
   Check(GroupOf(Kind::kPlayer, "Hull_L68_Destroyer_Klg_Polaron_S1E1_G6") == Group::kPlayer, "a player by kind");
-  Check(GroupOf(Kind::kRaid, "") == Group::kOther && GroupOf(Kind::kArmada, "Polaron") == Group::kOther,
-        "armadas, raids and the station together");
+  Check(GroupOf(Kind::kRaid, "") == Group::kRaid, "raids on their own");
+  Check(GroupOf(Kind::kArmada, "Polaron") == Group::kOther && GroupOf(Kind::kStation, "") == Group::kOther,
+        "armadas and the own station together");
 
   Battles battles(1000);
   Check(battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "a battle at the start counts");
   Check(!battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "the same battle counts once");
   Check(!battles.Add(2, 999, Group::kMirror, Kind::kHostile, true, true), "a battle before the session does not");
   battles.Add(3, 1310, Group::kPolaron, Kind::kHostile, false, false);
-  battles.Add(4, 1320, Group::kOther, Kind::kRaid, true, true);
+  battles.Add(4, 1320, Group::kRaid, Kind::kRaid, true, true);
   Check(battles.Total().battles == 3 && battles.Total().losses == 1 && battles.Rewarded() == 2, "the totals");
   Check(battles[Group::kPolaron].losses == 1 && battles[Kind::kRaid].wins == 1, "by group and by kind");
   Check(battles.Buckets().at(0) == 1 && battles.Buckets().at(1) == 2, "per 5 minutes since the start");
@@ -1801,12 +1802,43 @@ void SessionStats()
   Check(ledger.Net(2) == -5 && ledger.Gained(2) == 5 && ledger.Spent(2) == 10, "the net change");
   Check(ledger.Start(3) == 0 && ledger.Gained(3) == 5, "a resource first seen later starts at 0");
   Check(ledger.Moved().size() == 3 && ledger.Lists() == 3, "what moved");
+  Check(ledger.Update({{1, 150}, {2, 40}, {3, 9}}) == std::vector<std::pair<int64_t, int64_t>>{{1, 30}, {3, 4}},
+        "a list returns what came in since the one before");
+  Check(Ledger().Update({{1, 100}}).empty(), "the first list brings nothing in");
+
+  // What came in, put to its source by the time.
+  Attribution attribution;
+  attribution.AddBattle(100, 1000, Kind::kRaid);
+  attribution.AddBattle(101, 1200, Kind::kHostile);
+  attribution.AddBattle(102, 1210, Kind::kPlayer);
+  attribution.AddGains(1012, false, "234", {{1, 500}});
+  attribution.AddGains(1015, true, "234 237", {{2, 6}});
+  attribution.AddGains(1190, false, "234", {{1, 70}});
+  attribution.AddGains(1220, false, "234", {{3, 9}});
+  attribution.AddGains(1400, false, "234", {{1, 1}});
+  attribution.AddGains(1500, false, "234", {});
+  Check(attribution.Settle(1031).empty() && attribution.Settle(1032).size() == 1
+            && attribution.Gained()[0].at(1) == 500,
+        "a list waits 20 s, then goes to the battle just before: a raid");
+  const auto settled = attribution.Settle(1500);
+  Check(settled.size() == 4 && settled[0].source == Source::kChest && settled[1].source == Source::kPve
+            && settled[1].battle == 101 && settled[2].source == Source::kPvp && settled[3].source == Source::kOther,
+        "with chests to the chests; a hostile's start up to 15 s after the list; the latest battle; else Sonstiges");
+  Check(attribution.Gained()[static_cast<size_t>(Source::kPve)].at(1) == 70
+            && attribution.Gained()[static_cast<size_t>(Source::kOther)].at(1) == 1 && attribution.Settle(9999).empty(),
+        "the amounts by source; each list once, an empty one not at all");
+  Check(SourceOf(Kind::kStation) == Source::kPvp && SourceOf(Kind::kArmada) == Source::kPve, "sources by kind");
 
   Check(LabelOf("Resource_FactionPoint_Romulan", "").reputation, "the reputation is no loot");
   Check(LabelOf("Resource_Parts_Battleship_G6_Raw", "", "*").text == "Kampfschiff-Teile *6 (roh)", "parts");
   Check(LabelOf("Resource_Parts_Survey_G6_R2", "").text == "Miner-Teile ★6 (ungewöhnlich)", "refined parts");
   Check(LabelOf("Resource_G7_Hydrocarbon_Raw", "").text == "Kohlenwasserstoff ★7 (roh)", "a material");
-  Check(LabelOf("Resource_Tritanium_T2_Raw", "").text == "Tritanium (roh)", "raw tritanium");
+  Check(LabelOf("Resource_Tritanium_T2_Raw", "").text == "Sigma-Tritanium (roh)", "raw sigma tritanium");
+  Check(LabelOf("Resource_Parsteel", "").text == "Parstahl"
+            && LabelOf("Resource_Parsteel_T2", "").text == "Sigma-Parstahl",
+        "parsteel and sigma parsteel apart");
+  Check(LabelOf("Resource_Tritanium_T2Token_10k", "Resource_Tritanium_T2Token_10k").text == "Tritanium T2Token 10k",
+        "a tritanium token is no tritanium");
   Check(LabelOf("Resource_ResonanceCharge", "ResonanceCharge").text == "Resonanzladung", "a named resource");
   Check(LabelOf("Resource_M59_TCBP_Points", "Territory Capture Pass Points").text == "Gebietseroberungs-Passpunkte",
         "a resource named by its English name");
@@ -1823,7 +1855,7 @@ void SessionStats()
       {LabelOf("Resource_FactionPoint_Klingon", ""), 5000, 10},
       {LabelOf("Resource_MU_Travel_Voucher", ""), 0, 300},
   });
-  Check(rows.size() == 3 && rows[0].text == "Tritanium (roh)" && rows[1].text == "Gruppierungsbeute (2 Sorten)"
+  Check(rows.size() == 3 && rows[0].text == "Sigma-Tritanium (roh)" && rows[1].text == "Gruppierungsbeute (2 Sorten)"
             && rows[1].gained == 150 && rows[2].spent == 300,
         "the loot rows sum by label, leave the reputation out and put what only went out last");
 
@@ -1882,10 +1914,15 @@ void SessionStats()
             && book.Of(dec5).sessions.at(session).start == dec5 * 86400 + 5 * 3600
             && book.Of(dec5).sessions.at(session).end == noon + 60,
         "the time played split at 05:00");
-  book.Moved(session, noon, 5, {{1, 100}, {kFactions[0].reputation, 500}}, {{kFactions[1].reputation, 200}}, 3, 300);
+  SourceAmounts by_source;
+  by_source[static_cast<size_t>(Source::kRaid)][1] = 80;
+  book.Moved(session, noon, 5, {{1, 100}, {kFactions[0].reputation, 500}}, {{kFactions[1].reputation, 200}}, 3, 300,
+             by_source);
   Check(book.Of(dec5).Reputation() == 300 && book.Of(dec5).chests == 3 && book.Of(dec5).reputation[7] == 300
             && book.Of(dec5).sessions.at(session).chests == 3 && book.Of(dec5).Detailed(),
         "resources, chests and reputation");
+  Check(book.Of(dec5).sources[static_cast<size_t>(Source::kRaid)].at(1) == 80 && book.Of(dec5).sources[1].empty(),
+        "what came in by source");
   const auto sum = book.Sum(dec5 - 1, dec5);
   Check(sum.counts.total.battles == 3 && sum.seconds == 7200 && sum.sessions.size() == 1, "days summed");
   Check(sum.counts.Ungrouped() == 0, "the book's own days know their groups");
@@ -1909,7 +1946,9 @@ void SessionStats()
   Check(back.Seen(10) && back.Of(dec5).sessions.at(session).battles == 2 && back.Of(dec5).Reputation() == 300
             && back.Of(dec5).hours[7] == 2 && back.Of(dec5).lost.at("U.S.S. Dauntless") == 1
             && back.Of(dec5).counts[Group::kPlayer].losses == 1 && back.Of(dec5 - 3).counts.Ungrouped() == 2
-            && back.Of(dec5 - 1).seconds == 3600,
+            && back.Of(dec5 - 1).seconds == 3600
+            && back.Of(dec5).sources[static_cast<size_t>(Source::kRaid)].at(1) == 80
+            && back.Of(dec5 - 1).sources[0].empty(),
         "the day book's file keeps everything");
   back.Prune(dec5 + 12);
   Check(!back.Days().contains(dec5 - 3) && back.Days().contains(dec5 - 1), "the book keeps 14 days");

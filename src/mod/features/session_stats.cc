@@ -2,9 +2,11 @@
 // receives or keeps anyway, without asking the server for anything:
 //   - battles from the battle report headers the game keeps (the newest 300), counted once each, split by enemy group
 //     from the enemy hull's internal name (mirror universe, polaron, faction hostiles, augments, Borg, Swarm),
-//     players, and armadas, raids and the own station together; own ships lost by name;
+//     players, raids, and armadas and the own station together; own ships lost by name;
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
+//     what came in is put to its source by the time: with opened chests to the chests, shortly after a battle to
+//     raids, PvP or PvE by the battle's kind, else to Sonstiges (the loot card's switches show one source);
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
@@ -50,6 +52,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -90,6 +93,8 @@ constexpr auto kSessionStatsSpritePeriod = std::chrono::minutes(2);
 constexpr std::string_view kSessionStatsBookFile   = "community_patch_session_history.toml";
 constexpr std::string_view kSessionStatsBattleFile = "community_patch_battle_stats.toml";
 constexpr size_t kSessionStatsUnmappedLog = 40;
+// The lists put to a source that the log tells, per session.
+constexpr int32_t kSessionStatsAttributionLog = 200;
 // EventCategories: Standard and Factionweeklyevents hold the running events with places.
 constexpr int64_t kSessionStatsCategories[] = {0, 28};
 
@@ -118,11 +123,15 @@ int64_t                       session_stats_played_until = 0;
 auto&                         session_stats_booked_gained = *new std::unordered_map<int64_t, int64_t>;
 auto&                         session_stats_booked_spent  = *new std::unordered_map<int64_t, int64_t>;
 int32_t                       session_stats_booked_chests = 0;
+auto&                         session_stats_booked_sources = *new session_stats::SourceAmounts;
+int32_t                       session_stats_attributions_logged = 0;
 
 // Written by the server data hook, read by the frame.
 auto&   session_stats_mutex  = *new std::mutex;
 auto&   session_stats_ledger = *new session_stats::Ledger;
 int32_t session_stats_chests = 0;
+// What came in, put to its source once the battles around it are known; battles go in from the frame.
+auto&   session_stats_attribution = *new session_stats::Attribution;
 
 // The resource specs' internal id and plain name, by resource id; only found ones are kept.
 auto& session_stats_names = *new std::unordered_map<int64_t, std::pair<std::string, std::string>>;
@@ -146,7 +155,17 @@ enum class SessionStatsAction : int32_t {
   kSession,
   kToday,
   kWeek,
+  // The loot card's switches: all, then one per source in session_stats::Source's order.
+  kLootAll,
+  kLootRaid,
+  kLootPvp,
+  kLootPve,
+  kLootChest,
+  kLootOther,
 };
+
+// The loot card's switch: -1 for all, else the source.
+int32_t session_stats_source = -1;
 
 // The open tab: the session, today, this week.
 enum class SessionStatsTab : int32_t {
@@ -198,7 +217,9 @@ int64_t SessionStatsToday()
 
 // --- Server data ---
 
-void SessionStatsResources(ByteString* bytes)
+// A full list into the ledger; what came in waits to be put to its source. `chests` when opened chests came in the
+// same answer; `groups` names the answer's parts for the log.
+void SessionStatsResources(ByteString* bytes, bool chests, const std::string& groups)
 {
   const auto                               span = bytes->Span();
   session_stats_pb::ResourcesResponse      message;
@@ -210,7 +231,7 @@ void SessionStatsResources(ByteString* bytes)
     amounts.emplace_back(resource.id(), resource.currentamount());
   std::scoped_lock lock(session_stats_mutex);
   const bool       first = !session_stats_ledger.Started();
-  session_stats_ledger.Update(amounts);
+  session_stats_attribution.AddGains(SessionStatsNow(), chests, groups, session_stats_ledger.Update(amounts));
   if (first)
     spdlog::info("[SessionStats] session start: {} resources in the first full list", amounts.size());
 }
@@ -228,16 +249,24 @@ void SessionStatsChests(ByteString* bytes)
 void SessionStats_ProcessResultInternal_Hook(auto original, void* _this, void* parsing_context,
                                              ServiceResponse* service_response, MethodInfo* method)
 {
-  if (Config::Get().ui.session_stats && service_response && service_response->Is<ServiceResponse>())
+  if (Config::Get().ui.session_stats && service_response && service_response->Is<ServiceResponse>()) {
+    bool        chests = false;
+    std::string groups;
+    for (auto* group : il2cpp::Items(service_response->EntityGroups()))
+      if (group) {
+        chests |= group->Type() == EntityGroup::Kind::OpenedChests;
+        groups += std::format("{}{}", groups.empty() ? "" : " ", static_cast<int32_t>(group->Type()));
+      }
     for (auto* group : il2cpp::Items(service_response->EntityGroups())) {
       auto* bytes = group ? group->Group() : nullptr;
       if (!bytes)
         continue;
       if (group->Type() == EntityGroup::Kind::Resources)
-        SessionStatsResources(bytes);
+        SessionStatsResources(bytes, chests, groups);
       else if (group->Type() == EntityGroup::Kind::OpenedChests)
         SessionStatsChests(bytes);
     }
+  }
   return original(_this, parsing_context, service_response, method);
 }
 
@@ -350,8 +379,10 @@ void SessionStatsCountBattles()
     const auto group  = session_stats::GroupOf(kind, hull);
     const bool won    = header->IsPlayerWinner();
     const bool reward = header->Get<"HasReward", bool>();
-    if (!in_session)
-      session_stats_battles.Add(id, started, group, kind, won, reward);
+    if (!in_session && session_stats_battles.Add(id, started, group, kind, won, reward)) {
+      std::scoped_lock lock(session_stats_mutex);
+      session_stats_attribution.AddBattle(id, started, kind);
+    }
     if (!in_book
         && session_stats_book.AddBattle(id, SessionStatsLocal(started), reset, group, kind, won, reward,
                                         SessionStatsLost(header, kind),
@@ -365,6 +396,40 @@ void SessionStatsCountBattles()
   if (first)
     spdlog::info("[SessionStats] day book: counted {} battles from the game's list on start", booked);
   first = false;
+}
+
+// Puts the resource lists that waited long enough to their sources, all of them when `all`, and logs where each went.
+void SessionStatsSettle(bool all = false)
+{
+  std::vector<session_stats::Attributed> settled;
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    settled = session_stats_attribution.Settle(all ? (std::numeric_limits<int64_t>::max)() : SessionStatsNow());
+  }
+  SpecService* specs = nullptr;
+  for (const auto& list : settled) {
+    if (session_stats_attributions_logged >= kSessionStatsAttributionLog)
+      return;
+    if (++session_stats_attributions_logged == kSessionStatsAttributionLog)
+      spdlog::info("[SessionStats] loot: further lists are not logged in this session");
+    if (!specs && !all)
+      specs = SessionStatsSpecs();
+    std::string gains;
+    for (size_t i = 0; i < list.gains.size() && i < 6; ++i) {
+      const auto [internal, plain] = SessionStatsResourceName(list.gains[i].first, specs);
+      gains += std::format("{}{} {}", i == 0 ? "" : ", ", internal.empty() ? std::to_string(list.gains[i].first)
+                                                                            : internal,
+                           session_stats::Signed(list.gains[i].second));
+    }
+    if (list.gains.size() > 6)
+      gains += std::format(" and {} more", list.gains.size() - 6);
+    const auto source = session_stats::kSourceNames[static_cast<size_t>(list.source)];
+    spdlog::info("[SessionStats] loot of {} to {}{}: {} (answer parts {})", SessionStatsClockOf(list.at), source,
+                 list.battle != 0 ? std::format(" (battle {} started {}, {} s before)", list.battle,
+                                                SessionStatsClockOf(list.started), list.at - list.started)
+                                  : std::string(),
+                 gains, list.groups);
+  }
 }
 
 // --- The day book ---
@@ -445,13 +510,26 @@ void SessionStatsFlush()
     session_stats_played_until = local;
     session_stats_book_dirty   = true;
   }
-  session_stats::Ledger ledger;
-  int32_t               chests = 0;
+  session_stats::Ledger        ledger;
+  session_stats::SourceAmounts by_source;
+  int32_t                      chests = 0;
   {
     std::scoped_lock lock(session_stats_mutex);
-    ledger = session_stats_ledger;
-    chests = session_stats_chests;
+    ledger    = session_stats_ledger;
+    by_source = session_stats_attribution.Gained();
+    chests    = session_stats_chests;
   }
+  session_stats::SourceAmounts sources;
+  bool                         sourced = false;
+  for (size_t i = 0; i < session_stats::kSources; ++i)
+    for (const auto& [id, amount] : by_source[i]) {
+      auto& booked = session_stats_booked_sources[i][id];
+      if (amount > booked) {
+        sources[i][id] = amount - booked;
+        sourced        = true;
+      }
+      booked = amount;
+    }
   std::map<int64_t, int64_t> gained, spent;
   for (const auto id : ledger.Moved()) {
     if (const auto more = ledger.Gained(id) - session_stats_booked_gained[id]; more > 0)
@@ -470,9 +548,9 @@ void SessionStatsFlush()
   }
   const auto new_chests       = chests - session_stats_booked_chests;
   session_stats_booked_chests = chests;
-  if (gained.empty() && spent.empty() && new_chests == 0)
+  if (gained.empty() && spent.empty() && new_chests == 0 && !sourced)
     return;
-  session_stats_book.Moved(session_stats_start, local, reset, gained, spent, new_chests, reputation);
+  session_stats_book.Moved(session_stats_start, local, reset, gained, spent, new_chests, reputation, sources);
   session_stats_book_dirty = true;
 }
 
@@ -1104,6 +1182,9 @@ struct SessionStatsShown {
   session_stats::Counts                counts;
   std::vector<session_stats::LootRow>  loot;
   int32_t                              loot_kinds = 0;
+  // What came in by source, and its loot rows.
+  session_stats::SourceAmounts                                       sources{};
+  std::array<std::vector<session_stats::LootRow>, session_stats::kSources> source_loot{};
   std::array<SessionStatsFaction, 3>   factions{};
   int64_t                              reputation_net   = 0;
   int64_t                              reputation_spent = 0;
@@ -1127,17 +1208,26 @@ struct SessionStatsShown {
 void SessionStatsLootOf(SessionStatsShown& shown, const std::map<int64_t, std::pair<int64_t, int64_t>>& moved,
                         const session_stats::Ledger& ledger, std::string_view star)
 {
-  auto*                             specs = SessionStatsSpecs();
+  auto*      specs    = SessionStatsSpecs();
+  const auto label_of = [&](int64_t id) {
+    const auto [internal, plain] = SessionStatsResourceName(id, specs);
+    return internal.empty() ? session_stats::Label{std::to_string(id), "Rohstoff " + std::to_string(id)}
+                            : session_stats::LabelOf(internal, plain, star);
+  };
   std::vector<session_stats::Moved> rows;
   for (const auto& [id, amounts] : moved) {
-    const auto [internal, plain] = SessionStatsResourceName(id, specs);
-    auto label = internal.empty() ? session_stats::Label{std::to_string(id), "Rohstoff " + std::to_string(id)}
-                                  : session_stats::LabelOf(internal, plain, star);
+    auto label = label_of(id);
     if (!label.reputation)
       ++shown.loot_kinds;
     rows.push_back({std::move(label), amounts.first, amounts.second});
   }
   shown.loot = session_stats::LootRows(rows);
+  for (size_t i = 0; i < session_stats::kSources; ++i) {
+    std::vector<session_stats::Moved> part;
+    for (const auto& [id, amount] : shown.sources[i])
+      part.push_back({label_of(id), amount, 0});
+    shown.source_loot[i] = session_stats::LootRows(part);
+  }
   for (size_t i = 0; i < session_stats::kFactions.size(); ++i) {
     const auto& faction = session_stats::kFactions[i];
     const auto  found   = moved.find(faction.reputation);
@@ -1160,6 +1250,10 @@ void SessionStatsGatherSession(SessionStatsShown& shown, const session_stats::Le
   for (auto& event : shown.events)
     event.remaining -= since;
   shown.events = session_stats::Running(std::move(shown.events));
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    shown.sources = session_stats_attribution.Gained();
+  }
   std::map<int64_t, std::pair<int64_t, int64_t>> moved;
   for (const auto id : ledger.Moved())
     moved[id] = {ledger.Gained(id), ledger.Spent(id)};
@@ -1192,8 +1286,9 @@ void SessionStatsGatherDays(SessionStatsShown& shown, const session_stats::Ledge
     shown.days.push_back(session_stats_book.Of(day));
     shown.sum += shown.days.back();
   }
-  shown.counts = shown.sum.counts;
-  shown.chests = shown.sum.chests;
+  shown.counts  = shown.sum.counts;
+  shown.chests  = shown.sum.chests;
+  shown.sources = shown.sum.sources;
   std::map<int64_t, std::pair<int64_t, int64_t>> moved;
   for (const auto& [id, amount] : shown.sum.gained)
     moved[id].first = amount;
@@ -1290,10 +1385,17 @@ void SessionStatsLog()
   std::string loot;
   for (size_t i = 0; i < shown.loot.size() && i < 5; ++i)
     loot += std::format("; {} {}", shown.loot[i].text, session_stats::Signed(shown.loot[i].gained));
+  std::string sources;
+  for (size_t i = 0; i < session_stats::kSources; ++i)
+    if (const auto& rows = shown.source_loot[i]; !rows.empty() && rows.front().gained > 0)
+      sources += std::format("; {}: {} {} ({} Sorten)", session_stats::kSourceNames[i], rows.front().text,
+                             session_stats::Signed(rows.front().gained), rows.size());
   spdlog::info("[SessionStats] seit {} ({}): {} Kämpfe ({} verloren){}; Kisten {}; Ruf {} ({} verloren){}",
                SessionStatsClockOf(shown.start), session_stats::Duration(shown.now - shown.start),
                shown.counts.total.battles, shown.counts.total.losses, groups, shown.chests,
                session_stats::Signed(shown.reputation_net), session_stats::Short(shown.reputation_spent), loot);
+  if (!sources.empty())
+    spdlog::info("[SessionStats] Beute nach Quelle{}", sources);
   const auto today = SessionStatsGather("G", SessionStatsTab::kToday);
   spdlog::info("[SessionStats] Spieltag {}: {} Kämpfe ({} verloren), {} Schiffe verloren; Kisten {}; Ruf {}; "
                "Spielzeit {} in {} Sitzungen; {} Tage im Tagesbuch",
@@ -1343,6 +1445,7 @@ constexpr std::array<unity::Color, session_stats::kGroups> kSessionStatsGroupCol
     {0.25f, 0.35f, 0.50f, 1},
     {0.20f, 0.35f, 0.70f, 1},
     {0.35f, 0.30f, 0.45f, 1},
+    {0.62f, 0.22f, 0.36f, 1},
 }};
 constexpr std::array<unity::Color, 3> kSessionStatsFactionColors{{
     {0.15f, 0.35f, 0.75f, 1},
@@ -1564,7 +1667,7 @@ struct SessionStatsBuilder {
 
   // A clickable box; the image leaves the buttons out.
   unity::TMP_Text* Button(float x, float y, float w, float h, std::string_view label, unity::Color color,
-                          SessionStatsAction action)
+                          SessionStatsAction action, float size = 17)
   {
     if (Drawing())
       return nullptr;
@@ -1572,7 +1675,7 @@ struct SessionStatsBuilder {
     if (!rect.transform)
       return nullptr;
     session_stats_controls.push_back({il2cpp::GcHandle::Strong(rect.transform), action});
-    return Text(0, 0, w, h, label, 17, kSessionStatsWhite, SessionStatsAlign::Center, rect);
+    return Text(0, 0, w, h, label, size, kSessionStatsWhite, SessionStatsAlign::Center, rect);
   }
 };
 
@@ -1661,10 +1764,19 @@ void SessionStatsKpis(SessionStatsBuilder& b, const SessionStatsShown& shown)
   const auto& total = shown.counts.total;
   SessionStatsKpi(b, 0, "KÄMPFE", battle_stats::Number(total.battles), kSessionStatsWhite,
                   SessionStatsTallyText(total));
-  if (!shown.loot.empty() && shown.loot.front().gained > 0)
-    SessionStatsKpi(b, 1, "BEUTE", session_stats::Short(shown.loot.front().gained), kSessionStatsWhite,
-                    std::format("{} · {} Rohstoffe", shown.loot.front().text, shown.loot_kinds));
-  else
+  if (!shown.loot.empty() && shown.loot.front().gained > 0) {
+    // The source most of the top resource came from, when known.
+    const auto& top = shown.loot.front();
+    std::string sub = std::format("{} · {} Rohstoffe", top.text, shown.loot_kinds);
+    int64_t     most = 0;
+    for (size_t i = 0; i < session_stats::kSources; ++i)
+      for (const auto& row : shown.source_loot[i])
+        if (row.key == top.key && row.gained > most) {
+          most = row.gained;
+          sub  = std::format("{} · davon {} {}", top.text, session_stats::kSourceNames[i], session_stats::Short(most));
+        }
+    SessionStatsKpi(b, 1, "BEUTE", session_stats::Short(top.gained), kSessionStatsWhite, sub);
+  } else
     SessionStatsKpi(b, 1, "BEUTE", "-", kSessionStatsWhite,
                     shown.resources || shown.tab != SessionStatsTab::kSession ? "noch keine Beute"
                                                                               : "warte auf die Rohstoffliste");
@@ -1964,28 +2076,55 @@ void SessionStatsReputation(SessionStatsBuilder& b, const SessionStatsShown& sho
            12, kSessionStatsMuted, SessionStatsAlign::Left, card, true);
 }
 
+// The loot, all of it or from one source as the switches under the heading choose; the image shows the chosen part
+// and names it in the heading.
 void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown, float x, float y, float w, float h)
 {
-  auto card = b.Card(x, y, w, h, "BEUTE");
+  const bool filtered =
+      session_stats_source >= 0 && session_stats_source < static_cast<int32_t>(session_stats::kSources);
+  const auto  index    = static_cast<size_t>(filtered ? session_stats_source : 0);
+  const auto& loot     = filtered ? shown.source_loot[index] : shown.loot;
+  auto        card     = b.Card(x, y, w, h,
+                                filtered && b.Drawing() ? std::format("BEUTE · {}", session_stats::kSourceNames[index])
+                                                        : std::string("BEUTE"));
   if (!card)
     return;
+  float top = 40;
+  if (!b.Drawing()) {
+    // The switches: Alle, then the sources.
+    constexpr std::array<float, session_stats::kSources + 1> kWidths{52, 64, 52, 52, 68, 96};
+    float                                                    sx = x + 14;
+    for (size_t i = 0; i < kWidths.size(); ++i) {
+      const bool on    = filtered ? i == index + 1 : i == 0;
+      const auto label = i == 0 ? std::string_view("Alle") : session_stats::kSourceNames[i - 1];
+      b.Button(sx, y + 38, kWidths[i], 24, label, on ? kSessionStatsTabOn : kSessionStatsButton,
+               static_cast<SessionStatsAction>(static_cast<int32_t>(SessionStatsAction::kLootAll)
+                                               + static_cast<int32_t>(i)),
+               13);
+      sx += kWidths[i] + 6;
+    }
+    top = 70;
+  }
   const float spent_at  = w - 14 - 80;
   const float gained_at = spent_at - 8 - 96;
   b.Text(gained_at, 12, 96, 18, "erhalten", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
-  b.Text(spent_at, 12, 80, 18, "ausgegeben", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
-  if (shown.loot.empty()) {
-    b.Text(14, 44, w - 28, 24,
-           shown.resources || shown.tab != SessionStatsTab::kSession ? "noch nichts bewegt"
-                                                                     : "warte auf die erste Rohstoffliste",
-           14, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  if (!filtered)
+    b.Text(spent_at, 12, 80, 18, "ausgegeben", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  if (loot.empty()) {
+    std::string empty = shown.resources || shown.tab != SessionStatsTab::kSession
+                            ? std::string("noch nichts bewegt")
+                            : std::string("warte auf die erste Rohstoffliste");
+    if (filtered)
+      empty = std::format("noch nichts aus {} zugeordnet", session_stats::kSourceNames[index]);
+    b.Text(14, top + 4, w - 28, 24, empty, 14, kSessionStatsMuted, SessionStatsAlign::Left, card);
     return;
   }
-  const auto   rows       = static_cast<size_t>(std::max(1.0f, (h - 50) / 28));
-  const bool   more       = shown.loot.size() > rows;
-  const size_t shown_rows = more ? rows - 1 : shown.loot.size();
+  const auto   rows       = static_cast<size_t>(std::max(1.0f, (h - top - 10) / 28));
+  const bool   more       = loot.size() > rows;
+  const size_t shown_rows = more ? rows - 1 : loot.size();
   for (size_t i = 0; i < shown_rows; ++i) {
-    const auto& row = shown.loot[i];
-    const float ry  = 40 + static_cast<float>(i) * 28;
+    const auto& row = loot[i];
+    const float ry  = top + static_cast<float>(i) * 28;
     b.Box(14, ry + 9, 10, 10, row.kinds > 1 ? kSessionStatsGroupColors[0] : kSessionStatsBar, card);
     b.Text(32, ry, gained_at - 40, 28, row.text, 14, kSessionStatsWhite, SessionStatsAlign::Left, card);
     if (row.gained > 0)
@@ -1996,9 +2135,9 @@ void SessionStatsLoot(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
              SessionStatsAlign::Right, card);
   }
   if (more)
-    b.Text(32, 40 + static_cast<float>(shown_rows) * 28, w - 46, 28,
-           std::format("und {} weitere", shown.loot.size() - shown_rows), 13, kSessionStatsMuted,
-           SessionStatsAlign::Left, card);
+    b.Text(32, top + static_cast<float>(shown_rows) * 28, w - 46, 28,
+           std::format("und {} weitere", loot.size() - shown_rows), 13, kSessionStatsMuted, SessionStatsAlign::Left,
+           card);
 }
 
 // An event: its picture with the tag and the time left on it when the game has shown one, else a coloured band; then
@@ -2676,6 +2815,16 @@ void SessionStatsProfileFrame()
                                                                              : SessionStatsTab::kWeek;
           ShowSessionStats(space, text->font());
           break;
+        case SessionStatsAction::kLootAll:
+        case SessionStatsAction::kLootRaid:
+        case SessionStatsAction::kLootPvp:
+        case SessionStatsAction::kLootPve:
+        case SessionStatsAction::kLootChest:
+        case SessionStatsAction::kLootOther:
+          session_stats_source = static_cast<int32_t>(control.action)
+                                 - static_cast<int32_t>(SessionStatsAction::kLootRaid);
+          ShowSessionStats(space, text->font());
+          break;
         }
         return;
       }
@@ -2731,6 +2880,7 @@ void SessionStatsFrame()
   if (now - session_stats_battles_checked >= kSessionStatsBattlePeriod) {
     session_stats_battles_checked = now;
     SessionStatsCountBattles();
+    SessionStatsSettle();
     int64_t reputation = 0;
     bool    started    = false;
     {
@@ -2766,7 +2916,9 @@ void SessionStatsFrame()
 
 void ResetSessionStats()
 {
-  // The day book is written now; the session's numbers and the mod's picture copies stay; the game's objects are gone.
+  // The day book is written now, with what came in put to its sources as far as known; the session's numbers and the
+  // mod's picture copies stay; the game's objects are gone.
+  SessionStatsSettle(true);
   SessionStatsFlush();
   SessionStatsSaveBook();
   session_stats_sprites.clear();

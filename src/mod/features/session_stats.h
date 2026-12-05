@@ -41,19 +41,21 @@ enum class Group : int32_t {
   kHostile,
   kPlayer,
   kOther,
+  // Last, so the day book's older files read as before; their raids stay in kOther.
+  kRaid,
 };
-inline constexpr size_t kGroups = 9;
+inline constexpr size_t kGroups = 10;
 inline constexpr std::array<std::string_view, kGroups> kGroupNames{
-    "Spiegeluniversum", "Polaron-Prototypen", "Gruppierungsfeinde", "Augmente (Khan)",          "Borg",
-    "Schwarm",          "Sonstige Feinde",    "Spieler (PvP)",      "Armadas & Stationen",
+    "Spiegeluniversum", "Polaron-Prototypen", "Gruppierungsfeinde", "Augmente (Khan)",     "Borg",
+    "Schwarm",          "Sonstige Feinde",    "Spieler (PvP)",      "Armadas & Stationen", "Raids",
 };
 // Short names for the week chart's legend.
 inline constexpr std::array<std::string_view, kGroups> kGroupShort{
-    "Spiegel", "Polaron", "Gruppierung", "Augmente", "Borg", "Schwarm", "Feinde", "PvP", "Armadas",
+    "Spiegel", "Polaron", "Gruppierung", "Augmente", "Borg", "Schwarm", "Feinde", "PvP", "Armadas", "Raids",
 };
 // The letters on a group's generic symbol.
 inline constexpr std::array<std::string_view, kGroups> kGroupMarks{
-    "SU", "PP", "GF", "AK", "BO", "SW", "F", "PvP", "AR",
+    "SU", "PP", "GF", "AK", "BO", "SW", "F", "PvP", "AR", "RD",
 };
 
 struct GroupToken {
@@ -80,7 +82,7 @@ inline std::optional<Group> HostileGroup(std::string_view hull)
   return std::nullopt;
 }
 
-// Players, and armadas, raids and the own station, by the battle's kind; hostiles by their hull.
+// Players, raids, and armadas and the own station, by the battle's kind; hostiles by their hull.
 inline Group GroupOf(battle_stats::Kind kind, std::string_view hull)
 {
   switch (kind) {
@@ -88,6 +90,8 @@ inline Group GroupOf(battle_stats::Kind kind, std::string_view hull)
     return HostileGroup(hull).value_or(Group::kHostile);
   case battle_stats::Kind::kPlayer:
     return Group::kPlayer;
+  case battle_stats::Kind::kRaid:
+    return Group::kRaid;
   default:
     return Group::kOther;
   }
@@ -211,9 +215,11 @@ inline int64_t BucketsPerBar(int64_t buckets, int64_t bars)
 class Ledger
 {
 public:
-  void Update(const std::vector<std::pair<int64_t, int64_t>>& amounts)
+  // Takes a full list in; returns what came in since the list before, by resource id (nothing for the first list).
+  std::vector<std::pair<int64_t, int64_t>> Update(const std::vector<std::pair<int64_t, int64_t>>& amounts)
   {
-    const bool first = lists_ == 0;
+    std::vector<std::pair<int64_t, int64_t>> gains;
+    const bool                               first = lists_ == 0;
     ++lists_;
     for (const auto& [id, amount] : amounts) {
       if (first) {
@@ -226,11 +232,13 @@ public:
       if (known == now_.end())
         start_[id] = 0;
       now_[id] = amount;
-      if (amount > last)
+      if (amount > last) {
         gained_[id] += amount - last;
-      else if (amount < last)
+        gains.emplace_back(id, amount - last);
+      } else if (amount < last)
         spent_[id] += last - amount;
     }
+    return gains;
   }
 
   bool Started() const
@@ -421,9 +429,13 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
       {"Dilithium", "Dilithium"},
       {"Parsteel", "Parstahl"},
   }};
+  // "Parsteel", "Parsteel_T2" (Sigma) and "_Raw"; not the tokens like "Tritanium_T2Token_10k".
+  const bool basic = std::all_of(parts.begin() + 1, parts.end(),
+                                 [](std::string_view part) { return part == "T2" || part == "Raw"; });
+  const bool sigma = std::ranges::find(parts, std::string_view("T2")) != parts.end();
   for (const auto& [internal, german] : basics)
-    if (parts[0] == internal)
-      return own(std::string(german) + (raw ? " (roh)" : ""));
+    if (basic && parts[0] == internal)
+      return own((sigma ? "Sigma-" : "") + std::string(german) + (raw ? " (roh)" : ""));
   // Own German names; matched by the id without "Resource_" or by the game's English name.
   constexpr std::pair<std::string_view, std::string_view> named[] = {
       {"Latinum", "Latinum"},
@@ -504,6 +516,126 @@ inline std::vector<LootRow> LootRows(const std::vector<Moved>& moved)
   });
   return rows;
 }
+
+// --- Loot by source ---
+
+// Where loot came from, as the loot card's switches split it.
+enum class Source : int32_t {
+  kRaid = 0,
+  kPvp,
+  kPve,
+  kChest,
+  kOther,
+};
+inline constexpr size_t kSources = 5;
+inline constexpr std::array<std::string_view, kSources> kSourceNames{"Raids", "PvP", "PvE", "Kisten", "Sonstiges"};
+inline constexpr std::array<std::string_view, kSources> kSourceKeys{"raid", "pvp", "pve", "chest", "other"};
+
+// What came in, by source and then by resource id.
+using SourceAmounts = std::array<std::map<int64_t, int64_t>, kSources>;
+
+// The source of a battle's loot by its kind: raids; players and the own station; hostiles and armadas.
+inline Source SourceOf(battle_stats::Kind kind)
+{
+  switch (kind) {
+  case battle_stats::Kind::kRaid:
+    return Source::kRaid;
+  case battle_stats::Kind::kPlayer:
+  case battle_stats::Kind::kStation:
+    return Source::kPvp;
+  default:
+    return Source::kPve;
+  }
+}
+
+// What one full list brought, put to its source, with the battle it went to (0 for none) and, for the log, the
+// other parts of the server's answer it came in.
+struct Attributed {
+  int64_t                                  at      = 0;
+  Source                                   source  = Source::kOther;
+  int64_t                                  battle  = 0;
+  int64_t                                  started = 0;
+  std::string                              groups;
+  std::vector<std::pair<int64_t, int64_t>> gains;
+};
+
+// Puts what came in to where it came from. The game does not say, so it goes by the time (Unix seconds): what came
+// with opened chests is the chests'; else what came up to kAfter seconds after a battle started (or up to kBefore
+// before, as the game's clock may differ) is that battle's, the latest one's when there are several; the rest is
+// Sonstiges. A list waits kSettle seconds, so the battle it belongs to is listed by then.
+class Attribution
+{
+public:
+  static constexpr int64_t kSettle  = 20;
+  static constexpr int64_t kBefore  = 15;
+  static constexpr int64_t kAfter   = 90;
+  static constexpr size_t  kBattles = 64;
+
+  void AddBattle(int64_t id, int64_t started, battle_stats::Kind kind)
+  {
+    battles_.push_back({id, started, kind});
+    while (battles_.size() > kBattles)
+      battles_.pop_front();
+  }
+
+  void AddGains(int64_t at, bool chests, std::string groups, std::vector<std::pair<int64_t, int64_t>> gains)
+  {
+    if (!gains.empty())
+      pending_.push_back({at, chests, std::move(groups), std::move(gains)});
+  }
+
+  // Puts the lists that waited long enough at `now` to their sources, and returns them.
+  std::vector<Attributed> Settle(int64_t now)
+  {
+    std::vector<Attributed> done;
+    while (!pending_.empty() && now - pending_.front().at >= kSettle) {
+      auto&      list = pending_.front();
+      Attributed result{.at = list.at, .groups = std::move(list.groups), .gains = std::move(list.gains)};
+      if (list.chests)
+        result.source = Source::kChest;
+      else if (const auto* battle = BattleAt(list.at)) {
+        result.source  = SourceOf(battle->kind);
+        result.battle  = battle->id;
+        result.started = battle->started;
+      }
+      for (const auto& [id, amount] : result.gains)
+        gained_[static_cast<size_t>(result.source)][id] += amount;
+      done.push_back(std::move(result));
+      pending_.pop_front();
+    }
+    return done;
+  }
+
+  const SourceAmounts& Gained() const
+  { return gained_; }
+
+private:
+  struct Battle {
+    int64_t            id;
+    int64_t            started;
+    battle_stats::Kind kind;
+  };
+  struct List {
+    int64_t                                  at;
+    bool                                     chests;
+    std::string                              groups;
+    std::vector<std::pair<int64_t, int64_t>> gains;
+  };
+
+  const Battle* BattleAt(int64_t at) const
+  {
+    const Battle* best = nullptr;
+    for (const auto& battle : battles_)
+      if (battle.started - kBefore <= at && at - battle.started <= kAfter
+          && (!best || battle.started > best->started))
+        best = &battle;
+    return best;
+  }
+
+  std::deque<Battle> battles_;
+  std::deque<List>   pending_;
+  SourceAmounts      gained_{};
+};
 
 // --- Text ---
 
@@ -738,14 +870,16 @@ struct SessionPart {
 };
 
 // What the day book keeps of one game day: the battles by group and kind (days taken over from the battle statistics
-// know only the kinds), the own ships lost, what came in and went out by resource id, the chests, the time played, the
-// battles and the reputation per hour since the day's start, and the sessions by their start (Unix seconds).
+// know only the kinds), the own ships lost, what came in and went out by resource id, what came in by source (days
+// before the sources know none), the chests, the time played, the battles and the reputation per hour since the
+// day's start, and the sessions by their start (Unix seconds).
 struct Day {
   int64_t                         seconds = 0;
   Counts                          counts;
   std::map<std::string, int32_t>  lost;
   std::map<int64_t, int64_t>      gained;
   std::map<int64_t, int64_t>      spent;
+  SourceAmounts                   sources{};
   int32_t                         chests = 0;
   std::array<int32_t, 24>         hours{};
   std::array<int64_t, 24>         reputation{};
@@ -787,6 +921,9 @@ struct Day {
       gained[id] += amount;
     for (const auto& [id, amount] : other.spent)
       spent[id] += amount;
+    for (size_t i = 0; i < kSources; ++i)
+      for (const auto& [id, amount] : other.sources[i])
+        sources[i][id] += amount;
     chests += other.chests;
     for (size_t i = 0; i < 24; ++i) {
       hours[i] += other.hours[i];
@@ -858,16 +995,20 @@ public:
     }
   }
 
-  // What came in and went out by resource id, the chests and the net reputation since the last call, on the game day
-  // and hour of `local`.
+  // What came in and went out by resource id, the chests, the net reputation and what came in by source since the
+  // last call, on the game day and hour of `local`.
   void Moved(int64_t session, int64_t local, int32_t reset, const std::map<int64_t, int64_t>& gained,
-             const std::map<int64_t, int64_t>& spent, int32_t chests, int64_t reputation)
+             const std::map<int64_t, int64_t>& spent, int32_t chests, int64_t reputation,
+             const SourceAmounts& sources = {})
   {
     auto& day = days_[battle_stats::GameDay(local, reset)];
     for (const auto& [id, amount] : gained)
       day.gained[id] += amount;
     for (const auto& [id, amount] : spent)
       day.spent[id] += amount;
+    for (size_t i = 0; i < kSources; ++i)
+      for (const auto& [id, amount] : sources[i])
+        day.sources[i][id] += amount;
     day.chests += chests;
     day.reputation[Hour(local, reset)] += reputation;
     if (session != 0) {
@@ -964,6 +1105,12 @@ public:
       entry.insert("lost", std::move(lost));
       entry.insert("gained", amounts(day.gained));
       entry.insert("spent", amounts(day.spent));
+      toml::table sources;
+      for (size_t i = 0; i < kSources; ++i)
+        if (!day.sources[i].empty())
+          sources.insert(kSourceKeys[i], amounts(day.sources[i]));
+      if (!sources.empty())
+        entry.insert("sources", std::move(sources));
       toml::array sessions;
       for (const auto& [start, part] : day.sessions) {
         toml::table row;
@@ -1036,6 +1183,8 @@ public:
               day.lost[std::string(name.str())] = *value;
         read_amounts(entry["gained"], day.gained);
         read_amounts(entry["spent"], day.spent);
+        for (size_t i = 0; i < kSources; ++i)
+          read_amounts(entry["sources"][kSourceKeys[i]], day.sources[i]);
         if (const auto* sessions = entry["sessions"].as_array())
           for (const auto& row_node : *sessions) {
             const auto* row = row_node.as_table();
