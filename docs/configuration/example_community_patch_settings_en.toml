@@ -346,6 +346,11 @@ battle_stats = true
 # The local hour the battle statistics' game day starts at, 0 to 23; a week starts on Monday at that hour.
 battle_stats_reset_hour = 5
 
+# Session statistics: the current session's battles by enemy group, loot, reputation and event places, from what
+# the game receives anyway, without asking the server. A "Sitzung" button in the own profile's title bar opens a
+# large panel; on Windows it copies the statistics as an image for Discord. German text.
+session_stats = true
+
 # A button next to the refinery's bulk refine button that refines every refinery tab in turn: per tab one purchase of
 # the selected bundles that are ready, as the tab's own button would send, waiting for the game's answer before the
 # next. A second click stops it. The faction shop gets a button right of its claim button that opens each faction in

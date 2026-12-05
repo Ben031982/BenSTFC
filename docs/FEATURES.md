@@ -78,6 +78,14 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   "Kampf-Statistik" button in the own profile's title bar, between the title and the close button, opens a panel with
   today's and this week's totals. No loot, damage or cargo: they are only in the full report. Test build. Always
   installed.
+- Sum up the current session: `[ngo] session_stats`, on by default. Battles from the battle report headers, split by
+  enemy group from the enemy hull's internal name (mirror universe, polaron prototypes, faction hostiles, augments,
+  Borg, Swarm, other hostiles), players, and armadas, raids and the own station; loot gained and spent and the three
+  factions' reputation from the full resource lists the server sends anyway (the first list is the start); chests
+  opened; the running events' places and points with the change since first seen. Nothing is asked from the server
+  and nothing is kept after the game closes. A "Sitzung" button in the own profile's title bar opens a large panel;
+  on Windows "Für Discord kopieren" puts it on the clipboard as an image. Generic symbols stand in for the game's
+  pictures, and resource and event names come from internal names until the German ones are found. Test build.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
   tab, the purchase the tab's own button would send for the selected bundles that are ready, and waits for the

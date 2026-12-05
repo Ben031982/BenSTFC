@@ -134,6 +134,10 @@ battle_stats = true
 # Stunde des Tagesresets für die Kampf-Statistik, Ortszeit 0 bis 23. Die Woche beginnt montags zu dieser Stunde.
 battle_stats_reset_hour = 5
 
+# Sitzungsstatistik: Kämpfe nach Gegnergruppe, Beute, Ruf und Event-Plätze der laufenden Sitzung, ohne Anfragen
+# an den Server. Knopf "Sitzung" im eigenen Spielerprofil; unter Windows "Für Discord kopieren" als Bild.
+session_stats = true
+
 # Knopf "Alle Reiter raffinieren" in der Raffinerie: raffiniert die ausgewählten, bereiten Pakete aller Reiter
 # nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab. Im Fraktionsshop steht
 # rechts neben "EINFORDERUNG" der Knopf "Alle Fraktionen einfordern": öffnet jede Fraktion nacheinander und fordert

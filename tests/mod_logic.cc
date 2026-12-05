@@ -1855,6 +1855,12 @@ void SessionStats()
         "running events: solo, alliance, server, the one ending soonest first");
   const auto best = BestRank(running);
   Check(best.rank == 1 && best.count == 1, "the best place");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.session_stats, "on by default");
+  Check(!Config::Parse(toml::parse("[ngo]
+session_stats = false"), effective, false)->ui.session_stats,
+        "[ngo] session_stats");
 }
 
 void OfficerTabs()
