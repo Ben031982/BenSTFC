@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -43,7 +44,8 @@ constexpr float kOfficerTabsBar     = 60;
 constexpr float kOfficerTabsGap     = 8;
 constexpr float kOfficerTabsFont    = 26;
 constexpr float kOfficerTabsSmall   = 20;
-constexpr float kOfficerTabsChip    = 34;
+constexpr float kOfficerTabsChip    = 26;
+constexpr float kOfficerTabsTag     = 17;
 constexpr float kOfficerTabsRow     = 52;
 constexpr float kOfficerTabsDialogW = 820;
 
@@ -106,6 +108,8 @@ auto& officer_tabs_dialog = *new il2cpp::GcHandle;
 // The game's scroll area, made lower by the bar's height once; its top edge before.
 auto&          officer_tabs_scroll = *new il2cpp::GcHandle;
 unity::Vector2 officer_tabs_scroll_top{};
+// Where the scroll area was, in its parent's space, when the bar was placed above it.
+unity::Rect officer_tabs_bar_box{};
 
 auto& officer_tabs_bar_controls    = *new std::vector<OfficerTabsControl>;
 auto& officer_tabs_popup_controls  = *new std::vector<OfficerTabsControl>;
@@ -446,7 +450,10 @@ void OfficerTabsBuildBar(OfficerPresetsViewController* view, SmartScrollerBase* 
   const auto origin = OfficerTabsOrigin(parent_rect);
   bar->Place(origin, origin, {0, 1}, {box.width, kOfficerTabsBar},
              {box.x, box.y + box.height + kOfficerTabsGap + kOfficerTabsBar});
-  officer_tabs_bar = il2cpp::GcHandle::Strong(bar);
+  officer_tabs_bar     = il2cpp::GcHandle::Strong(bar);
+  officer_tabs_bar_box = box;
+  // Shown before the tabs go in: TextMeshPro measures a text only once it is active in the hierarchy.
+  OfficerTabsBuilder::Show(bar);
 
   OfficerTabsBuilder b{bar, font, &officer_tabs_bar_controls};
   const auto&        state    = officer_tabs_state;
@@ -468,7 +475,20 @@ void OfficerTabsBuildBar(OfficerPresetsViewController* view, SmartScrollerBase* 
   const float edit = b.Width("Reiter bearbeiten", kOfficerTabsSmall) + 32;
   b.Button(box.width - edit, 10, edit, kOfficerTabsBar - 16, "Reiter bearbeiten", kOfficerTabsOff, kOfficerTabsBlue,
            OfficerTabsAction::kEdit);
-  OfficerTabsBuilder::Show(bar);
+}
+
+// Whether the scroll area moved or changed size since the bar was placed, as when the window or the UI scale
+// changes and the game lays its screen out again.
+bool OfficerTabsBarMoved()
+{
+  auto* scroll = officer_tabs_scroll.Get<unity::RectTransform>();
+  auto* parent = unity::Alive(scroll) ? scroll->parent() : nullptr;
+  if (!parent)
+    return false;
+  const auto box  = scroll->RectIn(parent);
+  const auto near = [](float a, float b) { return std::abs(a - b) < 0.5f; };
+  const auto& old = officer_tabs_bar_box;
+  return !near(box.x, old.x) || !near(box.y, old.y) || !near(box.width, old.width) || !near(box.height, old.height);
 }
 
 // --- The tag at each preset ---
@@ -484,14 +504,11 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
     auto* component = widget->As<unity::Component>();
     auto* row       = component ? component->transform() : nullptr;
     auto* row_rect  = row ? row->As<unity::RectTransform>() : nullptr;
-    auto* edit      = widget->editButton();
-    auto* edit_tf   = unity::Alive(edit) ? edit->transform() : nullptr;
-    auto* edit_rect = edit_tf ? edit_tf->As<unity::RectTransform>() : nullptr;
     auto* item      = widget->Context();
     const int64_t slot = item ? item->SlotId() : officer_tabs::kNoSlot;
     auto& chip         = officer_tabs_chips[instance];
     auto* chip_rect    = chip.rect.Get<unity::RectTransform>();
-    if (!row_rect || !edit_rect || slot == officer_tabs::kNoSlot) {
+    if (!row_rect || slot == officer_tabs::kNoSlot) {
       if (unity::Alive(chip_rect))
         chip_rect->gameObject()->SetActive(false);
       continue;
@@ -509,7 +526,7 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
       if (!label)
         continue;
       label->SetFont(font);
-      label->SetFontSize(kOfficerTabsSmall);
+      label->SetFontSize(kOfficerTabsTag);
       label->SetAlignment(unity::TMP_Text::Alignment::Center);
       label->SetRaycastTarget(false);
       label->SetEnableWordWrapping(false);
@@ -531,11 +548,9 @@ void OfficerTabsUpdateChips(SmartScrollerBase* scroller, il2cpp::Object* font)
       if (auto* image = chip_rect->gameObject()->GetComponent<unity::Image>())
         image->SetColor(own ? kOfficerTabsChipOn : kOfficerTabsChipOff);
     }
-    const auto  box    = edit_rect->RectIn(row);
-    const auto  origin = OfficerTabsOrigin(row_rect);
-    const float width  = (unity::Alive(label) ? label->preferredWidth() : 60) + 24;
-    chip_rect->Place(origin, origin, {0, 0.5f}, {width, kOfficerTabsChip},
-                     {box.x + box.width + 12, box.y + box.height / 2});
+    // A small tab on the row's top edge, above the name, where it covers nothing however long the name is.
+    const float width = (unity::Alive(label) ? label->preferredWidth() : 60) + 20;
+    chip_rect->Place({0, 1}, {0, 1}, {0, 0.5f}, {width, kOfficerTabsChip}, {16, -4});
     chip_rect->gameObject()->SetActive(true);
   }
 }
@@ -875,6 +890,9 @@ void OfficerTabsFrame()
     spdlog::info("[OfficerTabs] the officer presets screen shows the tabs ({} rows in the game's list)",
                  officer_tabs_slots.size());
   }
+  static Throttle layout(std::chrono::milliseconds(200));
+  if (layout.Due() && OfficerTabsBarMoved())
+    officer_tabs_bar_dirty = true;
   if (officer_tabs_bar_dirty || !unity::Alive(officer_tabs_bar.Get<unity::RectTransform>()))
     OfficerTabsBuildBar(view, scroller);
 
