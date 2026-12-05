@@ -731,6 +731,11 @@ void FleetBar()
   Check(Change(ship(Status::kMining), ship(Status::kDestroyed)) == Event::kDestroyed
             && Change(ship(Status::kWarping), ship(Status::kDestroyed)) == Event::kDestroyed,
         "a destroyed ship is reported");
+  Check(!Change(ship(Status::kRepairing), ship(Status::kDestroyed))
+            && !Change(ship(Status::kDocked), ship(Status::kDestroyed))
+            && Change(ship(Status::kDestroyed), ship(Status::kDocked)) == Event::kRepaired
+            && Change(ship(Status::kIdle), ship(Status::kDestroyed)) == Event::kDestroyed,
+        "a sped-up repair is reported as finished, not as a loss");
   Check(!Change(ship(Status::kMining), ship(Status::kBattling)) && !Change(ship(Status::kIdle), ship(Status::kIdle))
             && !Change(ship(Status::kIdle), ship(Status::kUnknown))
             && !Change(ship(Status::kDocked), ship(Status::kIdle)),

@@ -199,11 +199,15 @@ inline std::optional<Event> Change(const Row& before, const Row& after)
       return Event::kCargoFull;
     return std::nullopt;
   }
+  // A ship in repair or docked cannot be destroyed: a sped-up repair goes back to destroyed for a moment before the
+  // ship is docked (05.12.), and that is no loss.
   if (after.status == Status::kDestroyed)
-    return Event::kDestroyed;
+    return before.status == Status::kRepairing || before.status == Status::kDocked ? std::nullopt
+                                                                                    : std::optional(Event::kDestroyed);
   if (after.status == Status::kBattling)
     return std::nullopt;
-  if (before.status == Status::kRepairing)
+  // A destroyed ship is docked again only once it is repaired, also when the repair was sped up.
+  if (before.status == Status::kRepairing || (before.status == Status::kDestroyed && after.status == Status::kDocked))
     return Event::kRepaired;
   if (Travelling(before.status) && !Travelling(after.status))
     return Event::kArrived;
