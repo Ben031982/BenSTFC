@@ -259,6 +259,9 @@ extern const Feature kDailyReminders;
 // daily_probe.cc (temporary read test)
 extern const Feature kDailyProbe;
 
+// session_probe.cc (temporary read test)
+extern const Feature kSessionProbe;
+
 // refinery_all.cc
 extern const Feature kRefineryAll;
 

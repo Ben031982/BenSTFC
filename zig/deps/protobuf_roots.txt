@@ -23,6 +23,8 @@ Digit.PrimeServer.Models.JournalResponse
 Digit.PrimeServer.Models.MyDeployedFleetsResponse
 Digit.PrimeServer.Models.OfficerTraitsResponse
 Digit.PrimeServer.Models.OfficersResponse
+# Read by the session read test (session_probe.cc).
+Digit.PrimeServer.Models.OpenedChestsResponse
 Digit.PrimeServer.Models.PlanetaryBase
 Digit.PrimeServer.Models.PlanetaryMapData
 Digit.PrimeServer.Models.PlanetaryMapProsperityResponse

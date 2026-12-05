@@ -349,6 +349,9 @@ using GameServer = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeSe
 // Realtime (Centrifugo) messages that change an entity slot.
 using SlotAssignRtcParser =
     il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Parsers", "SlotAssignRtcParser">;
+// Realtime (Centrifugo) messages that change the player's resources.
+using ResourcesChangeRtcParser =
+    il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Parsing", "ResourcesChangeRtcParser">;
 using SlotClearRtcParser =
     il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Parsers", "SlotClearRtcParser">;
 
