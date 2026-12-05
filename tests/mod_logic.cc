@@ -1858,8 +1858,7 @@ void SessionStats()
 
   toml::table effective;
   Check(Config::Parse(toml::table{}, effective, false)->ui.session_stats, "on by default");
-  Check(!Config::Parse(toml::parse("[ngo]
-session_stats = false"), effective, false)->ui.session_stats,
+  Check(!Config::Parse(toml::parse("[ngo]\nsession_stats = false"), effective, false)->ui.session_stats,
         "[ngo] session_stats");
 }
 
