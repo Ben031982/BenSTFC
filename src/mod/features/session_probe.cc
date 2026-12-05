@@ -16,10 +16,6 @@
 // only from what the game shows: every 5 s, each image downloader with a downloaded picture, the objects above it with
 // the mod-relevant components and the ids in their context fields; each distinct chain once, at most 40. No
 // localisation lookups, no pictures requested.
-// Round 8 (05.12.), to find which fleet delivered a cargo: for the first 40 answers with a fleets part (kind 250) and
-// a resources list (and the first 10 without), that part field by field as the wire carries it (its message is not
-// declared), the answer's deployed fleets (249) with their state, ships and battle start, and the ships part's (251)
-// ship ids; every 10 s, when changed, the fleet slots with fleet id, hull id and state, to tell the fleet ids apart.
 // The specs come from the SpecService that the battle headers hold. The event lookups start 90 s after the game
 // does, when the TournamentManager no longer throws. Remove before Release 2.
 
@@ -33,7 +29,6 @@
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
-#include <stfc.sync.pb.h>
 #include <unity/core.h>
 #include <unity/tracker.h>
 #include <unity/ui.h>
@@ -47,7 +42,6 @@
 #include <map>
 #include <optional>
 #include <set>
-#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -368,198 +362,12 @@ void SessionProbeGroup(EntityGroup* entity_group)
   }
 }
 
-// --- Round 8: which fleet delivered a cargo ---
-
-constexpr int     kSessionProbeFleetAnswers = 40;
-constexpr int     kSessionProbeFleetOthers  = 10;
-constexpr size_t  kSessionProbeWireText     = 6000;
-constexpr int     kSessionProbeWireDepth    = 6;
-constexpr auto    kSessionProbeSlotPeriod   = std::chrono::seconds(10);
-constexpr int32_t kSessionProbeSlots        = 10;
-
-// Answers with a fleets part logged so far: with a resources list, and without.
-int                           session_probe_fleet_answers = 0;
-int                           session_probe_fleet_others  = 0;
-SessionProbeClock::time_point session_probe_slots_checked{};
-auto&                         session_probe_slots_logged = *new std::string;
-
-// One varint at `at`; false when the bytes end first or it runs past 10 bytes.
-bool SessionProbeVarint(std::span<const uint8_t> bytes, size_t& at, uint64_t& value)
-{
-  value = 0;
-  for (int shift = 0; shift < 64; shift += 7) {
-    if (at >= bytes.size())
-      return false;
-    const auto byte = bytes[at++];
-    value |= static_cast<uint64_t>(byte & 0x7f) << shift;
-    if (!(byte & 0x80))
-      return true;
-  }
-  return false;
-}
-
-// The bytes as protobuf fields, "number:value" each; a nested message in braces, packed varints in brackets, text in
-// quotes. False when they are not a whole message.
-bool SessionProbeWire(std::span<const uint8_t> bytes, int depth, std::string& text)
-{
-  size_t at = 0;
-  while (at < bytes.size()) {
-    uint64_t key = 0;
-    if (!SessionProbeVarint(bytes, at, key) || key >> 3 == 0)
-      return false;
-    if (text.size() > kSessionProbeWireText)
-      return true;
-    text += std::format(" {}:", key >> 3);
-    uint64_t value = 0;
-    switch (key & 7) {
-    case 0:
-      if (!SessionProbeVarint(bytes, at, value))
-        return false;
-      text += std::to_string(static_cast<int64_t>(value));
-      break;
-    case 1:
-      if (at + 8 > bytes.size())
-        return false;
-      std::memcpy(&value, bytes.data() + at, 8);
-      at += 8;
-      text += std::format("f64 {}", value);
-      break;
-    case 5: {
-      if (at + 4 > bytes.size())
-        return false;
-      float number = 0;
-      std::memcpy(&number, bytes.data() + at, 4);
-      at += 4;
-      text += std::format("f32 {}", number);
-      break;
-    }
-    case 2: {
-      if (!SessionProbeVarint(bytes, at, value) || value > bytes.size() - at)
-        return false;
-      const auto  inner = bytes.subspan(at, static_cast<size_t>(value));
-      at += static_cast<size_t>(value);
-      std::string nested;
-      if (!inner.empty() && depth < kSessionProbeWireDepth && SessionProbeWire(inner, depth + 1, nested)) {
-        text += "{" + nested + " }";
-        break;
-      }
-      size_t                packed_at = 0;
-      std::vector<uint64_t> packed;
-      uint64_t              number = 0;
-      while (packed_at < inner.size() && SessionProbeVarint(inner, packed_at, number))
-        packed.push_back(number);
-      if (!inner.empty() && packed_at == inner.size()) {
-        text += "[";
-        for (size_t i = 0; i < packed.size(); ++i)
-          text += std::format("{}{}", i ? " " : "", static_cast<int64_t>(packed[i]));
-        text += "]";
-      } else if (std::ranges::all_of(inner, [](uint8_t c) { return c >= 0x20 && c < 0x7f; }))
-        text += "\"" + std::string(inner.begin(), inner.end()) + "\"";
-      else
-        text += std::format("<{} bytes>", inner.size());
-      break;
-    }
-    default:
-      return false;
-    }
-  }
-  return true;
-}
-
-// The deployed fleets part, one line per fleet: key, fleet id, state, active, ships, battle start, last update.
-std::string SessionProbeDeployed(ByteString* bytes)
-{
-  const auto                           span = bytes->Span();
-  session_pb::MyDeployedFleetsResponse message;
-  if (!message.ParseFromArray(span.data(), static_cast<int>(span.size())))
-    return " unreadable";
-  std::string text;
-  for (const auto& [id, fleet] : message.fleets()) {
-    std::string ships;
-    for (const auto ship : fleet.shipids())
-      ships += std::format("{}{}", ships.empty() ? "" : " ", ship);
-    text += std::format("\n  fleet {} (fleet id {}): state {}, active {}, type {}, ships [{}], battle start {}, "
-                        "won {}, last update {}",
-                        id, fleet.fleetid(), static_cast<int32_t>(fleet.state()), fleet.isactive() ? "yes" : "no",
-                        static_cast<int32_t>(fleet.fleettype()), ships, fleet.battlestarttime().seconds(),
-                        fleet.battlewon() ? "yes" : "no", fleet.lastupdatetime().seconds());
-  }
-  return text.empty() ? " none" : text;
-}
-
-// The ships part's ship ids, with level and level progress.
-std::string SessionProbeShips(ByteString* bytes)
-{
-  const auto                      span = bytes->Span();
-  session_pb::PlayerShipsResponse message;
-  if (!message.ParseFromArray(span.data(), static_cast<int>(span.size())))
-    return " unreadable";
-  std::string text;
-  for (const auto& [id, ship] : message.ships())
-    text += std::format(" {} (hull {}, level {}, {:.3f})", id, ship.hullid(), ship.level(), ship.levelpercentage());
-  return text.empty() ? " none" : text;
-}
-
-// An answer with a fleets part: that part as wire fields, with the deployed fleets and ships beside it.
-void SessionProbeFleetAnswer(ServiceResponse* service_response)
-{
-  EntityGroup *fleets = nullptr, *deployed = nullptr, *ships = nullptr;
-  bool         resources = false;
-  std::string  groups;
-  for (auto* group : il2cpp::Items(service_response->EntityGroups()))
-    if (group) {
-      const auto kind = group->Type();
-      fleets          = kind == EntityGroup::Kind::Fleets ? group : fleets;
-      deployed        = kind == EntityGroup::Kind::MyDeployedFleets ? group : deployed;
-      ships           = kind == EntityGroup::Kind::Ships ? group : ships;
-      resources |= kind == EntityGroup::Kind::Resources;
-      groups += std::format("{}{}", groups.empty() ? "" : " ", static_cast<int32_t>(kind));
-    }
-  auto* fleet_bytes = fleets ? fleets->Group() : nullptr;
-  auto& logged      = resources ? session_probe_fleet_answers : session_probe_fleet_others;
-  if (!fleet_bytes || logged >= (resources ? kSessionProbeFleetAnswers : kSessionProbeFleetOthers))
-    return;
-  ++logged;
-  const auto  span = fleet_bytes->Span();
-  std::string wire;
-  const bool  whole = SessionProbeWire(span, 0, wire);
-  auto*       deployed_bytes = deployed ? deployed->Group() : nullptr;
-  auto*       ship_bytes     = ships ? ships->Group() : nullptr;
-  spdlog::info("[SessionProbe] round 8: answer {} {} resources (parts {}); fleets part {} bytes{}:{}{}\n deployed "
-               "fleets:{}\n ships:{}",
-               logged, resources ? "with" : "without", groups, span.size(), whole ? "" : " (not a whole message)", wire,
-               wire.size() > kSessionProbeWireText ? " ..." : "",
-               deployed_bytes ? SessionProbeDeployed(deployed_bytes) : std::string(" not in the answer"),
-               ship_bytes ? SessionProbeShips(ship_bytes) : std::string(" not in the answer"));
-}
-
-// Every 10 s, when changed: the fleet slots with fleet id, hull id and state.
-void SessionProbeSlots()
-{
-  auto* manager = FleetsManager::Instance();
-  if (!manager || !manager->HasFleetService())
-    return;
-  std::string text;
-  for (int32_t index = 0; index < kSessionProbeSlots; ++index) {
-    auto* fleet = manager->GetFleetPlayerData(index);
-    if (fleet && fleet->HasShip())
-      text += std::format(" slot {}: fleet {}, hull {}, state {};", index, fleet->Id(), fleet->HullId(),
-                          static_cast<int32_t>(fleet->CurrentState()));
-  }
-  if (text.empty() || text == session_probe_slots_logged)
-    return;
-  session_probe_slots_logged = text;
-  spdlog::info("[SessionProbe] round 8: fleet slots:{}", text);
-}
-
 void SessionProbe_ProcessResultInternal_Hook(auto original, void* _this, void* parsing_context,
                                              ServiceResponse* service_response, MethodInfo* method)
 {
-  if (service_response && service_response->Is<ServiceResponse>()) {
+  if (service_response && service_response->Is<ServiceResponse>())
     for (auto* group : il2cpp::Items(service_response->EntityGroups()))
       SessionProbeGroup(group);
-    SessionProbeFleetAnswer(service_response);
-  }
   return original(_this, parsing_context, service_response, method);
 }
 
@@ -1008,11 +816,6 @@ void SessionProbeFrame()
       && now - session_probe_screen_checked >= kSessionProbeScreenPeriod) {
     session_probe_screen_checked = now;
     SessionProbeDownloaders();
-  }
-  if (now - session_probe_start >= std::chrono::seconds(30)
-      && now - session_probe_slots_checked >= kSessionProbeSlotPeriod) {
-    session_probe_slots_checked = now;
-    SessionProbeSlots();
   }
   if (now - session_probe_start < kSessionProbeEventDelay || now - session_probe_events < kSessionProbeEventPeriod)
     return;

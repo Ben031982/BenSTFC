@@ -18,6 +18,7 @@
 #include <deque>
 #include <format>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <string>
@@ -605,6 +606,19 @@ inline bool Refines(const std::vector<std::pair<int64_t, int64_t>>& gains,
   });
 }
 
+// Whether all that came in is parsteel, tritanium or dilithium, Sigma ones too: what a raid on a station brings.
+inline bool RaidCargo(const std::vector<std::pair<int64_t, int64_t>>& gains, const NameOf& name)
+{
+  static constexpr std::string_view kRaided[] = {"Resource_Parsteel", "Resource_Tritanium", "Resource_Dilithium"};
+  return !gains.empty() && std::ranges::all_of(gains, [&](const auto& entry) {
+    const auto       text = name(entry.first);
+    std::string_view base = text;
+    if (base.ends_with("_T2"))
+      base.remove_suffix(3);
+    return std::ranges::find(kRaided, base) != std::end(kRaided);
+  });
+}
+
 // The events' reward counters (the index of the last reward paid out, per event): a counter that goes up is a
 // reward paid; the first look at an event only learns its counter.
 class RewardCounters
@@ -631,10 +645,12 @@ private:
 //   3. when a raw resource went out and a refined one of it came in, to the refinery;
 //   4. when the answer delivered no fleet's cargo and an event's reward counter went up up to kClaim seconds before
 //      or after, to the events (each reward to one list);
-//   5. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (up to kFleetAfter
-//      before, or kFleetBefore after, as the game's clock may differ), else, as for mining, to Sonstiges;
-//   6. to the kind of the battle that started last up to kAfter seconds before;
-//   7. else to Sonstiges.
+//   5. when the answer delivered a fleet's cargo of only parsteel, tritanium and dilithium (Sigma ones too), nothing
+//      went out, and an own raid started up to kFleetAfter before (or kFleetBefore after, as the game's clock may
+//      differ), to the raids: the answer often leaves the raider out, and another fleet's later battle would win;
+//   6. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (the same times);
+//   7. to the kind of the battle that started last up to kAfter seconds before;
+//   8. else to Sonstiges.
 // Steps 1 to 4 decide as soon as they apply; else a list waits kSettle seconds, so its battle is listed and a
 // reward counter looked at by then.
 class Attribution
@@ -673,7 +689,7 @@ public:
   }
 
   // Puts the lists that can be decided at `now` to their sources, and returns them; `name` gives the resources'
-  // internal names for steps 2 and 3 (left out without it).
+  // internal names for steps 2, 3 and 5 (left out without it).
   std::vector<Attributed> Settle(int64_t now, const NameOf& name = {})
   {
     std::vector<Attributed> done;
@@ -685,7 +701,7 @@ public:
         continue;
       }
       if (!result)
-        result = Late(*it);
+        result = Late(*it, name);
       for (const auto& [id, amount] : result->gains)
         gained_[static_cast<size_t>(result->source)][id] += amount;
       done.push_back(std::move(*result));
@@ -749,12 +765,15 @@ private:
     return std::nullopt;
   }
 
-  // Steps 5 to 7, after the wait.
-  Attributed Late(const List& list) const
+  // Steps 5 to 8, after the wait.
+  Attributed Late(const List& list, const NameOf& name) const
   {
-    const bool cargo  = !list.fleets.empty();
-    const auto battle = cargo ? FleetBattle(list.at, list.fleets) : BattleAt(list.at);
-    auto       result = Result(list, Source::kOther, cargo ? "Flotte" : battle ? "Zeit" : "Rest");
+    const bool  cargo  = !list.fleets.empty();
+    const bool  raided = cargo && name && list.spent.empty() && RaidCargo(list.gains, name);
+    const auto* raid   = raided ? RaidBattle(list.at) : nullptr;
+    const auto* fleet  = raid ? raid : cargo ? FleetBattle(list.at, list.fleets) : nullptr;
+    const auto* battle = fleet ? fleet : BattleAt(list.at);
+    auto        result = Result(list, Source::kOther, raid ? "Raid" : fleet ? "Flotte" : battle ? "Zeit" : "Rest");
     if (battle) {
       result.source  = SourceOf(battle->kind);
       result.battle  = battle->id;
@@ -770,6 +789,17 @@ private:
     const Battle* best = nullptr;
     for (const auto& battle : battles_)
       if (battle.started <= at && at - battle.started <= kAfter && (!best || battle.started > best->started))
+        best = &battle;
+    return best;
+  }
+
+  // The latest own raid around `at`.
+  const Battle* RaidBattle(int64_t at) const
+  {
+    const Battle* best = nullptr;
+    for (const auto& battle : battles_)
+      if (battle.kind == battle_stats::Kind::kRaid && battle.started <= at + kFleetBefore
+          && at - battle.started <= kFleetAfter && (!best || battle.started > best->started))
         best = &battle;
     return best;
   }
