@@ -74,20 +74,21 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   report headers the game keeps (the newest 300), counted once each by id, split by enemy group from the enemy
   hull's internal name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other
   hostiles), players, raids, and armadas and the own station, with own ships destroyed; loot gained and spent and
-  the three factions' reputation from the full resource lists the server sends anyway (the first list is the
-  start), Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests
-  to "Kisten"; when Warchest keys go out (the war room's chest), or, without a fleet's cargo, when an event's reward
-  counter goes up or a daily goal is claimed (gone from the game's list) within 10 s, to "Events"; when raw resources go out and refined ones of them come in, to
-  "Raffinerie"; only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent to "Raids" when an own
-  raid started up to 30 min before with a fleet's cargo in the answer, up to 90 s before without (the server often
-  leaves the raider out of the answer, and another fleet's battle would win; parsteel mined while raiding counts as
-  raid loot too); other cargo of an own fleet (the fleets whose ships changed) to the kind of that fleet's last
-  battle ("PvP", "PvE"); else to the battle that started last up to 90 s before; the rest to "Sonstiges". Other
-  loot never goes to a raid, as a raid on a station brings nothing else. Clear cases go at once, the others after 45 s ("N
-  Lieferungen werden zugeordnet"). Switches on the loot card show one source, the day book keeps the sources too
-  (older days only under "Alle"), and the log tells where each list went and why; chests opened; the running
-  leaderboards in which the player or the alliance has a place, with place and points and the change since first
-  seen (milestone events are left out), with the event's picture once the
+  the three factions' reputation from the full resource lists the server sends anyway (the first list is the start),
+  Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests to "Kisten";
+  when Warchest keys go out (the war room's chest), or, without a fleet's cargo, when an event's reward counter goes up
+  or a daily goal is claimed (gone from the game's list) within 10 s, to "Events"; when raw resources go out and refined
+  ones of them come in, or a raw material goes out, or up to 15 s after the game's bulk refine in a refinery tab (also
+  by "Alle Reiter raffinieren") without a fleet's cargo, to "Raffinerie"; only parsteel, tritanium and dilithium (Sigma
+  ones too) with nothing spent to "Raids" when an own raid started up to 30 min before with a fleet's cargo in the
+  answer, up to 90 s before without (the server often leaves the raider out of the answer, and another fleet's battle
+  would win; parsteel mined while raiding counts as raid loot too); other cargo of an own fleet (the fleets whose ships
+  changed) to the kind of that fleet's last battle ("PvP", "PvE"); else to the battle that started last up to 90 s
+  before; the rest to "Sonstiges". Other loot never goes to a raid, as a raid on a station brings nothing else. Clear
+  cases go at once, the others after 45 s ("N Lieferungen werden zugeordnet"). Switches on the loot card show one
+  source, the day book keeps the sources too (older days only under "Alle"), and the log tells where each list went and
+  why; chests opened; the running leaderboards in which the player or the alliance has a place, with place and points
+  and the change since first seen (milestone events are left out), with the event's picture once the
   game's event screen showed it (a 256×256 copy, kept as PNG in `community_patch_event_pictures` while the event
   runs, so it is there after a restart). A day book keeps per game day (from `[ngo] battle_stats_reset_hour` local time,
   5 by default; a week from Monday) the battles, losses, resources, chests, time played, sessions and battles and

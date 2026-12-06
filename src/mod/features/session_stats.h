@@ -591,7 +591,8 @@ inline bool OpensWarchest(const std::vector<std::pair<int64_t, int64_t>>& spent,
 }
 
 // The refinery: a raw resource went out and a refined one of it came in ("Resource_G7_Ore_Raw" to "..._R1",
-// "Resource_Parsteel_T2_Raw" to "Resource_Parsteel_T2").
+// "Resource_Parsteel_T2_Raw" to "Resource_Parsteel_T2"), or a raw material went out and anything came in
+// ("Resource_TC_Resource_Raw_R1" in the territory capture tab).
 inline bool Refines(const std::vector<std::pair<int64_t, int64_t>>& gains,
                     const std::vector<std::pair<int64_t, int64_t>>& spent, const NameOf& name)
 {
@@ -599,6 +600,8 @@ inline bool Refines(const std::vector<std::pair<int64_t, int64_t>>& gains,
   for (const auto& [id, amount] : spent)
     if (auto text = name(id); text.ends_with("_Raw"))
       raw.push_back(text.substr(0, text.size() - 4));
+    else if (text.find("_Raw_") != std::string::npos && !gains.empty())
+      return true;
   return std::ranges::any_of(gains, [&](const auto& entry) {
     const auto text = name(entry.first);
     return !text.ends_with("_Raw")
@@ -669,7 +672,8 @@ private:
 // Puts what came in to where it came from; the game does not say, so in this order (times in Unix seconds):
 //   1. with opened chests in the same answer to the chests;
 //   2. when Warchest keys went out, to the events (the war room's chest);
-//   3. when a raw resource went out and a refined one of it came in, to the refinery;
+//   3. when a raw resource went out and a refined one of it came in, or, without a fleet's cargo, up to kRefine seconds
+//      after a refinery purchase, to the refinery;
 //   4. when the answer delivered no fleet's cargo and an event's reward counter went up or a daily goal was claimed up
 //      to kClaim seconds before or after, to the events (each reward to one list);
 //   5. when only parsteel, tritanium and dilithium (Sigma ones too) came in and nothing went out, to the raids if an
@@ -692,6 +696,8 @@ public:
   static constexpr int64_t kFleetAfter  = 30 * 60;
   static constexpr size_t  kBattles     = 128;
   static constexpr size_t  kClaims      = 64;
+  static constexpr int64_t kRefine      = 15;
+  static constexpr size_t  kRefinings   = 64;
 
   void AddBattle(int64_t id, int64_t started, battle_stats::Kind kind, int64_t fleet)
   {
@@ -706,6 +712,14 @@ public:
     claims_.push_back({at, event, daily, false});
     while (claims_.size() > kClaims)
       claims_.pop_front();
+  }
+
+  // A refinery purchase at `at`.
+  void AddRefining(int64_t at)
+  {
+    refinings_.push_back(at);
+    while (refinings_.size() > kRefinings)
+      refinings_.pop_front();
   }
 
   // What a full list brought and took: `chests` when opened chests came in the same answer, `fleets` the own fleets
@@ -784,7 +798,7 @@ private:
       return Result(list, Source::kChest, "Kiste");
     if (name && OpensWarchest(list.spent, name))
       return Result(list, Source::kEvent, "Kriegsraum");
-    if (name && Refines(list.gains, list.spent, name))
+    if ((name && Refines(list.gains, list.spent, name)) || (list.fleets.empty() && RefinedAt(list.at)))
       return Result(list, Source::kRefinery, "Raffinerie");
     if (auto* claim = list.fleets.empty() ? ClaimAt(list.at) : nullptr) {
       claim->used  = true;
@@ -851,6 +865,12 @@ private:
     return best;
   }
 
+  // A refinery purchase up to kRefine seconds before `at`.
+  bool RefinedAt(int64_t at) const
+  {
+    return std::ranges::any_of(refinings_, [&](int64_t refined) { return refined <= at && at - refined <= kRefine; });
+  }
+
   // The reward paid out nearest to `at`, up to kClaim seconds away, that no list took yet.
   Claim* ClaimAt(int64_t at)
   {
@@ -864,6 +884,7 @@ private:
 
   std::deque<Battle> battles_;
   std::deque<Claim>  claims_;
+  std::deque<int64_t> refinings_;
   std::deque<List>   pending_;
   SourceAmounts      gained_{};
 };

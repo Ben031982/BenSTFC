@@ -1826,13 +1826,16 @@ void SessionStats()
       return "Resource_Tritanium";
     case 16:
       return "Resource_Dilithium_T2";
+    case 17:
+      return "Resource_TC_Resource_Raw_R1";
     default:
       return "Resource_Hazard_Particle";
     }
   };
   Check(OpensWarchest({{10, 5}}, name) && !OpensWarchest({{1, 5}}, name), "the war room's chest by its keys");
   Check(Refines({{14, 3}}, {{13, 50}}, name) && Refines({{12, 40}}, {{11, 1000}}, name)
-            && !Refines({{12, 40}}, {{13, 50}}, name) && !Refines({{1, 40}}, {}, name),
+            && !Refines({{12, 40}}, {{13, 50}}, name) && !Refines({{1, 40}}, {}, name)
+            && Refines({{14, 70}, {6, 5}}, {{17, 250}}, name) && !Refines({}, {{17, 250}}, name),
         "the refinery: a raw resource out, a refined one of it in");
   Attribution attribution;
   attribution.AddBattle(100, 1000, Kind::kRaid, 7);
@@ -1925,6 +1928,19 @@ void SessionStats()
   Check(claimed.size() == 2 && claimed[0].source == Source::kEvent && claimed[0].rule == "Tagesziel"
             && claimed[1].rule == "Tagesziel" && daily.Pending() == 1,
         "daily goals to the events, each to one list; the rest waits");
+
+  // The refinery by its purchase: what comes in shortly after, without a fleet's cargo, whatever went out.
+  Attribution refined;
+  refined.AddBattle(400, 9000, Kind::kHostile, 41);
+  refined.AddRefining(9010);
+  refined.AddGains(9012, false, {}, "47 56 213 249 234 42", {{6, 400}});
+  refined.AddGains(9024, false, {}, "47 56 213 249 234 42", {{2, 1200}}, {{3, 1890}});
+  refined.AddGains(9013, false, {41}, "56 213 249 250 251 234 42", {{3, 9}});
+  refined.AddGains(9030, false, {}, "56 213 249 234 42", {{6, 1}});
+  const auto refinery = refined.Settle(9031, name);
+  Check(refinery.size() == 2 && refinery[0].source == Source::kRefinery && refinery[1].source == Source::kRefinery
+            && refined.Pending() == 2,
+        "up to 15 s after a refinery purchase to the refinery, but not a fleet's cargo or later");
 
   RewardCounters counters;
   Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) && !counters.See(56, 0),

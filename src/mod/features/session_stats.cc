@@ -6,7 +6,8 @@
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
 //     what came in is put to its source: with opened chests to the chests, with Warchest keys going out, an event's
-//     reward counter going up or a daily goal claimed to the events, with raw resources refined to the refinery,
+//     reward counter going up or a daily goal claimed to the events, with raw resources refined or shortly after the
+//     game's bulk refine in a refinery tab to the refinery,
 //     only parsteel, tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's
 //     last battle (PvP, PvE; raids bring nothing else), shortly after a battle to its kind, else to Sonstiges (the
 //     loot card's switches show one source);
@@ -30,6 +31,7 @@
 
 #include "game/battle.h"
 #include "game/fleet.h"
+#include "game/inventory.h"
 #include "game/profile.h"
 #include "game/server.h"
 #include "game/ui.h"
@@ -318,6 +320,20 @@ void SessionStats_ProcessResultInternal_Hook(auto original, void* _this, void* p
     }
   }
   return original(_this, parsing_context, service_response, method);
+}
+
+// The game's bulk refine of a shop tab, by the player's click or the refinery_all button: in a refinery tab a
+// purchase, so what comes in next goes to the refinery (the faction shop uses it too, and is left out).
+void SessionStats_BulkClaim_Hook(auto original, ShopSceneManager* _this, int64_t category)
+{
+  if (Config::Get().ui.session_stats && _this && _this->IsRefiningCategory()) {
+    {
+      std::scoped_lock lock(session_stats_mutex);
+      session_stats_attribution.AddRefining(SessionStatsNow());
+    }
+    spdlog::info("[SessionStats] refinery purchase (tab {})", static_cast<int32_t>(category));
+  }
+  original(_this, category);
 }
 
 // --- Specs ---
@@ -3057,6 +3073,11 @@ bool InstallSessionStats()
   il2cpp::HookSet hooks("SessionStats");
   IL2CPP_STAGE(hooks, GameServerModelRegistry::Method("ProcessResultInternal"),
                SessionStats_ProcessResultInternal_Hook);
+  // Apart, so the statistics go in without it when the game changed the method.
+  il2cpp::HookSet refinery("SessionStatsRefinery");
+  IL2CPP_STAGE(refinery, ShopSceneManager::Class::Method("BulkClaimSelectionByCategory", 1),
+               SessionStats_BulkClaim_Hook);
+  refinery.Commit();
   return hooks.Commit();
 }
 } // namespace
