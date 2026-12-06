@@ -77,7 +77,7 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   the three factions' reputation from the full resource lists the server sends anyway (the first list is the
   start), Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests
   to "Kisten"; when Warchest keys go out (the war room's chest), or, without a fleet's cargo, when an event's reward
-  counter goes up within 10 s, to "Events"; when raw resources go out and refined ones of them come in, to
+  counter goes up or a daily goal is claimed (gone from the game's list) within 10 s, to "Events"; when raw resources go out and refined ones of them come in, to
   "Raffinerie"; only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent to "Raids" when an own
   raid started up to 30 min before with a fleet's cargo in the answer, up to 90 s before without (the server often
   leaves the raider out of the answer, and another fleet's battle would win; parsteel mined while raiding counts as

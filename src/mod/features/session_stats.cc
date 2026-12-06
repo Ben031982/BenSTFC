@@ -5,11 +5,11 @@
 //     players, raids, and armadas and the own station together; own ships lost by name;
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
-//     what came in is put to its source: with opened chests to the chests, with Warchest keys going out or an
-//     event's reward counter going up to the events, with raw resources refined to the refinery, only parsteel,
-//     tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's last battle
-//     (PvP, PvE; raids bring nothing else), shortly after a battle to its kind, else to Sonstiges (the loot card's
-//     switches show one source);
+//     what came in is put to its source: with opened chests to the chests, with Warchest keys going out, an event's
+//     reward counter going up or a daily goal claimed to the events, with raw resources refined to the refinery,
+//     only parsteel, tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's
+//     last battle (PvP, PvE; raids bring nothing else), shortly after a battle to its kind, else to Sonstiges (the
+//     loot card's switches show one source);
 //   - chests from the opened chests the server sends;
 //   - the running leaderboards from the TournamentManager every 2 minutes (only events the game ranks, in which the
 //     player or the alliance has a place): place and points, and the change since first seen this session; their
@@ -103,6 +103,8 @@ constexpr size_t kSessionStatsUnmappedLog = 40;
 constexpr int32_t kSessionStatsAttributionLog = 200;
 // EventCategories: Standard and Factionweeklyevents hold the running events with places.
 constexpr int64_t kSessionStatsCategories[] = {0, 28};
+// EventCategories: Dailygoals holds the daily goals not claimed yet.
+constexpr int64_t kSessionStatsDailyGoals = 1;
 
 // --- The session ---
 
@@ -112,6 +114,7 @@ SessionStatsClock::time_point session_stats_events_checked{};
 SessionStatsClock::time_point session_stats_claims_checked{};
 SessionStatsClock::time_point session_stats_settled{};
 auto&                         session_stats_counters = *new session_stats::RewardCounters;
+auto&                         session_stats_daily    = *new session_stats::DailyGoals;
 SessionStatsClock::time_point session_stats_logged{};
 SessionStatsClock::time_point session_stats_first_frame{};
 auto& session_stats_battles    = *new session_stats::Battles;
@@ -808,7 +811,8 @@ void SessionStatsReadEvents()
   spdlog::info("[SessionStats] {} running events:{}", session_stats_events.size(), line);
 }
 
-// Looks at every event's reward counter (also milestone events'); a counter that went up is a reward paid now.
+// Looks at every event's reward counter (also milestone events'); a counter that went up is a reward paid now. A daily
+// goal gone from the game's list was claimed now.
 void SessionStatsReadClaims()
 {
   auto* manager = SessionStatsTournaments::Class::Field<"s_instance", SessionStatsTournaments*>();
@@ -830,6 +834,19 @@ void SessionStatsReadClaims()
         asset = SessionStatsText(item, "MarketingImageId");
       spdlog::info("[SessionStats] event {} ({}) paid reward {}", id, session_stats::TitleFromAsset(asset), index);
     }
+  std::vector<int64_t> goals;
+  for (auto* item : SessionStatsTournamentList(manager, kSessionStatsDailyGoals))
+    if (const auto id = static_cast<int64_t>(SessionStatsNumber(item, "EventId")); id != 0)
+      goals.push_back(id);
+  const auto claimed = session_stats_daily.See(goals);
+  if (claimed.empty())
+    return;
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    for (const auto id : claimed)
+      session_stats_attribution.AddClaim(now, id, true);
+  }
+  spdlog::info("[SessionStats] {} daily goals claimed, {} left", claimed.size(), goals.size());
 }
 
 // --- Event pictures ---

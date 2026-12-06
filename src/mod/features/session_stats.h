@@ -639,12 +639,39 @@ private:
   std::unordered_map<int64_t, int64_t> last_;
 };
 
+// The daily goals the game lists: a goal gone from the list was claimed. At the first look, when new goals came (the
+// daily reset) or when the list is empty (not read), none was.
+class DailyGoals
+{
+public:
+  // The goals claimed since the last look, by id.
+  std::vector<int64_t> See(const std::vector<int64_t>& ids)
+  {
+    if (ids.empty())
+      return {};
+    std::unordered_set<int64_t> now(ids.begin(), ids.end());
+    std::vector<int64_t>        gone;
+    if (seen_ && std::ranges::all_of(now, [&](int64_t id) { return last_.contains(id); }))
+      for (const auto id : last_)
+        if (!now.contains(id))
+          gone.push_back(id);
+    std::ranges::sort(gone);
+    last_ = std::move(now);
+    seen_ = true;
+    return gone;
+  }
+
+private:
+  std::unordered_set<int64_t> last_;
+  bool                        seen_ = false;
+};
+
 // Puts what came in to where it came from; the game does not say, so in this order (times in Unix seconds):
 //   1. with opened chests in the same answer to the chests;
 //   2. when Warchest keys went out, to the events (the war room's chest);
 //   3. when a raw resource went out and a refined one of it came in, to the refinery;
-//   4. when the answer delivered no fleet's cargo and an event's reward counter went up up to kClaim seconds before
-//      or after, to the events (each reward to one list);
+//   4. when the answer delivered no fleet's cargo and an event's reward counter went up or a daily goal was claimed up
+//      to kClaim seconds before or after, to the events (each reward to one list);
 //   5. when only parsteel, tritanium and dilithium (Sigma ones too) came in and nothing went out, to the raids if an
 //      own raid started up to kFleetAfter before when the answer delivered a fleet's cargo, up to kAfter before when
 //      not (or kFleetBefore after, as the game's clock may differ): the answer often leaves the raider out, and
@@ -673,10 +700,10 @@ public:
       battles_.pop_front();
   }
 
-  // A reward of `event` paid out at `at`.
-  void AddClaim(int64_t at, int64_t event)
+  // A reward of `event` paid out at `at`; `daily` for a daily goal claimed.
+  void AddClaim(int64_t at, int64_t event, bool daily = false)
   {
-    claims_.push_back({at, event, false});
+    claims_.push_back({at, event, daily, false});
     while (claims_.size() > kClaims)
       claims_.pop_front();
   }
@@ -728,7 +755,8 @@ private:
   struct Claim {
     int64_t at;
     int64_t event;
-    bool    used = false;
+    bool    daily = false;
+    bool    used  = false;
   };
   struct List {
     int64_t                                  at;
@@ -760,7 +788,7 @@ private:
       return Result(list, Source::kRefinery, "Raffinerie");
     if (auto* claim = list.fleets.empty() ? ClaimAt(list.at) : nullptr) {
       claim->used  = true;
-      auto result  = Result(list, Source::kEvent, "Event");
+      auto result  = Result(list, Source::kEvent, claim->daily ? "Tagesziel" : "Event");
       result.event = claim->event;
       return result;
     }

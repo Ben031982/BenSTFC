@@ -1907,6 +1907,25 @@ void SessionStats()
   Check(raided[6].source == Source::kPve && raided[6].rule == "Zeit", "without cargo not to a raid 200 s before");
   Check(raided[7].source == Source::kOther && raided[7].rule == "Rest", "not after 30 minutes");
 
+  // Daily goals: one gone from the list was claimed, but not at the first look, the daily reset or an unread list.
+  DailyGoals goals;
+  Check(goals.See({1, 2, 3, 4}).empty() && goals.See({1, 2, 3, 4}).empty(), "the first look only learns the goals");
+  Check(goals.See({1, 4}) == std::vector<int64_t>{2, 3} && goals.See({}).empty()
+            && goals.See({1}) == std::vector<int64_t>{4},
+        "a goal gone from the list was claimed; an empty list is not read");
+  Check(goals.See({7, 8, 9}).empty() && goals.See({8, 9}) == std::vector<int64_t>{7}, "new goals: the daily reset");
+  Attribution daily;
+  daily.AddBattle(300, 8000, Kind::kHostile, 31);
+  daily.AddClaim(8010, 2, true);
+  daily.AddClaim(8011, 3, true);
+  daily.AddGains(8009, false, {}, "56 213 249 234 42", {{6, 40}});
+  daily.AddGains(8012, false, {}, "56 213 249 234 42", {{6, 70}});
+  daily.AddGains(8013, false, {}, "56 213 249 234 42", {{6, 20}});
+  const auto claimed = daily.Settle(8014, name);
+  Check(claimed.size() == 2 && claimed[0].source == Source::kEvent && claimed[0].rule == "Tagesziel"
+            && claimed[1].rule == "Tagesziel" && daily.Pending() == 1,
+        "daily goals to the events, each to one list; the rest waits");
+
   RewardCounters counters;
   Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) && !counters.See(56, 0),
         "a reward counter going up is a reward paid; the first look only learns it");
