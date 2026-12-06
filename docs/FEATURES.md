@@ -108,7 +108,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   ready bundles after the display showed, that shows no display and keeps its count for 8 s, or after whose purchase
   the game closes the refinery without a display (its error message, tab 18 on 03.12.), is left out for the rest of
   the session and not counted as refined; each game start tries it once more. Where the refinery shows again within
-  10 s, the run goes on with the next tab. The faction run does the same per faction. The button sits left of
+  10 s, the run goes on with the next tab. The territory capture tab comes last, as the game at times closes the
+  refinery after its purchase. The faction run does the same per faction. The button sits left of
   whichever of the game's header controls show, measured on screen, with a shorter text or none where the room is
   short. The faction shop, which shows one faction at a time, gets a
   button "Alle Fraktionen einfordern" right of its claim button: it opens each faction tab in turn through the

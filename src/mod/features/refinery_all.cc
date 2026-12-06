@@ -5,7 +5,8 @@
 // ready count to drop, so the server gets no more requests than by hand. A second click stops it, and so does
 // leaving the refinery; the game's own display of what was refined only pauses it, for up to 10 s. A tab that still
 // reports as many ready bundles after a confirmed purchase is left out for the rest of the session, so its bundles are
-// never refined twice by the button. Which bundles a tab counts as ready is logged, with whether the shop offers
+// never refined twice by the button; the territory capture tab, after whose purchase the game at times closes the
+// refinery, comes last. Which bundles a tab counts as ready is logged, with whether the shop offers
 // each of them now. The button sits left of the game's controls that show, with a shorter text or none where room is
 // short. The faction shop, which uses the same header at its bottom, gets a button "Alle Fraktionen einfordern"
 // right of its claim button: one click opens each faction tab in turn and claims what the player selected there and
@@ -826,6 +827,17 @@ void FinishRefineryAll(std::string result, std::string brief)
   refinery_all_counted      = {};
 }
 
+// The territory capture tab: after its purchase the game at times closes the refinery without refining (06.12.),
+// which ends the run, so it comes last.
+constexpr std::string_view kRefineryAllLastTab = "Refining_Territory_Capture";
+
+bool RefineryAllLast(int64_t category)
+{
+  const auto& names = RefineryAllCategoryNames();
+  const auto  found = names.find(category);
+  return found != names.end() && found->second == kRefineryAllLastTab;
+}
+
 void StartRefineryAll(ShopSceneManager* manager)
 {
   refinery_all_queue.clear();
@@ -834,6 +846,7 @@ void StartRefineryAll(ShopSceneManager* manager)
       refinery_all_queue.push_back(category);
   if (refinery_all_queue.empty())
     return;
+  std::ranges::stable_partition(refinery_all_queue, [](int64_t category) { return !RefineryAllLast(category); });
   refinery_all_running      = true;
   refinery_all_index        = 0;
   refinery_all_attempts     = 0;
