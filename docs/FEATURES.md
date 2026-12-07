@@ -70,35 +70,35 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   `ui.daily_bulk_claim_factions` lists the factions; blank means all three, and `none` by itself excludes all of them. Other dailies stay eligible.
 - Show the alliance leadership's announcements: "!NGO <text>" in alliance chat from the admiral or a commodore becomes a banner below the chat preview and stands out in chat, until "!NGO-ENDE" or `[ngo] announcement_max_days`. `[ngo] announcements`, on by default; ALT-T hides the banner until the next one. The announcement is also the first loading screen's tip and joins the loading tips. Installed with `chatpatches`.
 - Sum up an opened battle report in a panel next to it: result, rounds, hits, crits, damage dealt and taken (with the hull repaired during the battle), hull afterwards, own ships lost, bridge crew and loot; an armada for all players together, with every player's ship the battle log reports destroyed. On Windows, a button copies it to the clipboard as an image, to paste into Discord. `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed.
-- Statistics of the session, today and this week: `[ngo] session_stats`, on by default. Battles from the battle
-  report headers the game keeps (the newest 300), counted once each by id, split by enemy group from the enemy
-  hull's internal name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other
-  hostiles), players, raids, and armadas and the own station, with own ships destroyed; loot gained and spent and
-  the three factions' reputation from the full resource lists the server sends anyway (the first list is the start),
-  Sigma resources apart; what came in is put to its source, as the server does not say: with opened chests to "Kisten";
-  when Warchest keys go out (the war room's chest), or, without a fleet's cargo, when an event's reward counter goes up
-  or a daily goal is claimed (gone from the game's list) within 10 s, to "Events"; when raw resources go out and refined
-  ones of them come in, or a raw material goes out, or up to 15 s after the game's bulk refine in a refinery tab (also
-  by "Alle Reiter raffinieren") without a fleet's cargo, to "Raffinerie"; only parsteel, tritanium and dilithium (Sigma
-  ones too) with nothing spent to "Raids" when an own raid started up to 30 min before with a fleet's cargo in the
-  answer, up to 90 s before without (the server often leaves the raider out of the answer, and another fleet's battle
-  would win; parsteel mined while raiding counts as raid loot too); other cargo of an own fleet (the fleets whose ships
-  changed) to the kind of that fleet's last battle ("PvP", "PvE"); else to the battle that started last up to 90 s
-  before; the rest to "Sonstiges". Other loot never goes to a raid, as a raid on a station brings nothing else. Clear
-  cases go at once, the others after 45 s ("N Lieferungen werden zugeordnet"). Switches on the loot card show one
-  source, the day book keeps the sources too (older days only under "Alle"), and the log tells where each list went and
-  why; chests opened; the running leaderboards in which the player or the alliance has a place, with place and points
-  and the change since first seen (milestone events are left out), with the event's picture once the
-  game's event screen showed it (a 256×256 copy, kept as PNG in `community_patch_event_pictures` while the event
-  runs, so it is there after a restart). A day book keeps per game day (from `[ngo] battle_stats_reset_hour` local time,
-  5 by default; a week from Monday) the battles, losses, resources, chests, time played, sessions and battles and
-  reputation per hour in `community_patch_session_history.toml`, 14 days; battles fought between sessions are
-  counted from the game's list on the next start, and the days of the earlier battle statistics
-  (`community_patch_battle_stats.toml`) are taken over once, by kind only. Nothing is asked from the server. A
-  "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
-  "Woche" (the leaderboards scroll with the mouse wheel); on Windows "Für Discord kopieren" puts the open tab on
-  the clipboard as an image. Generic symbols
-  stand in for the groups and factions, and resource and event names come from internal names. Test build.
+- Statistics of the session, today and this week: `[ngo] session_stats`, on by default. Battles from the battle report
+  headers the game keeps (the newest 300), counted once each by id, split by enemy group from the enemy hull's internal
+  name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other hostiles), players, raids,
+  and armadas and the own station, with own ships destroyed; loot gained and spent and the three factions' reputation
+  from the full resource lists the server sends anyway (the first list is the start), Sigma resources apart; what came
+  in is put to its source, as the server does not say: with opened chests to "Kisten"; when Warchest keys go out (the
+  war room's chest), or, without a fleet's cargo, when daily points come in (a daily goal; the game keeps a claimed goal
+  in its list until the screen closes) or within 10 s of an event's reward counter going up (the daily goals' chest row
+  too), to "Events"; when raw resources go out and refined ones of them come in, or a raw material goes out, or up to 15
+  s after the game's bulk claim in a refinery tab or the faction shop (also by the mod's buttons) without a fleet's
+  cargo, to "Raffinerie"; only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent to "Raids" when an
+  own raid started up to 30 min before with a fleet's cargo in the answer, up to 90 s before without (the server often
+  leaves the raider out of the answer, and another fleet's battle would win; parsteel mined while raiding counts as raid
+  loot too); other cargo of an own fleet (the fleets whose ships changed) to the kind of that fleet's last battle
+  ("PvP", "PvE"); else to the battle that started last up to 90 s before; the rest to "Sonstiges". Other loot never goes
+  to a raid, as a raid on a station brings nothing else. Clear cases go at once, the others after 45 s ("N Lieferungen
+  werden zugeordnet"). Switches on the loot card show one source, the day book keeps the sources too (older days only
+  under "Alle"), and the log tells where each list went and why; chests opened; the running leaderboards in which the
+  player or the alliance has a place, with place and points and the change since first seen (milestone events are left
+  out), with the event's picture once the game's event screen showed it (a 256×256 copy, kept as PNG in
+  `community_patch_event_pictures` while the event runs, so it is there after a restart). A day book keeps per game day
+  (from `[ngo] battle_stats_reset_hour` local time, 5 by default; a week from Monday) the battles, losses, resources,
+  chests, time played, sessions and battles and reputation per hour in `community_patch_session_history.toml`, 14 days;
+  battles fought between sessions are counted from the game's list on the next start, and the days of the earlier battle
+  statistics (`community_patch_battle_stats.toml`) are taken over once, by kind only. Nothing is asked from the server.
+  A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and "Woche"
+  (the leaderboards scroll with the mouse wheel); on Windows "Für Discord kopieren" puts the open tab on the clipboard
+  as an image. Generic symbols stand in for the groups and factions, and resource and event names come from internal
+  names. Test build.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
   tab, the purchase the tab's own button would send for the selected bundles that are ready, and waits for the

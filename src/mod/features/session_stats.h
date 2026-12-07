@@ -622,18 +622,24 @@ inline bool RaidCargo(const std::vector<std::pair<int64_t, int64_t>>& gains, con
   });
 }
 
-// The events' reward counters (the index of the last reward paid out, per event): a counter that goes up is a
-// reward paid; the first look at an event only learns its counter.
+// A daily goal's reward: the daily points (Resource_Daily_Meta1) that fill the daily goals' chest row came in.
+inline bool DailyPoints(const std::vector<std::pair<int64_t, int64_t>>& gains, const NameOf& name)
+{
+  return std::ranges::any_of(gains, [&](const auto& entry) { return name(entry.first) == "Resource_Daily_Meta1"; });
+}
+
+// The events' reward counters (the index of the last reward paid out, per event): a counter that goes up by n is n
+// rewards paid; the first look at an event only learns its counter, and one going down (a new day) pays none.
 class RewardCounters
 {
 public:
-  // True when the event's counter went up since the last look.
-  bool See(int64_t event, int64_t index)
+  // How many rewards the event paid since the last look: by how much its counter went up.
+  int64_t See(int64_t event, int64_t index)
   {
     const auto [found, added] = last_.try_emplace(event, index);
     if (added)
-      return false;
-    const bool paid = index > found->second;
+      return 0;
+    const auto paid = index > found->second ? index - found->second : 0;
     found->second   = index;
     return paid;
   }
@@ -642,49 +648,24 @@ private:
   std::unordered_map<int64_t, int64_t> last_;
 };
 
-// The daily goals the game lists: a goal gone from the list was claimed. At the first look, when new goals came (the
-// daily reset) or when the list is empty (not read), none was.
-class DailyGoals
-{
-public:
-  // The goals claimed since the last look, by id.
-  std::vector<int64_t> See(const std::vector<int64_t>& ids)
-  {
-    if (ids.empty())
-      return {};
-    std::unordered_set<int64_t> now(ids.begin(), ids.end());
-    std::vector<int64_t>        gone;
-    if (seen_ && std::ranges::all_of(now, [&](int64_t id) { return last_.contains(id); }))
-      for (const auto id : last_)
-        if (!now.contains(id))
-          gone.push_back(id);
-    std::ranges::sort(gone);
-    last_ = std::move(now);
-    seen_ = true;
-    return gone;
-  }
-
-private:
-  std::unordered_set<int64_t> last_;
-  bool                        seen_ = false;
-};
-
 // Puts what came in to where it came from; the game does not say, so in this order (times in Unix seconds):
 //   1. with opened chests in the same answer to the chests;
 //   2. when Warchest keys went out, to the events (the war room's chest);
-//   3. when a raw resource went out and a refined one of it came in, or, without a fleet's cargo, up to kRefine seconds
-//      after a refinery purchase, to the refinery;
-//   4. when the answer delivered no fleet's cargo and an event's reward counter went up or a daily goal was claimed up
-//      to kClaim seconds before or after, to the events (each reward to one list);
-//   5. when only parsteel, tritanium and dilithium (Sigma ones too) came in and nothing went out, to the raids if an
+//   3. when daily points came in without a fleet's cargo, to the events (a daily goal: the game keeps a claimed goal
+//      in its list until the goals' screen closes, so the list cannot tell when);
+//   4. when a raw resource went out and a refined one of it came in, or, without a fleet's cargo, up to kRefine seconds
+//      after a refinery purchase or a faction shop claim, to the refinery;
+//   5. when the answer delivered no fleet's cargo and an event's reward counter went up (the daily goals' chest row's
+//      too) up to kClaim seconds before or after, to the events (each reward to one list);
+//   6. when only parsteel, tritanium and dilithium (Sigma ones too) came in and nothing went out, to the raids if an
 //      own raid started up to kFleetAfter before when the answer delivered a fleet's cargo, up to kAfter before when
 //      not (or kFleetBefore after, as the game's clock may differ): the answer often leaves the raider out, and
 //      another fleet's later battle would win;
-//   6. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (the same times);
-//   7. to the kind of the battle that started last up to kAfter seconds before;
-//   8. else to Sonstiges.
-// In steps 6 and 7 a raid counts only for parsteel, tritanium and dilithium: a raid on a station brings nothing else.
-// Steps 1 to 4 decide as soon as they apply; else a list waits kSettle seconds, so its battle is listed and a
+//   7. when the answer delivered a fleet's cargo (`fleets`), to the kind of that fleet's last battle (the same times);
+//   8. to the kind of the battle that started last up to kAfter seconds before;
+//   9. else to Sonstiges.
+// In steps 7 and 8 a raid counts only for parsteel, tritanium and dilithium: a raid on a station brings nothing else.
+// Steps 1 to 5 decide as soon as they apply; else a list waits kSettle seconds, so its battle is listed and a
 // reward counter looked at by then.
 class Attribution
 {
@@ -706,7 +687,7 @@ public:
       battles_.pop_front();
   }
 
-  // A reward of `event` paid out at `at`; `daily` for a daily goal claimed.
+  // A reward of `event` paid out at `at`; `daily` for a chest of the daily goals' chest row.
   void AddClaim(int64_t at, int64_t event, bool daily = false)
   {
     claims_.push_back({at, event, daily, false});
@@ -714,7 +695,7 @@ public:
       claims_.pop_front();
   }
 
-  // A refinery purchase at `at`.
+  // A refinery purchase or a faction shop claim at `at`.
   void AddRefining(int64_t at)
   {
     refinings_.push_back(at);
@@ -732,7 +713,7 @@ public:
   }
 
   // Puts the lists that can be decided at `now` to their sources, and returns them; `name` gives the resources'
-  // internal names for steps 2, 3 and 5 (left out without it).
+  // internal names for steps 2 to 4 and 6 (left out without it).
   std::vector<Attributed> Settle(int64_t now, const NameOf& name = {})
   {
     std::vector<Attributed> done;
@@ -791,25 +772,27 @@ private:
             .gains  = list.gains};
   }
 
-  // Steps 1 to 4, which decide at once; none when they do not apply (yet).
+  // Steps 1 to 5, which decide at once; none when they do not apply (yet).
   std::optional<Attributed> Decide(const List& list, const NameOf& name)
   {
     if (list.chests)
       return Result(list, Source::kChest, "Kiste");
     if (name && OpensWarchest(list.spent, name))
       return Result(list, Source::kEvent, "Kriegsraum");
+    if (name && list.fleets.empty() && DailyPoints(list.gains, name))
+      return Result(list, Source::kEvent, "Tagesziel");
     if ((name && Refines(list.gains, list.spent, name)) || (list.fleets.empty() && RefinedAt(list.at)))
       return Result(list, Source::kRefinery, "Raffinerie");
     if (auto* claim = list.fleets.empty() ? ClaimAt(list.at) : nullptr) {
       claim->used  = true;
-      auto result  = Result(list, Source::kEvent, claim->daily ? "Tagesziel" : "Event");
+      auto result  = Result(list, Source::kEvent, claim->daily ? "Tagesziel-Kiste" : "Event");
       result.event = claim->event;
       return result;
     }
     return std::nullopt;
   }
 
-  // Steps 5 to 8, after the wait.
+  // Steps 6 to 9, after the wait.
   Attributed Late(const List& list, const NameOf& name) const
   {
     const bool  cargo  = !list.fleets.empty();

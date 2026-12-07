@@ -5,9 +5,9 @@
 //     players, raids, and armadas and the own station together; own ships lost by name;
 //   - resources from the full resource lists the server sends again and again: the first list is the session's
 //     start, so what came in and what went out are kept apart; the reputation of the three factions among them;
-//     what came in is put to its source: with opened chests to the chests, with Warchest keys going out, an event's
-//     reward counter going up or a daily goal claimed to the events, with raw resources refined or shortly after the
-//     game's bulk refine in a refinery tab to the refinery,
+//     what came in is put to its source: with opened chests to the chests, with Warchest keys going out, daily points
+//     coming in or an event's reward counter going up (the daily goals' chest row's too) to the events, with raw
+//     resources refined or shortly after the game's bulk claim in a refinery tab or the faction shop to the refinery,
 //     only parsteel, tritanium and dilithium after an own raid to the raids, other cargo to the kind of that fleet's
 //     last battle (PvP, PvE; raids bring nothing else), shortly after a battle to its kind, else to Sonstiges (the
 //     loot card's switches show one source);
@@ -105,8 +105,8 @@ constexpr size_t kSessionStatsUnmappedLog = 40;
 constexpr int32_t kSessionStatsAttributionLog = 200;
 // EventCategories: Standard and Factionweeklyevents hold the running events with places.
 constexpr int64_t kSessionStatsCategories[] = {0, 28};
-// EventCategories: Dailygoals holds the daily goals not claimed yet.
-constexpr int64_t kSessionStatsDailyGoals = 1;
+// EventCategories: Dailymilestone holds the daily goals' chest row.
+constexpr int64_t kSessionStatsDailyChests = 2;
 
 // --- The session ---
 
@@ -116,7 +116,6 @@ SessionStatsClock::time_point session_stats_events_checked{};
 SessionStatsClock::time_point session_stats_claims_checked{};
 SessionStatsClock::time_point session_stats_settled{};
 auto&                         session_stats_counters = *new session_stats::RewardCounters;
-auto&                         session_stats_daily    = *new session_stats::DailyGoals;
 SessionStatsClock::time_point session_stats_logged{};
 SessionStatsClock::time_point session_stats_first_frame{};
 auto& session_stats_battles    = *new session_stats::Battles;
@@ -322,16 +321,17 @@ void SessionStats_ProcessResultInternal_Hook(auto original, void* _this, void* p
   return original(_this, parsing_context, service_response, method);
 }
 
-// The game's bulk refine of a shop tab, by the player's click or the refinery_all button: in a refinery tab a
-// purchase, so what comes in next goes to the refinery (the faction shop uses it too, and is left out).
+// The game's bulk claim of a shop tab, by the player's click or the refinery_all button: a purchase in a refinery tab
+// or a claim in the faction shop, so what comes in next goes to the refinery.
 void SessionStats_BulkClaim_Hook(auto original, ShopSceneManager* _this, int64_t category)
 {
-  if (Config::Get().ui.session_stats && _this && _this->IsRefiningCategory()) {
+  if (Config::Get().ui.session_stats && _this) {
     {
       std::scoped_lock lock(session_stats_mutex);
       session_stats_attribution.AddRefining(SessionStatsNow());
     }
-    spdlog::info("[SessionStats] refinery purchase (tab {})", static_cast<int32_t>(category));
+    spdlog::info("[SessionStats] {} (tab {})", _this->IsRefiningCategory() ? "refinery purchase" : "faction shop claim",
+                 static_cast<int32_t>(category));
   }
   original(_this, category);
 }
@@ -827,42 +827,39 @@ void SessionStatsReadEvents()
   spdlog::info("[SessionStats] {} running events:{}", session_stats_events.size(), line);
 }
 
-// Looks at every event's reward counter (also milestone events'); a counter that went up is a reward paid now. A daily
-// goal gone from the game's list was claimed now.
+// Looks at every event's reward counter (also milestone events') and at the daily goals' chest row's; a counter that
+// went up by n is n rewards paid now.
 void SessionStatsReadClaims()
 {
   auto* manager = SessionStatsTournaments::Class::Field<"s_instance", SessionStatsTournaments*>();
   if (!manager)
     return;
-  const auto now = SessionStatsNow();
-  for (const auto category : kSessionStatsCategories)
+  const auto now  = SessionStatsNow();
+  const auto read = [&](int64_t category, bool daily) {
     for (auto* item : SessionStatsTournamentList(manager, category)) {
       const auto id    = static_cast<int64_t>(SessionStatsNumber(item, "EventId"));
       const auto index = static_cast<int64_t>(SessionStatsNumber(item, "LastClaimedRewardIndex"));
-      if (id == 0 || !session_stats_counters.See(id, index))
+      const auto paid  = id == 0 ? 0 : session_stats_counters.See(id, index);
+      if (paid <= 0)
         continue;
       {
         std::scoped_lock lock(session_stats_mutex);
-        session_stats_attribution.AddClaim(now, id);
+        for (int64_t i = 0; i < paid; ++i)
+          session_stats_attribution.AddClaim(now, id, daily);
+      }
+      if (daily) {
+        spdlog::info("[SessionStats] daily goals' chest row {} paid {} chest(s), up to {}", id, paid, index);
+        continue;
       }
       auto asset = SessionStatsText(item, "LiveOpsImageId");
       if (asset.empty() || asset == "None")
         asset = SessionStatsText(item, "MarketingImageId");
       spdlog::info("[SessionStats] event {} ({}) paid reward {}", id, session_stats::TitleFromAsset(asset), index);
     }
-  std::vector<int64_t> goals;
-  for (auto* item : SessionStatsTournamentList(manager, kSessionStatsDailyGoals))
-    if (const auto id = static_cast<int64_t>(SessionStatsNumber(item, "EventId")); id != 0)
-      goals.push_back(id);
-  const auto claimed = session_stats_daily.See(goals);
-  if (claimed.empty())
-    return;
-  {
-    std::scoped_lock lock(session_stats_mutex);
-    for (const auto id : claimed)
-      session_stats_attribution.AddClaim(now, id, true);
-  }
-  spdlog::info("[SessionStats] {} daily goals claimed, {} left", claimed.size(), goals.size());
+  };
+  for (const auto category : kSessionStatsCategories)
+    read(category, false);
+  read(kSessionStatsDailyChests, true);
 }
 
 // --- Event pictures ---
