@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-// No fixture path may enter the live runtime. These traps also replace Windows' GameAssembly imports.
+// No fixture path may enter the live runtime. These traps stand in for the GameAssembly exports.
 #define DO_API(ret, name, params)                                                                                      \
   API(ret, name, params)                                                                                               \
   {                                                                                                                    \
