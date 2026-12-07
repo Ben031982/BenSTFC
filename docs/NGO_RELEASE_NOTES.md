@@ -10,7 +10,10 @@ allein und schreibt nie von selbst in den Chat.
 
 1. `stfc-community-mod.zip` unten herunterladen.
 2. Das Spiel beenden.
-3. Die `version.dll` aus dem ZIP in den Spielordner kopieren, dorthin, wo die `prime.exe` liegt.
+3. Die `version.dll` aus dem ZIP in den Spielordner kopieren, dorthin, wo die `prime.exe` liegt – meist der
+   Unterordner `default\game`, z. B. `…\Star Trek Fleet Command\default\game`. **Nicht** in den Ordner des
+   Launchers (dort liegt die `launcher.exe`): Dort wirkt die Mod nicht, der Launcher meldet das dann. Sicher findest
+   du den Ordner so: Spiel starten, Task-Manager → Rechtsklick auf „prime.exe“ → „Dateipfad öffnen“.
 4. Spiel starten. Beim ersten Start legt der Mod die NGO-Einstellungen an; `ALT-E` öffnet das Einstellungs-Panel.
 
 Eine Einstellungsdatei liegt bewusst nicht im ZIP: Fehlt `community_patch_settings.toml` im Spielordner, schreibt der

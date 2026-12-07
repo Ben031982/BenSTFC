@@ -286,7 +286,7 @@ pub const Lib = struct {
     include_dirs: []const Build.LazyPath = &.{},
     /// Preprocessor defines consumers must match, such as SPDLOG_COMPILED_LIB.
     defines: []const [2][]const u8 = &.{},
-    /// Import library folders the library's headers ask the linker for, such as GameAssembly.lib.
+    /// Import library folders the library's headers ask the linker for.
     lib_dirs: []const Build.LazyPath = &.{},
 
     /// Compile against this library's headers without linking it. Static libraries use this so they never wait

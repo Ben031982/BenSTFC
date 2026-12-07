@@ -97,6 +97,7 @@ Start with the log and runtime values.
 | Problem | Check |
 | --- | --- |
 | No mod log on Windows | Put `version.dll` beside the running game's `prime.exe`. Check **Properties > General > Unblock** on the DLL. |
+| The launcher says the DLL is in its folder, or "GameAssembly.dll was not found" | `version.dll` is in the launcher's folder. Move it to the `default\game` folder below it, beside `prime.exe`. |
 | Mod does not load on macOS | Start the game through **STFC Community Mod** and accept its entitlement repair prompt. |
 | Mod does not load under Wine | Set the `version` DLL override to `n,b`. |
 | A setting has no effect | Check its section, spelling, and value type. Compare `community_patch_runtime.vars` and read the log for parse errors. |

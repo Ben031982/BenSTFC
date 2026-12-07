@@ -1,12 +1,16 @@
-// Binds the IL2CPP exports from the loaded GameAssembly image on macOS. Windows links them through GameAssembly.lib.
+// Binds the IL2CPP exports from the loaded GameAssembly image (GetProcAddress on Windows, dlsym elsewhere).
 
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
 
 #include <stdexcept>
 
-#if !_WIN32
+#if _WIN32
+#include <Windows.h>
+#else
 #include <dlfcn.h>
+#endif
+
 extern "C" {
 #define DO_API(r, n, p) n##_t n;
 #define DO_API_NO_RETURN(r, n, p) DO_API(r, n, p)
@@ -14,7 +18,6 @@ extern "C" {
 #undef DO_API
 #undef DO_API_NO_RETURN
 }
-#endif
 
 #if __APPLE__
 namespace
@@ -57,11 +60,14 @@ void* RuntimeShutdownBody(void* entry)
 
 void il2cpp::Initialize(void* assembly)
 {
-#if !_WIN32
   if (!assembly)
     throw std::runtime_error("GameAssembly is not loaded");
   // Resolve before installing any detours. Keep the image loaded for the process lifetime.
+#if _WIN32
+#define DO_API(r, n, p) n = reinterpret_cast<n##_t>(GetProcAddress(static_cast<HMODULE>(assembly), #n));
+#else
 #define DO_API(r, n, p) n = reinterpret_cast<n##_t>(dlsym(assembly, #n));
+#endif
 #define DO_API_NO_RETURN(r, n, p) DO_API(r, n, p)
 #include <il2cpp-api-functions.h>
 #undef DO_API
@@ -116,9 +122,6 @@ void il2cpp::Initialize(void* assembly)
   // The object tracker detours it to forget objects the GC frees without OnDestroy.
   REQUIRE_API(il2cpp_unity_liveness_finalize)
 #undef REQUIRE_API
-#else
-  (void)assembly;
-#endif
 #if __APPLE__
   // Hook the substantive Runtime::Shutdown body, never its undersized API wrapper. Native extents for both
   // macOS slices are recorded in docs/IL2CPP_SHUTDOWN_VALIDATION.md; SPUD also validates the resolved target.

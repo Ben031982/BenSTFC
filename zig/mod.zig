@@ -17,8 +17,6 @@ pub fn il2cpp(ctx: *const Ctx, spud: Lib) Lib {
     var lib: Lib = .{
         .dependencies = ctx.libs(&.{spud}),
         .include_dirs = ctx.dirs(&.{ b.path("src/libs/il2cpp/include"), b.path("third_party/libil2cpp") }),
-        // il2cpp/api.h asks the linker for GameAssembly.lib on Windows.
-        .lib_dirs = if (ctx.isWindows()) ctx.dirs(&.{b.path("src/libs/il2cpp")}) else &.{},
     };
     const module = ctx.createModule(true);
     lib.includeInto(module);
