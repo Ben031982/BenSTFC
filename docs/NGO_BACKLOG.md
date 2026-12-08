@@ -49,6 +49,8 @@ Stand: 04.12.2026
 Ziel: Veröffentlichung **Mo 21.12.2026**, Puffer Di 22.12. Version `…-ngo.3`, gebaut auf `spielwiese`.
 
 ### Fest eingeplant
+- [ ] **Flottenleiste: Restzeit bei „Jagd“** (S) – *Lesetest gebaut 08.12. (freigegeben)*: Rückmeldung des Beta-Spielers (Dauntless): „Jagd“ steht ohne Zeit da. Lesetest schreibt pro jagendem Schiff einmal pro Minute „[FleetBar] hunt read test“ ins Log: Zeitgeber der Flotte und die Effekte AutoHuntingActivated / TempAutoHuntingActivated (aktiv, Restzeit). Danach Anzeige wie beim Abbau, Lesetest raus. Gebraucht: ein Log mit einer laufenden Auto-Jagd (Restzeit im Spiel notieren).
+- [ ] **Schiffswechsel: Befehl landet beim alten Schiff** (Prüfung) – Rückmeldung des Beta-Spielers 07.12. („Packetloss“). Die Mod wählt über die Auswahl des Spiels (`RequestSelect`, wie die Original-Mod) und stellt keine eigenen Serveranfragen. Offen beim Spieler: Wechsel per 1–8, Flottenleiste oder Schiffsleiste des Spiels? Auch ohne `version.dll`? Log eines betroffenen Abends.
 - [ ] **Falscher Ordner: Hinweis statt Systemfehler** (S) – *gebaut 07.12. (freigegeben), Test im Spiel steht aus*: Rückmeldung eines Spielers (Build auf dev): `version.dll` im Launcher-Ordner → Systemfehler „GameAssembly.dll nicht gefunden“ aus `QtWebEngineProcess.exe`, nicht wegzuklicken, Mod lief nicht. Ursache: die DLL war fest mit GameAssembly.dll verknüpft. Gebaut: die IL2CPP-Funktionen holt die DLL auch unter Windows erst zur Laufzeit (`GetProcAddress`, wie auf dem Mac `dlsym`), `GameAssembly.lib` entfernt; in der `launcher.exe` ein Hinweisfenster „Die version.dll liegt im Ordner des Launchers …“ mit dem Unterordner `default\game` und, wenn dort eine `prime.exe` liegt, „Bei dir ist das: …“. Release-Hinweise und INSTALL.md nennen den Ordner. Zu testen: Mod startet normal; DLL-Kopie neben der `launcher.exe` → einmal der Hinweis, kein Systemfehler.
 - [ ] **Buff läuft ab** (Aufwand M) – *gebaut 04.12., Test im Spiel steht aus*: Windows-Meldung kurz bevor ein aktiver Buff endet (Abbau, Kampf, Armada). Mockup: Text und Schalter
   Stand 04.12.: Lesetest bestätigt (Screenshot ExoComp-Plätze): Name und Wert stimmen („+75 %“), die 3 namenlosen Buffs gehören zur „7-Tage-Serie“. Mockup v2 (`NGO/bilder/mockup_tagesziele_buff_v2.png`) freigegeben, „7-Tage-Serie“ ausgenommen. Gebaut: `[ngo] buff_reminder` (5/10/15/30 Min., Standard 10, 0 = aus), eine Meldung pro Buff mit Namen, wieder bei verlängertem Buff. Im Spiel am 04.12. (Build `2efd927`): Die Erinnerung kam, aber dreifach, weil das Spiel „Überhitzter Strahlenverstärker“ unter drei Kennungen mit gleichem Ende führt. Behoben (freigegeben): eine Meldung pro Name und Ende.
@@ -137,6 +139,7 @@ Realistisch passen zwei, höchstens drei davon in Release 2; der Rest geht in Re
 ---
 
 ## Geparkt – vielleicht später
+- **Missionssuche** (M–L, Kandidat Release 3): Wunsch des Beta-Spielers 07.12. – Suche im Missionsbildschirm; ein Klick auf eine Meilenstein-Aufgabe springt direkt zur Mission.
 - Countdown in der Ankündigung: `!NGO Armada 20:00` zeigt „Armada in 1:25 h“ und erinnert per Windows-Meldung
 - Allianz-Termine: die Verteidigungsliste auch für Armadas, Events und Treffen
 - Windows-Meldung bei Chat-Erwähnung (eigener Name oder Hervorhebungs-Wörter)
