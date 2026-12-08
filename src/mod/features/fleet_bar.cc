@@ -58,8 +58,6 @@ bool    fleet_bar_hidden    = false;
 int64_t fleet_bar_hidden_at = 0;
 // Ship names by localisation id: each lookup allocates a managed object.
 auto& fleet_bar_names = *new std::unordered_map<int64_t, std::string>;
-// Read test: when it last logged each hunting fleet, in Unix seconds.
-auto& fleet_bar_hunt_logged = *new std::unordered_map<int64_t, int64_t>;
 // Each fleet's row at the last tick, by fleet id, to see what changed.
 auto& fleet_bar_previous = *new std::unordered_map<int64_t, fleet_bar::Row>;
 
@@ -131,10 +129,23 @@ fleet_bar::Status FleetBarStatus(FleetState state)
   }
 }
 
+// An auto hunt runs on a status effect, not on the fleet's timer: the hunt's own, else one from an item.
+std::optional<int64_t> FleetBarHuntRemaining(FleetPlayerData* fleet)
+{
+  for (const auto type : {StatusEffectType::AutoHuntingActivated, StatusEffectType::TempAutoHuntingActivated}) {
+    StatusEffect* effect = nullptr;
+    if (fleet->TryGetStatusEffectData(type, effect) && effect && effect->IsStatusActive())
+      return std::max<int64_t>(effect->GetRemainingTimespan().ticks / 10'000'000, 0);
+  }
+  return std::nullopt;
+}
+
 // The timer the state runs on, as fleet sync reads it: the mining slot's while mining, the fleet's own while it
-// repairs or travels. Empty without one.
+// repairs or travels, the auto hunt's status effect while it hunts. Empty without one.
 std::optional<int64_t> FleetBarRemaining(FleetPlayerData* fleet, FleetState state, int64_t now)
 {
+  if (state == FleetState::AutoHunting)
+    return FleetBarHuntRemaining(fleet);
   ITimerData* timer = nullptr;
   if (state == FleetState::Mining)
     timer = fleet->miningSlotTimer();
@@ -165,34 +176,6 @@ const std::string& FleetBarName(FleetPlayerData* fleet)
   return entry->second;
 }
 
-// Read test (out before Release 2): an auto-hunt status effect of the fleet, whether active and its time left.
-std::string FleetBarHuntEffect(FleetPlayerData* fleet, StatusEffectType type)
-{
-  StatusEffect* effect = nullptr;
-  if (!fleet->TryGetStatusEffectData(type, effect) || !effect)
-    return "none";
-  return std::format("active {}, {} s left", effect->IsStatusActive() ? "yes" : "no",
-                     effect->GetRemainingTimespan().ticks / 10'000'000);
-}
-
-// Read test (out before Release 2): where the game keeps the time left of an auto hunt, for the fleet bar's "Jagd".
-// Once a minute per hunting ship: the fleet's own timer and the two auto-hunt status effects.
-void FleetBarHuntProbe(FleetPlayerData* fleet, int32_t key, int64_t now)
-{
-  auto& logged = fleet_bar_hunt_logged[fleet->Id()];
-  if (now - logged < 60)
-    return;
-  logged = now;
-
-  auto*      timer = fleet->Timer();
-  const auto due   = timer ? timer->DueTime().UnixSeconds() : std::nullopt;
-  spdlog::info("[FleetBar] hunt read test: ship {} ({}): fleet timer {}; AutoHuntingActivated {}; "
-               "TempAutoHuntingActivated {}",
-               key, FleetBarName(fleet), !timer ? "none" : due ? std::format("{} s left", *due - now) : "unset",
-               FleetBarHuntEffect(fleet, StatusEffectType::AutoHuntingActivated),
-               FleetBarHuntEffect(fleet, StatusEffectType::TempAutoHuntingActivated));
-}
-
 // The ships in the order of the fleet bar, which is the order of the select-ship keys.
 std::vector<fleet_bar::Row> FleetBarRows()
 {
@@ -209,8 +192,6 @@ std::vector<fleet_bar::Row> FleetBarRows()
     if (!fleet || !fleet->HasShip())
       continue;
     const auto state = fleet->CurrentState();
-    if (state == FleetState::AutoHunting)
-      FleetBarHuntProbe(fleet, key, now);
     rows.push_back({
         .key           = key,
         .name          = FleetBarName(fleet),
