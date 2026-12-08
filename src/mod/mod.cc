@@ -182,6 +182,12 @@ constexpr const Feature* kFeatures[] = {
     &kOfficerSort,
     // proto_schemas.cc
     &kProtoSchemas,
+    // search_boxes.cc
+    &kArtifactSearch,
+    &kExocompSearch,
+    &kStoreSearch,
+    &kCanBuildFilter,
+    &kTechSearch,
     // shop.cc
     &kGiftsAutoOpen,
     &kShopLimits,
