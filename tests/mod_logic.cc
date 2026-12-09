@@ -790,8 +790,7 @@ void FleetBar()
   Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed
             && !chosen.protected_cargo,
         "fleet notifications are chosen by name, and unknown names are left out");
-  const auto guard = Config::Parse(toml::parse("[ui]
-fleet_notifications = \"Protected_Cargo\""), effective, false)
+  const auto guard = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"Protected_Cargo\""), effective, false)
                          ->ui.fleet_notifications;
   Check(guard.protected_cargo && guard.AnyShip(), "the protected cargo notification is chosen by name");
   Check(defaults->ui.fleet_bar_protected_cargo && defaults->ui.fleet_bar_protected_yellow == 0.9f
