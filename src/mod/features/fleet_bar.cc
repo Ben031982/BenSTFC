@@ -31,6 +31,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -58,6 +59,11 @@ bool    fleet_bar_hidden    = false;
 int64_t fleet_bar_hidden_at = 0;
 // Ship names by localisation id: each lookup allocates a managed object.
 auto& fleet_bar_names = *new std::unordered_map<int64_t, std::string>;
+// The protection marker in a glyph the HUD's font has, looked up once per font.
+std::string     fleet_bar_marker = "\u25CF";
+il2cpp::Object* fleet_bar_marker_font = nullptr;
+// The mining fleets whose cargo and protected cargo the log has, until they stop mining.
+auto& fleet_bar_cargo_logged = *new std::unordered_set<int64_t>;
 // Each fleet's row at the last tick, by fleet id, to see what changed.
 auto& fleet_bar_previous = *new std::unordered_map<int64_t, fleet_bar::Row>;
 
@@ -158,6 +164,20 @@ std::optional<int64_t> FleetBarRemaining(FleetPlayerData* fleet, FleetState stat
   return std::max<int64_t>(*due - now, 0);
 }
 
+// The cargo and the protected cargo of a mining fleet, logged once per mining to compare with the ship's screen.
+void FleetBarProtectedCargo(FleetPlayerData* fleet, int32_t key, fleet_bar::Row& row)
+{
+  auto* hold       = fleet->CargoHoldData();
+  auto* current    = hold ? hold->CurrentCargo() : nullptr;
+  auto* protected_ = hold ? hold->ProtectedCargoProgress() : nullptr;
+  row.cargo           = current ? current->CurrentValue() : 0;
+  row.protected_cargo = protected_ ? protected_->MaxValue() : 0;
+  if (!fleet_bar_cargo_logged.insert(row.fleet_id).second)
+    return;
+  spdlog::info("[FleetBar] {} {}: cargo {:.0f} of {:.0f}, protected {:.0f} of {:.0f}", key, row.name, row.cargo,
+               current ? current->MaxValue() : 0, protected_ ? protected_->CurrentValue() : 0, row.protected_cargo);
+}
+
 std::optional<int32_t> FleetBarCargo(FleetPlayerData* fleet)
 {
   auto* hold    = fleet->CargoHoldData();
@@ -200,6 +220,10 @@ std::vector<fleet_bar::Row> FleetBarRows()
         .cargo_percent = state == FleetState::Mining ? FleetBarCargo(fleet) : std::nullopt,
         .fleet_id      = fleet->Id(),
     });
+    if (state == FleetState::Mining)
+      FleetBarProtectedCargo(fleet, key, rows.back());
+    else
+      fleet_bar_cargo_logged.erase(fleet->Id());
   }
   return rows;
 }
@@ -280,6 +304,12 @@ unity::TMP_Text* CreateFleetBar(const overlay_host::Host& host)
   if (!label)
     return nullptr;
   label->SetFont(font);
+  if (font != fleet_bar_marker_font) {
+    fleet_bar_marker_font = font;
+    const auto has        = [&](int32_t codepoint) { return font->Call<"HasCharacter", bool>(codepoint); };
+    fleet_bar_marker      = has(0x25CF) ? "\u25CF" : has(0x2022) ? "\u2022" : "*";
+    spdlog::info("[FleetBar] the protected cargo marker is {}", fleet_bar_marker);
+  }
   label->SetAlignment(unity::TMP_Text::Alignment::Left);
   label->SetColor({0.89f, 0.93f, 0.96f, 1});
   label->SetRaycastTarget(false);
@@ -437,6 +467,8 @@ bool FleetNotificationWanted(const FleetNotifications& wanted, fleet_bar::Event 
     return wanted.mining_done;
   case Event::kDestroyed:
     return wanted.destroyed;
+  case Event::kProtectedExceeded:
+    return wanted.protected_cargo;
   }
   return false;
 }
@@ -549,7 +581,7 @@ void FleetBarFrame()
   panel = fleet_bar_panel.Get<unity::RectTransform>();
 
   const bool compact = config.ui.fleet_bar_compact;
-  if (auto text = fleet_bar::Text(rows, compact); text != fleet_bar_shown_text) {
+  if (auto text = fleet_bar::Text(rows, compact, fleet_bar_marker); text != fleet_bar_shown_text) {
     fleet_bar_shown_text = std::move(text);
     label->SetText(fleet_bar_shown_text);
   }

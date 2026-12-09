@@ -693,6 +693,19 @@ void FleetBar()
         "a fleet line has key, name, status and time");
   const Row mining{3, "Bergbau", Status::kMining, 5825, 42};
   Check(Line(mining, false).find("Mining 42%") != std::string::npos, "mining shows how full the cargo is");
+  // The protected cargo: a marker in green, amber up to 10 % above it, red beyond; none when the game gives none.
+  const Row guarded{3, "Bergbau", Status::kMining, 5825, 42, 9, 420'000, 500'000};
+  Check(Line(guarded, false, "*").find("Mining <color=#6BD38A>*</color> 42%") != std::string::npos
+            && Line(guarded, true, "*").find("<color=#6BD38A>*</color> ") != std::string::npos,
+        "a green marker while the cargo is protected");
+  Check(ProtectionOf(Row{3, "B", Status::kMining, 1, 50, 9, 540'000, 500'000}) == Protection::kNear
+            && ProtectionOf(Row{3, "B", Status::kMining, 1, 60, 9, 560'000, 500'000}) == Protection::kOver
+            && ProtectionOf(Row{3, "B", Status::kIdle, 1, std::nullopt, 9, 560'000, 500'000}) == Protection::kNone
+            && ProtectionOf(mining) == Protection::kNone,
+        "up to 10 % above the protected cargo is near, more is over; not without mining or protected cargo");
+  const Row large{6, "Mow'ga", Status::kMining, 3350, 0, 9, 132'719, 0};
+  Check(Line(large, false).find("Mining <noparse><1%</noparse>") != std::string::npos,
+        "a little cargo in a large hold shows as <1%");
   const Row idle{6, "Frachter", Status::kIdle, std::nullopt, std::nullopt};
   Check(Line(idle, false).find("<color=#F0C26B><noparse>Frachter") != std::string::npos
             && Line(idle, false).find("<pos=77%>") == std::string::npos,
@@ -730,6 +743,11 @@ void FleetBar()
             && !Change(ship(Status::kMining, 40), ship(Status::kMining, 41)),
         "a full cargo hold is reported once");
   Check(Change(ship(Status::kMining, 100), ship(Status::kIdle)) == Event::kMiningDone, "the end of mining is reported");
+  const auto hold = [](double cargo) { return Row{4, "U.S.S. Dauntless", Status::kMining, 60, 40, 77, cargo, 1000}; };
+  Check(Change(hold(990), hold(1010)) == Event::kProtectedExceeded
+            && Change(hold(990), hold(1200)) == Event::kProtectedExceeded
+            && !Change(hold(1010), hold(1200)) && !Change(hold(500), hold(990)),
+        "going beyond the protected cargo is reported once");
   Check(Change(ship(Status::kMining), ship(Status::kDestroyed)) == Event::kDestroyed
             && Change(ship(Status::kWarping), ship(Status::kDestroyed)) == Event::kDestroyed,
         "a destroyed ship is reported");
@@ -752,8 +770,13 @@ void FleetBar()
   const auto chosen = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"Repair, cargo_full, bogus\""), effective,
                                     false)
                           ->ui.fleet_notifications;
-  Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed,
+  Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed
+            && !chosen.protected_cargo,
         "fleet notifications are chosen by name, and unknown names are left out");
+  const auto guard = Config::Parse(toml::parse("[ui]
+fleet_notifications = \"Protected_Cargo\""), effective, false)
+                         ->ui.fleet_notifications;
+  Check(guard.protected_cargo && guard.AnyShip(), "the protected cargo notification is chosen by name");
   const auto jobs = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"research, Ship_Built\""), effective, false)
                         ->ui.fleet_notifications;
   Check(jobs.research && jobs.ship_built && !jobs.building && jobs.Any() && !jobs.AnyShip(),

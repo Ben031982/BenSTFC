@@ -144,6 +144,8 @@ const SettingItem kSettingItems[] = {
      false, nullptr, &FleetNotifications::arrived},
     {SettingSpot::kNotifyLeft, "Flotte", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
      0, false, nullptr, &FleetNotifications::cargo_full},
+    {SettingSpot::kNotifyLeft, "Flotte", "Geschützte Fracht überschritten", "fleet_notifications",
+     SettingKind::kNotification, 0, 0, 0, 0, false, nullptr, &FleetNotifications::protected_cargo},
     {SettingSpot::kNotifyLeft, "Flotte", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
      false, nullptr, &FleetNotifications::mining_done},
     {SettingSpot::kNotifyLeft, "Flotte", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,

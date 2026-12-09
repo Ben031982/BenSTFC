@@ -109,6 +109,8 @@ struct FleetNotifications {
   bool cargo_full  = false;
   bool mining_done = false;
   bool destroyed   = false;
+  // While mining, the cargo went beyond the protected cargo.
+  bool protected_cargo = false;
   // A station building, a research or a ship construction finished.
   bool building   = false;
   bool research   = false;
@@ -116,7 +118,7 @@ struct FleetNotifications {
 
   // One of the ship changes the fleet bar watches.
   bool AnyShip() const
-  { return repaired || arrived || cargo_full || mining_done || destroyed; }
+  { return repaired || arrived || cargo_full || mining_done || destroyed || protected_cargo; }
   bool Any() const
   { return AnyShip() || building || research || ship_built; }
 };

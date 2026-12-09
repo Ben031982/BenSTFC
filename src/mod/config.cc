@@ -455,8 +455,9 @@ FleetNotifications ReadFleetNotifications(Reader& reader)
   constexpr std::pair<std::string_view, bool FleetNotifications::*> kNames[] = {
       {"repair", &FleetNotifications::repaired},       {"arrived", &FleetNotifications::arrived},
       {"cargo_full", &FleetNotifications::cargo_full}, {"mining_done", &FleetNotifications::mining_done},
-      {"destroyed", &FleetNotifications::destroyed},   {"building", &FleetNotifications::building},
-      {"research", &FleetNotifications::research},     {"ship_built", &FleetNotifications::ship_built},
+      {"destroyed", &FleetNotifications::destroyed},   {"protected_cargo", &FleetNotifications::protected_cargo},
+      {"building", &FleetNotifications::building},     {"research", &FleetNotifications::research},
+      {"ship_built", &FleetNotifications::ship_built},
   };
   FleetNotifications wanted;
   for (const auto& token : StrSplit(reader.Get<std::string>("ui", "fleet_notifications", ""), ',')) {
@@ -466,7 +467,7 @@ FleetNotifications ReadFleetNotifications(Reader& reader)
     const auto found = std::ranges::find(kNames, text, &std::pair<std::string_view, bool FleetNotifications::*>::first);
     if (found == std::end(kNames)) {
       spdlog::warn("invalid config value ui.fleet_notifications: '{}'; ignoring it (expected repair, arrived, "
-                   "cargo_full, mining_done, destroyed, building, research or ship_built)",
+                   "cargo_full, mining_done, destroyed, protected_cargo, building, research or ship_built)",
                    text);
       continue;
     }

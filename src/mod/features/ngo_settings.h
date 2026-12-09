@@ -339,6 +339,7 @@ inline std::string NotificationList(const FleetNotifications& wanted)
   add(wanted.cargo_full, "cargo_full");
   add(wanted.mining_done, "mining_done");
   add(wanted.destroyed, "destroyed");
+  add(wanted.protected_cargo, "protected_cargo");
   add(wanted.building, "building");
   add(wanted.research, "research");
   add(wanted.ship_built, "ship_built");

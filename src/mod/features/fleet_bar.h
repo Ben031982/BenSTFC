@@ -1,8 +1,8 @@
 #pragma once
 
 // The fleet list of [ui] fleet_bar, without touching the game so it can be tested: each ship's select key, name,
-// status, remaining time and cargo as one line of TextMeshPro rich text, and the changes of state that
-// [ui] fleet_notifications reports. The text is German, like the territory defense panel.
+// status, remaining time and cargo (with a marker for the protected cargo) as one line of TextMeshPro rich text, and
+// the changes of state that [ui] fleet_notifications reports. The text is German, like the territory defense panel.
 
 #include <algorithm>
 #include <cstddef>
@@ -42,7 +42,27 @@ struct Row {
   std::optional<int32_t> cargo_percent;
   // The game's id of the fleet, which stays with the ship's slot across sessions.
   int64_t                fleet_id = 0;
+  // While mining: the cargo, and how much of it the hold protects (0 when the game does not say).
+  double                 cargo           = 0;
+  double                 protected_cargo = 0;
 };
+
+// The cargo against the protected cargo while mining: within it, up to 10 % of it above, or more.
+enum class Protection {
+  kNone,
+  kWithin,
+  kNear,
+  kOver,
+};
+
+inline Protection ProtectionOf(const Row& row)
+{
+  if (!row.cargo_percent || row.protected_cargo <= 0)
+    return Protection::kNone;
+  if (row.cargo <= row.protected_cargo)
+    return Protection::kWithin;
+  return row.cargo <= row.protected_cargo * 1.1 ? Protection::kNear : Protection::kOver;
+}
 
 // The changes of state [ui] fleet_notifications can report.
 enum class Event {
@@ -51,6 +71,7 @@ enum class Event {
   kCargoFull,
   kMiningDone,
   kDestroyed,
+  kProtectedExceeded,
 };
 
 // Longer ship names are cut, so the columns stay in place.
@@ -161,20 +182,54 @@ inline std::string ShortName(std::string_view name, std::size_t length)
   return std::string(name);
 }
 
+// The marker's color: green within the protected cargo, amber up to 10 % above it, red beyond.
+inline std::string_view ProtectionColor(Protection protection)
+{
+  switch (protection) {
+  case Protection::kWithin:
+    return "#6BD38A";
+  case Protection::kNear:
+    return "#F0C26B";
+  case Protection::kOver:
+    return "#FF7A7A";
+  case Protection::kNone:
+    break;
+  }
+  return "";
+}
+
+// The protection marker and a space, or nothing without the protected cargo.
+inline std::string Marker(const Row& row, std::string_view marker)
+{
+  const auto protection = ProtectionOf(row);
+  if (protection == Protection::kNone)
+    return {};
+  return "<color=" + std::string(ProtectionColor(protection)) + ">" + std::string(marker) + "</color> ";
+}
+
+// "42%"; "<1%" once something is loaded below a whole percent (a large hold just started).
+inline std::string CargoText(const Row& row)
+{
+  if (*row.cargo_percent == 0 && row.cargo > 0)
+    return "<noparse><1%</noparse>";
+  return std::to_string(*row.cargo_percent) + "%";
+}
+
 // One ship. The full line has columns for name, status and time; the compact one only the key and the time, or the
-// status when no timer runs. Names go in <noparse>, so a "<" in one is not read as a tag.
-inline std::string Line(const Row& row, bool compact)
+// status when no timer runs. While mining a marker shows the cargo against the protected cargo. Names go in
+// <noparse>, so a "<" in one is not read as a tag.
+inline std::string Line(const Row& row, bool compact, std::string_view marker = "\u25CF")
 {
   const std::string color = std::string(StatusColor(row.status));
   const std::string key   = "<color=#8EA3BD>" + std::to_string(row.key) + "</color> ";
   if (compact) {
     const std::string value = row.remaining ? Timer(*row.remaining) : std::string(StatusText(row.status));
-    return key + "<color=" + color + ">" + value + "</color>";
+    return key + Marker(row, marker) + "<color=" + color + ">" + value + "</color>";
   }
 
   std::string status(StatusText(row.status));
   if (row.cargo_percent)
-    status += " " + std::to_string(*row.cargo_percent) + "%";
+    status += " " + Marker(row, marker) + CargoText(row);
   const std::string name_color = row.status == Status::kIdle ? color : std::string("#E4ECF5");
   std::string       line       = key + "<color=" + name_color + "><noparse>" + ShortName(row.name, kNameLength)
                      + "</noparse></color><pos=47%><color=" + color + ">" + status + "</color>";
@@ -197,6 +252,11 @@ inline std::optional<Event> Change(const Row& before, const Row& after)
     const bool was_full = before.cargo_percent && *before.cargo_percent >= 100;
     if (after.status == Status::kMining && full && !was_full)
       return Event::kCargoFull;
+    // Once per mining: the cargo only grows until the ship leaves.
+    const auto now = ProtectionOf(after), then = ProtectionOf(before);
+    if (after.status == Status::kMining && then == Protection::kWithin
+        && (now == Protection::kNear || now == Protection::kOver))
+      return Event::kProtectedExceeded;
     return std::nullopt;
   }
   // A ship in repair or docked cannot be destroyed: a sped-up repair goes back to destroyed for a moment before the
@@ -229,6 +289,8 @@ inline std::string_view EventText(Event event)
     return "Mining beendet";
   case Event::kDestroyed:
     return "zerstört";
+  case Event::kProtectedExceeded:
+    return "geschützte Fracht überschritten";
   }
   return "";
 }
@@ -237,13 +299,13 @@ inline std::string_view EventText(Event event)
 inline std::string NotificationTitle(const Row& row)
 { return std::to_string(row.key) + " " + row.name; }
 
-inline std::string Text(std::span<const Row> rows, bool compact)
+inline std::string Text(std::span<const Row> rows, bool compact, std::string_view marker = "\u25CF")
 {
   std::string text;
   for (const auto& row : rows) {
     if (!text.empty())
       text += '\n';
-    text += Line(row, compact);
+    text += Line(row, compact, marker);
   }
   return text;
 }
