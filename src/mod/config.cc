@@ -166,6 +166,9 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "fleet_bar_side"},
     {"ui", "fleet_bar_compact"},
     {"ui", "fleet_bar_scale"},
+    {"ui", "fleet_bar_protected_cargo"},
+    {"ui", "fleet_bar_protected_yellow"},
+    {"ui", "fleet_bar_protected_red"},
     {"ui", "fleet_notifications"},
     {"ui", "notify_only_in_background"},
     {"ui", "chat_highlight_words"},
@@ -958,6 +961,12 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "fleet_bar_compact", u.fleet_bar_compact);
   r.ReadValid("ui", "fleet_bar_scale", u.fleet_bar_scale,
               [](float v) { return std::isfinite(v) && v >= 0.5f && v <= 2.5f; });
+  r.Read("ui", "fleet_bar_protected_cargo", u.fleet_bar_protected_cargo);
+  const auto share = [](float v) { return std::isfinite(v) && v >= 0.5f && v <= 2.0f; };
+  r.ReadValid("ui", "fleet_bar_protected_yellow", u.fleet_bar_protected_yellow, share);
+  r.ReadValid("ui", "fleet_bar_protected_red", u.fleet_bar_protected_red, share);
+  // Red below amber leaves no amber.
+  u.fleet_bar_protected_red = std::max(u.fleet_bar_protected_red, u.fleet_bar_protected_yellow);
   u.fleet_notifications = ReadFleetNotifications(r);
   r.Read("ui", "notify_only_in_background", u.notify_only_in_background);
   r.Read("ui", "chat_highlight_words", u.chat_highlight_words);

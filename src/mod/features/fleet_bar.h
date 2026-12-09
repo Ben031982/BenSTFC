@@ -31,6 +31,20 @@ enum class Status {
   kOutposting,
 };
 
+// The cargo against the protected cargo while mining: green, amber or red, or none.
+enum class Protection {
+  kNone,
+  kWithin,
+  kNear,
+  kOver,
+};
+
+// Where the marker turns amber and red, as a share of the protected cargo: 0.9 is 90 %.
+struct ProtectionLimits {
+  double yellow = 0.9;
+  double red    = 1.0;
+};
+
 struct Row {
   // The select-ship key, 1 to 8.
   int32_t                key    = 0;
@@ -45,23 +59,20 @@ struct Row {
   // While mining: the cargo, and how much of it the hold protects (0 when the game does not say).
   double                 cargo           = 0;
   double                 protected_cargo = 0;
+  // The marker, from ProtectionOf; none while [ngo] fleet_bar_protected_cargo is off.
+  Protection             protection      = Protection::kNone;
 };
 
-// The cargo against the protected cargo while mining: within it, up to 10 % of it above, or more.
-enum class Protection {
-  kNone,
-  kWithin,
-  kNear,
-  kOver,
-};
-
-inline Protection ProtectionOf(const Row& row)
+// Red from `limits.red` of the protected cargo on, amber from `limits.yellow`, green below; none without mining or
+// without the protected cargo.
+inline Protection ProtectionOf(const Row& row, const ProtectionLimits& limits)
 {
   if (!row.cargo_percent || row.protected_cargo <= 0)
     return Protection::kNone;
-  if (row.cargo <= row.protected_cargo)
-    return Protection::kWithin;
-  return row.cargo <= row.protected_cargo * 1.1 ? Protection::kNear : Protection::kOver;
+  const double share = row.cargo / row.protected_cargo;
+  if (share >= limits.red)
+    return Protection::kOver;
+  return share >= limits.yellow ? Protection::kNear : Protection::kWithin;
 }
 
 // The changes of state [ui] fleet_notifications can report.
@@ -71,6 +82,7 @@ enum class Event {
   kCargoFull,
   kMiningDone,
   kDestroyed,
+  kProtectedNear,
   kProtectedExceeded,
 };
 
@@ -182,7 +194,7 @@ inline std::string ShortName(std::string_view name, std::size_t length)
   return std::string(name);
 }
 
-// The marker's color: green within the protected cargo, amber up to 10 % above it, red beyond.
+// The marker's color: green, amber, red.
 inline std::string_view ProtectionColor(Protection protection)
 {
   switch (protection) {
@@ -201,10 +213,9 @@ inline std::string_view ProtectionColor(Protection protection)
 // The protection marker and a space, or nothing without the protected cargo.
 inline std::string Marker(const Row& row, std::string_view marker)
 {
-  const auto protection = ProtectionOf(row);
-  if (protection == Protection::kNone)
+  if (row.protection == Protection::kNone)
     return {};
-  return "<color=" + std::string(ProtectionColor(protection)) + ">" + std::string(marker) + "</color> ";
+  return "<color=" + std::string(ProtectionColor(row.protection)) + ">" + std::string(marker) + "</color> ";
 }
 
 // "42%"; "<1%" once something is loaded below a whole percent (a large hold just started).
@@ -252,11 +263,13 @@ inline std::optional<Event> Change(const Row& before, const Row& after)
     const bool was_full = before.cargo_percent && *before.cargo_percent >= 100;
     if (after.status == Status::kMining && full && !was_full)
       return Event::kCargoFull;
-    // Once per mining: the cargo only grows until the ship leaves.
-    const auto now = ProtectionOf(after), then = ProtectionOf(before);
-    if (after.status == Status::kMining && then == Protection::kWithin
-        && (now == Protection::kNear || now == Protection::kOver))
+    // Each once per mining: the cargo only grows until the ship leaves.
+    if (after.status != Status::kMining || before.protection == Protection::kNone)
+      return std::nullopt;
+    if (after.protection == Protection::kOver && before.protection != Protection::kOver)
       return Event::kProtectedExceeded;
+    if (after.protection == Protection::kNear && before.protection == Protection::kWithin)
+      return Event::kProtectedNear;
     return std::nullopt;
   }
   // A ship in repair or docked cannot be destroyed: a sped-up repair goes back to destroyed for a moment before the
@@ -276,7 +289,8 @@ inline std::optional<Event> Change(const Row& before, const Row& after)
   return std::nullopt;
 }
 
-inline std::string_view EventText(Event event)
+// `near_percent` is where the marker turns amber, for its notification.
+inline std::string EventText(Event event, int32_t near_percent = 90)
 {
   switch (event) {
   case Event::kRepaired:
@@ -289,6 +303,8 @@ inline std::string_view EventText(Event event)
     return "Mining beendet";
   case Event::kDestroyed:
     return "zerstört";
+  case Event::kProtectedNear:
+    return "geschützte Fracht zu " + std::to_string(near_percent) + " % voll";
   case Event::kProtectedExceeded:
     return "geschützte Fracht überschritten";
   }

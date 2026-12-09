@@ -34,10 +34,19 @@ fleet_bar_compact = false
 # Größe, 0.5 bis 2.5
 fleet_bar_scale = 1.0
 
+# Beim Abbau ein Punkt vor der Prozentzahl: grün, gelb oder rot je nach geschützter Fracht
+fleet_bar_protected_cargo = true
+
+# Gelb ab diesem Anteil der geschützten Fracht, 0.5 bis 2 (0.9 = 90 %)
+fleet_bar_protected_yellow = 0.9
+
+# Rot ab diesem Anteil der geschützten Fracht, 0.5 bis 2 (1.0 = 100 %, die geschützte Fracht ist überschritten)
+fleet_bar_protected_red = 1.0
+
 # --- Windows-Meldungen ---
 
-# Bei: repair, arrived, cargo_full, mining_done, destroyed, protected_cargo (geschützte Fracht beim Abbau
-# überschritten); dazu fertige Aufträge: building (Gebäude der Station), research (Forschung), ship_built
+# Bei: repair, arrived, cargo_full, mining_done, destroyed, protected_cargo (der Punkt der geschützten Fracht wird
+# gelb oder rot); dazu fertige Aufträge: building (Gebäude der Station), research (Forschung), ship_built
 # (Schiffsbau). Leer = keine
 fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, protected_cargo, building, research, ship_built"
 

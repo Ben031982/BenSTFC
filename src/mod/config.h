@@ -405,6 +405,11 @@ public:
     bool         fleet_bar_compact = false;
     // How large the fleet bar is drawn, 0.5 to 2.5.
     float        fleet_bar_scale   = 1.0f;
+    // While mining, a marker of the cargo against the protected cargo: amber from fleet_bar_protected_yellow, red
+    // from fleet_bar_protected_red, each a share of the protected cargo from 0.5 to 2 (0.9 is 90 %).
+    bool  fleet_bar_protected_cargo  = true;
+    float fleet_bar_protected_yellow = 0.9f;
+    float fleet_bar_protected_red    = 1.0f;
     FleetNotifications fleet_notifications;
     // notify_banner_types and fleet_notifications stay quiet while the game window is in front.
     bool notify_only_in_background = true;

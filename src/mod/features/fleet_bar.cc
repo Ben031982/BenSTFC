@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <ctime>
 #include <format>
@@ -199,6 +200,8 @@ const std::string& FleetBarName(FleetPlayerData* fleet)
 // The ships in the order of the fleet bar, which is the order of the select-ship keys.
 std::vector<fleet_bar::Row> FleetBarRows()
 {
+  const auto& ui = Config::Get().ui;
+  const fleet_bar::ProtectionLimits limits{ui.fleet_bar_protected_yellow, ui.fleet_bar_protected_red};
   auto* bar     = unity::Newest<FleetBarViewController>();
   auto* context = bar ? bar->CanvasContext() : nullptr;
   if (!context)
@@ -220,10 +223,14 @@ std::vector<fleet_bar::Row> FleetBarRows()
         .cargo_percent = state == FleetState::Mining ? FleetBarCargo(fleet) : std::nullopt,
         .fleet_id      = fleet->Id(),
     });
-    if (state == FleetState::Mining)
-      FleetBarProtectedCargo(fleet, key, rows.back());
-    else
+    if (state == FleetState::Mining) {
+      auto& row = rows.back();
+      FleetBarProtectedCargo(fleet, key, row);
+      if (ui.fleet_bar_protected_cargo)
+        row.protection = fleet_bar::ProtectionOf(row, limits);
+    } else {
       fleet_bar_cargo_logged.erase(fleet->Id());
+    }
   }
   return rows;
 }
@@ -467,6 +474,7 @@ bool FleetNotificationWanted(const FleetNotifications& wanted, fleet_bar::Event 
     return wanted.mining_done;
   case Event::kDestroyed:
     return wanted.destroyed;
+  case Event::kProtectedNear:
   case Event::kProtectedExceeded:
     return wanted.protected_cargo;
   }
@@ -486,7 +494,8 @@ void FleetBarNotify(const std::vector<fleet_bar::Row>& rows)
     if (!event || !FleetNotificationWanted(ui.fleet_notifications, *event))
       continue;
     const auto title = fleet_bar::NotificationTitle(row);
-    const auto text  = std::string(fleet_bar::EventText(*event));
+    const auto near  = static_cast<int32_t>(std::lround(ui.fleet_bar_protected_yellow * 100));
+    const auto text  = fleet_bar::EventText(*event, near);
     const bool quiet = ui.notify_only_in_background && GameWindowActive();
     spdlog::info("[FleetBar] {}: {}{}", title, text, quiet ? " (game in front, no notification)" : "");
     if (!quiet)

@@ -302,12 +302,21 @@ fleet_bar_compact = false
 # How large fleet_bar is drawn, from 0.5 to 2.5: 1.5 makes text and panel half as large again
 fleet_bar_scale = 1.0
 
+# While mining, a dot before the cargo percent: green, amber or red against the ship's protected cargo
+fleet_bar_protected_cargo = true
+
+# The dot turns amber from this share of the protected cargo, 0.5 to 2 (0.9 is 90 %)
+fleet_bar_protected_yellow = 0.9
+
+# The dot turns red from this share of the protected cargo, 0.5 to 2 (1.0: the protected cargo is exceeded)
+fleet_bar_protected_red = 1.0
+
 # Subgroup: Notifications
 # -----------------------
 
 # Windows notifications when one of your ships 1 to 8 changes state (comma separated): repair (repair done), arrived
 # (warp or impulse ended), cargo_full (cargo hold full while mining), mining_done, destroyed, protected_cargo (the
-# cargo went beyond the protected cargo while mining). Also when a job
+# protected cargo dot turns amber or red while mining). Also when a job
 # finishes: building (a station building), research, ship_built (a ship construction). Blank means none. Also while
 # fleet_bar is hidden or off. German text.
 fleet_notifications = ""
