@@ -20,9 +20,9 @@ env:
   UPSTREAM_REPO: "STFC-Mod/mod"
 
   # Official upstream releases that never get an automatic NGO release.
-  # v1.1.10.0 is the last pre-Zig release; dev is already newer, so an NGO
-  # build under that name would be mislabeled. Space-separated list.
-  NGO_SKIP_UPSTREAM_RELEASES: "v1.1.10.0"
+  # v1.1.10.0 and v1.1.10.1 are pre-Zig releases; dev is already newer, so an
+  # NGO build under those names would be mislabeled. Space-separated list.
+  NGO_SKIP_UPSTREAM_RELEASES: "v1.1.10.0 v1.1.10.1"
 
 concurrency:
   group: sync-netniv-and-build-ngo-release
