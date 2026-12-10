@@ -84,6 +84,9 @@ The default developer build is `ReleaseFast` with debug symbols (`releasedbg`). 
 unoptimized debug build. Production packages also pass `-Dstrip=true`.
 Windows release builds enable link-time optimization. Disable it with `-Dlto=false`.
 The Swift launcher compiles as one module and links after the native archives are ready.
+Zig reads the first eight characters of Git HEAD into the mod's build version. Beta/dev versions
+(`VERSION_PATCH != 0`) include this SHA in the startup log; stable versions keep the plain version number.
+Source archives without Git use the value in `src/mod/version.h`, which CI can stamp before packaging.
 macOS `ReleaseFast` builds batch feature sources to share header parsing; sync sources compile separately.
 A batch is one translation unit, so it is also the only build that catches two features with the same file-scope name.
 Zig does not support Mach-O LTO, so macOS builds use ordinary optimized compilation.
@@ -206,7 +209,9 @@ Shortcut definitions live in `src/mod/shortcuts.def`; feature files retain dispa
 
 ### Repair bindings after a game update
 
-Dump the new client with Il2CppDumper, then compare it with the previous dump:
+Dump the new client with the [STFC-Mod Il2CppDumper fork](https://github.com/STFC-Mod/Il2CppDumper), which needs the
+.NET 10 SDK. Its README covers the build and the macOS steps. Keep `dump.cs` and the `il2cpp.h` written beside it
+together, then compare the dump with the previous one:
 
 ```sh
 python3 scripts/check-il2cpp-dump.py check /path/to/new/dump.cs --old /path/to/old/dump.cs
@@ -217,6 +222,18 @@ The script finds missing classes, members, and hook targets, plus static and ari
 It follows signature-checked hook lookups and `HasField`/`HasProperty` checks, including through a local
 `using Alias = Binding::Class;`.
 It uses text matching. Runtime type checks and in-game validation remain necessary.
+
+The protobuf schemas in `src/mod/game/proto` are written by hand, and a wrong field type decodes silently as 0 or a
+garbled value. To check them, set `[config] dump_proto_schemas = true` and start the game. The mod writes the
+client's own schemas to `community_patch_proto_schemas.binpb`. Then compare:
+
+```sh
+zig build check-proto -Dgame-schemas=/path/to/community_patch_proto_schemas.binpb
+```
+
+It fails on any field whose type or cardinality differs from the client's, and lists renamed and missing fields.
+The client's build strips members Google.Protobuf's reflection needs, so each schema's initializer throws after the
+mod has read its bytes; the log reports those once per class and the game does not use them.
 
 ### Data sync ownership
 
@@ -241,7 +258,7 @@ After 1,024 unacknowledged new entities, delivery waits for an acknowledgement b
 Their latest values remain available. Version counters skip unchanged streams, and snapshots share record payloads.
 
 Ordinary categories retain observed state even while disabled, so a new target can receive a baseline.
-Battle fetching is opt-in. Each target acknowledges the session's 300 recent journals independently; journals can replay after a restart or login.
+Battle fetching is opt-in. Each target acknowledges the session's 300 recent journals independently, and the mod remembers each target's last 600 acknowledged journals across sessions in `community_patch_battlelogs.json` (named after the `-ccm` profile when one is used). A journal replays after a restart or login only to targets that have not acknowledged it, and the game server is asked for one only while some target with `battlelogs` lacks it. A target whose URL changes starts over; one whose token changes but whose URL stays the same keeps its record. Deleting the file replays everything at the next login. A file written by a newer mod version is left untouched and ignored, so an older mod replays at each login until the file is removed.
 Client fleet changes are a journal too: every state change is its own entry, delivered in order and never merged with a later one. A fleet snapshot entry is sent as a first sync.
 The raw response queue holds 256 entries and drops the oldest on overflow.
 Sync tests use controlled delivery results. They do not contact community services.

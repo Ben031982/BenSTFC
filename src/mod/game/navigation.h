@@ -27,8 +27,13 @@ struct NavigationLOD : il2cpp::Object {
   { Call<"UpdateLOD">(level); }
 };
 
+enum class NodeDepth : int32_t;
+
 struct NavigationPan : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Navigation", "NavigationPan">;
+
+  NodeDepth nodeDepth()
+  { return Field<"_nodeDepth", NodeDepth>(); }
 
   unity::Vector2 lastDelta()
   { return Field<"_lastDelta", unity::Vector2>(); }
@@ -38,8 +43,12 @@ struct NavigationPan : il2cpp::Object {
   { return Field<"_panningStarted", bool>(); }
   float deltaScaler()
   { return Field<"_deltaScaler", float>(); }
+  void SetDeltaScaler(float value)
+  { SetField<"_deltaScaler">(value); }
   float keyboardDeltaScaler()
   { return Field<"_keyboardDeltaScaler", float>(); }
+  void SetKeyboardDeltaScaler(float value)
+  { SetField<"_keyboardDeltaScaler">(value); }
   // Managed POI; only checked for null or cleared.
   void* trackingPOI()
   { return Field<"_trackingPOI", void*>(); }
@@ -80,6 +89,8 @@ struct NavigationZoom : il2cpp::Object {
   { return Get<"Distance", float>(); }
   void SetDistance(float value)
   { Set<"Distance">(value); }
+  bool TrySetDistance(float value)
+  { return TrySet<"Distance">(value); }
   float NormalizedZoom()
   { return Get<"NormalizedZoom", float>(); }
 
@@ -141,11 +152,32 @@ struct NavigationFleetWidget : Widget<FleetDeployedData> {
   { return Field<"_lod", NavigationLOD*>(); }
 };
 
+struct POI : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Navigation", "POI">;
+
+  int64_t ID()
+  { return Get<"ID", int64_t>(); }
+  NodeAddress* Address()
+  { return Get<"Address", NodeAddress*>(); }
+};
+
+struct NavigationViewData : il2cpp::Object {
+  // Resolve on the runtime class; this type has moved between client builds.
+  NodeAddress* ViewingAddress()
+  { return Get<"ViewingAddress", NodeAddress*>(); }
+};
+
 struct NavigationManager : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Navigation", "NavigationManager">;
 
   void HideInteraction()
   { Call<"HideInteraction">(); }
+  NavigationViewData* ViewData()
+  { return Get<"ViewData", NavigationViewData*>(); }
+  bool CanSelectPoi(int64_t id)
+  { return Call<"CanSelectPoi", bool(int64_t)>(id); }
+  bool SelectPoi(int64_t id)
+  { return Call<"SelectPoi", bool(int64_t)>(id); }
 };
 
 // A plain MonoBehaviour with its own static Instance, not a MonoSingleton.
@@ -172,6 +204,9 @@ struct NavigationSectionManager : unity::Behaviour {
 
 struct NavigationInteractionUIContext : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Navigation", "NavigationInteractionUIContext">;
+
+  POI* Poi()
+  { return Field<"Poi", POI*>(); }
 };
 
 struct SetCourseWidget : unity::Behaviour {

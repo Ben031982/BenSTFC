@@ -153,6 +153,18 @@ void ShipNames()
   Check(!ShipNameMatches(ShipNameWords("Thena"), ShipNameWords("Athena")), "words match whole");
 }
 
+void SearchText()
+{
+  Check(SearchMatches("Temporal Shard", "temporal"), "search ignores case");
+  Check(SearchMatches("Temporal Shard", "shard temp"), "search words match anywhere, in any order");
+  Check(SearchMatches("Temporal Shard", "  "), "an empty search matches everything");
+  Check(!SearchMatches("Temporal Shard", "temporal mastery"), "every search word must match");
+  Check(SearchMatches("K'T'INGA SCALE REPLICA", "ktinga"), "search ignores symbols in the name");
+  Check(SearchMatches("Ktinga Scale", "k't'inga"), "search ignores symbols in the search");
+  Check(SearchMatches("U.S.S. Discovery Scale Replica", "uss disc"), "dotted names match without dots");
+  Check(SearchMatches("Temporal Shard", "'"), "a search of only symbols matches everything");
+}
+
 void Chords()
 {
   const auto chord = KeyChord::Parse("ctrl-shift-f1");
@@ -1638,6 +1650,60 @@ void RenamedSettings()
   Check(both->graphics.ui_scale_step == 0.2f, "the new name wins over the old one");
 }
 
+void PanControls()
+{
+  {
+    toml::table effective;
+    const auto  parsed = Config::Parse(toml::parse(R"(
+      [control]
+      enable_experimental = false
+      [graphics]
+      system_pan_momentum = 0.25
+    )"),
+                                       effective, false);
+    Check(!parsed->control.enable_experimental && parsed->graphics.system_pan_momentum == 0.25f,
+          "legacy pan momentum remains readable without experimental mode");
+    Check(effective["graphics"]["system_pan_momentum"].value<double>() == 0.25,
+          "runtime vars retain the legacy pan momentum value");
+  }
+  for (const auto* text : {"", "[graphics]\nsystem_pan_speed=0.5", "[graphics]\ngalaxy_pan_speed=2.5",
+                           "[graphics]\nsystem_pan_speed=0.5\ngalaxy_pan_speed=2.5"}) {
+    toml::table effective;
+    const auto  input  = toml::parse(text);
+    const auto  parsed = Config::Parse(input, effective, false);
+    Check(parsed->graphics.system_pan_speed == (input["graphics"]["system_pan_speed"] ? 0.5f : 1.0f),
+          "System pan speed keeps its own default and saved value");
+    Check(parsed->graphics.galaxy_pan_speed == (input["graphics"]["galaxy_pan_speed"] ? 2.5f : 1.0f),
+          "Galaxy pan speed keeps its own default and saved value");
+  }
+  struct Case {
+    const char* text;
+    float       expected;
+  };
+  for (const auto& item : std::array{Case{"0", 0}, Case{"0.8", 0.8f}, Case{"0.99", 0.99f}, Case{"1", 0.99f},
+                                     Case{"1.5", 0.99f}, Case{"-0.1", 0}, Case{"nan", 0.8f}, Case{"inf", 0.8f},
+                                     Case{"-inf", 0.8f}, Case{"\"bad\"", 0.8f}, Case{"[]", 0.8f}}) {
+    toml::table effective;
+    const auto  parsed = Config::Parse(
+        toml::parse(std::string("[graphics]\nsystem_pan_momentum_falloff = ") + item.text), effective, false);
+    Check(parsed->graphics.system_pan_momentum_falloff == item.expected,
+          "pan glide saturates finite values below one and defaults unreadable or nonfinite values");
+    Check(effective["graphics"]["system_pan_momentum_falloff"].value<double>() == double(item.expected),
+          "runtime vars record the bounded pan glide actually used");
+  }
+  for (const auto* key : {"system_pan_speed", "galaxy_pan_speed"})
+    for (const auto& item : std::array{Case{"0.1", 0.1f}, Case{"0.5", 0.5f}, Case{"1", 1}, Case{"10", 10}, Case{"0", 1},
+                                       Case{"0.05", 1}, Case{"1e-40", 1}, Case{"-1", 1}, Case{"10.1", 1},
+                                       Case{"nan", 1}, Case{"inf", 1}, Case{"\"bad\"", 1}}) {
+      toml::table effective;
+      const auto  parsed =
+          Config::Parse(toml::parse(std::string("[graphics]\n") + key + " = " + item.text), effective, false);
+      const float value = std::string_view(key) == "system_pan_speed" ? parsed->graphics.system_pan_speed
+                                                                      : parsed->graphics.galaxy_pan_speed;
+      Check(value == item.expected, "pan speed accepts only finite values in [0.1, 10]");
+    }
+}
+
 void ParseDoesNotActivateSettings()
 {
   Load("[shortcuts]\nquit = \"F1\"");
@@ -2243,6 +2309,7 @@ int main()
   Timestamps();
   ToastText();
   ShipNames();
+  SearchText();
   Chords();
   KeyRanges();
   DefaultBindings();
@@ -2268,6 +2335,7 @@ int main()
   WindowPlacement();
   UpstreamSettings();
   RenamedSettings();
+  PanControls();
   ParseDoesNotActivateSettings();
   Matching();
   ChatStartupGate();

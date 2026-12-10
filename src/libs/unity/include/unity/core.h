@@ -71,6 +71,13 @@ struct UnityObject {
 inline bool Alive(Il2CppObject* object)
 { return object && UnityObject::Class::Call<"op_Implicit", bool>(object); }
 
+// Destroys `object` at the end of the frame, if it is still alive.
+inline void Destroy(Il2CppObject* object)
+{
+  if (Alive(object))
+    UnityObject::Class::Call<"Destroy", void(Il2CppObject*)>(object);
+}
+
 // The first loaded object of T. Scans every loaded object; keep it off per-frame paths.
 template <typename T> T* FindObject()
 {
@@ -119,6 +126,9 @@ struct GameObject : il2cpp::Object {
   { return Get<"transform", Transform*>(); }
   void SetActive(bool active)
   { Call<"SetActive">(active); }
+  bool activeSelf()
+  { return Get<"activeSelf", bool>(); }
+  // Active, and so are all its parents.
   bool activeInHierarchy()
   { return Get<"activeInHierarchy", bool>(); }
 
@@ -169,11 +179,6 @@ struct Transform : il2cpp::Object {
   { Set<"localScale">(value); }
   void SetLocalEulerAngles(Vector3 value)
   { Set<"localEulerAngles">(value); }
-  // A point from this transform's local space to world space, and back.
-  Vector3 TransformPoint(Vector3 point)
-  { return Call<"TransformPoint", Vector3>(point); }
-  Vector3 InverseTransformPoint(Vector3 point)
-  { return Call<"InverseTransformPoint", Vector3>(point); }
 
   Transform* GetChild(int32_t index)
   { return Call<"GetChild", Transform*>(index); }
@@ -184,12 +189,21 @@ struct Transform : il2cpp::Object {
     return std::views::iota(0, std::max(childCount(), 0))
            | std::views::transform([this](int32_t i) { return GetChild(i); });
   }
+  // A point from this transform's local space to world space, and back.
+  Vector3 TransformPoint(Vector3 position)
+  { return Call<"TransformPoint", Vector3(Vector3)>(position); }
+  Vector3 InverseTransformPoint(Vector3 position)
+  { return Call<"InverseTransformPoint", Vector3(Vector3)>(position); }
   void SetParent(Transform* parent, bool worldPositionStays)
   { Call<"SetParent">(parent, worldPositionStays); }
   void SetAsFirstSibling()
   { Call<"SetAsFirstSibling">(); }
   void SetAsLastSibling()
   { Call<"SetAsLastSibling">(); }
+  int32_t GetSiblingIndex()
+  { return Call<"GetSiblingIndex", int32_t>(); }
+  void SetSiblingIndex(int32_t index)
+  { Call<"SetSiblingIndex">(index); }
   // A descendant by slash-separated path below this one, e.g. "Hint/Background".
   Transform* Find(std::string_view path)
   { return Call<"Find", Transform*>(il2cpp::NewString(path)); }
@@ -241,6 +255,14 @@ struct RectTransform : Transform {
   { Set<"offsetMin">(value); }
   void SetOffsetMax(Vector2 value)
   { Set<"offsetMax">(value); }
+  Vector2 anchoredPosition()
+  { return Get<"anchoredPosition", Vector2>(); }
+  void SetAnchoredPosition(Vector2 value)
+  { Set<"anchoredPosition">(value); }
+  Vector2 pivot()
+  { return Get<"pivot", Vector2>(); }
+  Vector2 sizeDelta()
+  { return Get<"sizeDelta", Vector2>(); }
 
   // The box in local space: x and y its lower left corner.
   Rect rect()

@@ -51,6 +51,21 @@ namespace
   json Seconds(bool has, int64_t seconds)
   { return has ? json(seconds) : json(nullptr); }
 
+  // 1234 not 1234.0, and 14.364 not 14.36400032043457.
+  json ShortNumber(float value)
+  {
+    if (std::trunc(value) == value && std::abs(value) < 9.0e15f)
+      return static_cast<int64_t>(value);
+    char   buffer[32];
+    double widened = value;
+    if (const auto [end, ec] = std::to_chars(std::begin(buffer), std::end(buffer), value); ec == std::errc{}) {
+      // Float from_chars needs macOS 26 in Apple's libc++; the JSON parser reads the shortest form back instead.
+      if (auto parsed = json::parse(std::begin(buffer), end, nullptr, false); parsed.is_number())
+        return parsed;
+    }
+    return widened;
+  }
+
   json AwayAssignment(const pb::AwayAssignmentInstance& instance)
   {
     // Protobuf maps are unordered; both lists go out in key order.
@@ -284,6 +299,83 @@ namespace
     Read<pb::CompletedMissionsResponse>(input, Stream::kCompletedMissions, [](const auto& response, auto& records) {
       for (const auto id : response.completedmissions())
         records[id] = {{"mid", id}};
+    });
+  }
+  // Requirement types: 3 {v: mission id}; 2 {m: module type, v: level}; 7 {min, max}; 8 {f: faction id, v: amount};
+  // 0 and 1 {s: core stat, v}; 4 {h: hull type, v}; 5 {g: grade, v}; 6 {c: component, v}. An unset oneof is {t} only.
+  json Requirement(const pb::MissionRequirement& requirement)
+  {
+    json out{{"t", static_cast<int>(requirement.type())}};
+    switch (requirement.Params_case()) {
+      case pb::MissionRequirement::kAllOfficersCoreStatTotalParams: {
+        const auto& p = requirement.allofficerscorestattotalparams();
+        out.update({{"s", static_cast<int>(p.type())}, {"v", p.value()}});
+        break;
+      }
+      case pb::MissionRequirement::kAtLeastOneOfficerWithCoreStatParams: {
+        const auto& p = requirement.atleastoneofficerwithcorestatparams();
+        out.update({{"s", static_cast<int>(p.type())}, {"v", p.value()}});
+        break;
+      }
+      case pb::MissionRequirement::kStarbaseModuleLevelParams: {
+        const auto& p = requirement.starbasemodulelevelparams();
+        out.update({{"m", p.type()}, {"v", p.value()}});
+        break;
+      }
+      case pb::MissionRequirement::kPreviouslyCompletedMissionParams:
+        out["v"] = requirement.previouslycompletedmissionparams().value();
+        break;
+      case pb::MissionRequirement::kHullTypeParams: {
+        const auto& p = requirement.hulltypeparams();
+        out.update({{"h", static_cast<int>(p.type())}, {"v", p.value()}});
+        break;
+      }
+      case pb::MissionRequirement::kHullGradeParams: {
+        const auto& p = requirement.hullgradeparams();
+        out.update({{"g", p.grade()}, {"v", p.value()}});
+        break;
+      }
+      case pb::MissionRequirement::kComponentValueParams: {
+        const auto& p = requirement.componentvalueparams();
+        out.update({{"c", p.type()}, {"v", ShortNumber(p.value())}});
+        break;
+      }
+      case pb::MissionRequirement::kPlayerLevelRangeParams: {
+        const auto& p = requirement.playerlevelrangeparams();
+        out.update({{"min", p.minvalue()}, {"max", p.maxvalue()}});
+        break;
+      }
+      case pb::MissionRequirement::kFactionStandingParams: {
+        const auto& p = requirement.factionstandingparams();
+        out.update({{"f", p.id()}, {"v", p.amount()}});
+        break;
+      }
+      case pb::MissionRequirement::PARAMS_NOT_SET:
+        break;
+    }
+    return out;
+  }
+  // One record per spec, empty lists too, so a target can tell "needs nothing" from "unseen". Specs are static game
+  // data: the store sends a spec once, and again only when its list changes.
+  void AddRequirements(const google::protobuf::RepeatedPtrField<pb::Mission>& specs, RecordSet& records)
+  {
+    for (const auto& spec : specs) {
+      auto req = json::array();
+      for (const auto& requirement : spec.acceptancerequirements())
+        req.push_back(Requirement(requirement));
+      records[spec.id()] = {{"mid", spec.id()}, {"req", std::move(req)}};
+    }
+  }
+  void ProcessMissionSpecs(const Input& input)
+  {
+    Read<pb::MissionSpecsResponse>(input, Stream::kMissionRequirements, [](const auto& response, auto& records) {
+      AddRequirements(response.missionspecs(), records);
+    });
+  }
+  void ProcessNodeMissions(const Input& input)
+  {
+    Read<pb::NodeMissionsResponse>(input, Stream::kMissionRequirements, [](const auto& response, auto& records) {
+      AddRequirements(response.missionspecs(), records);
     });
   }
   void ProcessOfficers(const Input& input)
@@ -531,21 +623,6 @@ namespace
     }
   }
 
-  // 1234 not 1234.0, and 14.364 not 14.36400032043457.
-  json ShortNumber(float value)
-  {
-    if (std::trunc(value) == value && std::abs(value) < 9.0e15f)
-      return static_cast<int64_t>(value);
-    char   buffer[32];
-    double widened = value;
-    if (const auto [end, ec] = std::to_chars(std::begin(buffer), std::end(buffer), value); ec == std::errc{}) {
-      // Float from_chars needs macOS 26 in Apple's libc++; the JSON parser reads the shortest form back instead.
-      if (auto parsed = json::parse(std::begin(buffer), end, nullptr, false); parsed.is_number())
-        return parsed;
-    }
-    return widened;
-  }
-
   using StatMap = google::protobuf::Map<int32_t, float>;
 
   std::optional<float> Stat(const StatMap& stats, pb::ClientModifierType key)
@@ -653,6 +730,7 @@ namespace
       {EntityGroup::Kind::BattleResultHeaders, ProcessBattleHeaders, true},
       {EntityGroup::Kind::UserProfiles, CachePlayerNames, true},
       {EntityGroup::Kind::AllianceProfiles, CacheAllianceNames, true},
+      {EntityGroup::Kind::AllianceDetails, ProcessAllianceLeague},
       {EntityGroup::Kind::GlobalActiveBuffs, ProcessBuffs},
       {EntityGroup::Kind::AllianceGetGameProperties, ProcessAllianceGameProperties},
       {EntityGroup::Kind::StarbaseModules, ProcessStarbaseModules},
@@ -665,6 +743,8 @@ namespace
       {EntityGroup::Kind::Jobs, ProcessJobs},
       {EntityGroup::Kind::ActiveMissions, ProcessActiveMissions},
       {EntityGroup::Kind::CompletedMissions, ProcessCompletedMissions},
+      {EntityGroup::Kind::MissionSpecs, ProcessMissionSpecs},
+      {EntityGroup::Kind::NodeMissions, ProcessNodeMissions},
       {EntityGroup::Kind::Officers, ProcessOfficers},
       {EntityGroup::Kind::ResearchTreesState, ProcessResearch},
       {EntityGroup::Kind::Resources, ProcessResources},
@@ -701,6 +781,60 @@ namespace
           return &item;
     return nullptr;
   }
+
+  // The categories the store bundle stream carries, as the game names them.
+  constexpr std::array<std::string_view, 3> kBundleCategories{"refining_materials", "refining_ship_parts",
+                                                              "alliance_games"};
+
+  json BundleItems(const content::ContentItemList& list)
+  {
+    auto items = json::array();
+    for (const auto& item : list.items())
+      items.push_back({{"id", OfferId(item.id())}, {"kind", item.type()}, {"qty", item.quantity()}});
+    return items;
+  }
+
+  // Epoch seconds, or null when the game sends no time or 0.
+  json BundleTime(bool has, int64_t seconds)
+  { return has && seconds > 0 ? json(seconds) : json(nullptr); }
+
+  json StoreBundle(const content::Bundle& bundle)
+  {
+    auto cost = json::array();
+    for (const auto& entry : bundle.cost()) {
+      auto resources = json::array();
+      for (const auto& resource : entry.cost_())
+        resources.push_back({{"rid", OfferId(resource.id())}, {"amount", OfferAmount(resource)}});
+      cost.push_back({{"qty", entry.quantity()}, {"res", std::move(resources)}});
+    }
+    auto requirements = json::array();
+    for (const auto& resource : bundle.requirements())
+      requirements.push_back(
+          {{"type", resource.type()}, {"id", OfferId(resource.id())}, {"amount", OfferAmount(resource)}});
+    auto dynamic = json::array();
+    for (const auto& list : bundle.content().dynamic())
+      dynamic.push_back(BundleItems(list));
+    const auto& details = bundle.offerdetails();
+    const auto  from    = BundleTime(details.has_validfromtimestamp(), details.validfromtimestamp().seconds());
+    const auto  until   = BundleTime(details.has_validuntiltimestamp(), details.validuntiltimestamp().seconds());
+    return {{"bid", bundle.bundleid()},
+            {"sort", bundle.sortorder()},
+            {"cost", std::move(cost)},
+            {"req", std::move(requirements)},
+            {"dynamic", std::move(dynamic)},
+            {"static", BundleItems(bundle.content().static_())},
+            {"uses_left", details.validcount()},
+            {"same_left", details.sameremainingcount()},
+            {"valid_from", from},
+            {"valid_until", until},
+            {"cooldown", details.cooldownconfigured()}};
+  }
+  // The alliance the own profile record listed in this session, kept for ProcessAllianceLeague. Both processors run
+  // on the processing thread, in response order.
+  struct OwnAlliance {
+    uint64_t generation = 0;
+    int64_t  id         = 0;
+  } own_alliance;
 } // namespace
 
 // A realtime slot update: the same record as the protobuf EntitySlot, from the realtime channel's JSON. The cases
@@ -815,9 +949,142 @@ void ProcessStoreOffers(const Input& input)
   Publish(Stream::kStoreOffers, std::move(records), input.generation);
 }
 
-// UserProfiles responses also list other players; only the local player's record is read. The server record carries
-// level 0, so the in-memory Level captured with the response is used: it lags one own-record response after a
-// level-up.
+// Store bundles: one record per category in kBundleCategories, the whole snapshot of its bundles in bundle id order.
+// A response without a category says nothing about it, so its last record stays.
+void ProcessStoreBundles(const Input& input)
+{
+  const auto parsed = Parse<content::Bundles>(input, "store bundles");
+  if (!parsed)
+    return;
+
+  std::map<std::string_view, std::vector<const content::Bundle*>> found;
+  for (const auto& bundle : parsed->bundles_())
+    if (std::ranges::find(kBundleCategories, bundle.category()) != kBundleCategories.end())
+      found[bundle.category()].push_back(&bundle);
+
+  RecordSet records;
+  for (auto& [category, bundles] : found) {
+    std::ranges::stable_sort(bundles, {}, [](const content::Bundle* bundle) { return bundle->bundleid(); });
+    auto snapshot = json::array();
+    for (const auto* bundle : bundles)
+      snapshot.push_back(StoreBundle(*bundle));
+    records[std::string(category)] = {{"category", category}, {"bundles", std::move(snapshot)}};
+  }
+  if (!records.empty())
+    Publish(Stream::kStoreBundles, std::move(records), input.generation);
+}
+
+// A refining store purchase: the platform's result of an order, resolved against the last store bundle snapshot.
+// The order says which bundle it bought but not what it cost, so the paid price is the cost entry whose quantity is
+// the number of items granted. Anything that cannot be resolved exactly is not sent. The order id only keys the
+// record, so a repeated response is skipped for as long as the order is among the kRecentStoreOrders most recent kept;
+// an older one has been pruned and would be sent again. It is never part of the event or of a log line.
+// Adds the record to `records` when the order resolves; an order that does not is skipped on its own.
+void AddStoreOrder(const content::Order& order, uint64_t generation, RecordSet& records)
+{
+  const auto skip = [](std::string_view reason) { logging::Debug("process", "store order", "not sent: {}", reason); };
+  if (order.orderid().empty() || !order.has_created() || order.created().seconds() <= 0 || order.orderitems().empty())
+    return skip("the order is incomplete");
+  if (LoadRecord(Stream::kStoreOrders, order.orderid(), generation))
+    return;
+  const uint32_t bundle_id = order.orderitems(0).bundleid();
+  if (bundle_id == 0 || !std::ranges::all_of(order.orderitems(), [bundle_id](const content::OrderItem& item) {
+        return item.bundleid() == bundle_id;
+      }))
+    return skip("the items do not share one bundle");
+
+  json        bundle;
+  std::string category;
+  for (const auto name : kBundleCategories) {
+    const auto snapshot = LoadRecord(Stream::kStoreBundles, std::string(name), generation);
+    if (!snapshot)
+      continue;
+    const auto found = std::ranges::find_if(snapshot->at("bundles"), [bundle_id](const json& candidate) {
+      return candidate.at("bid").get<int64_t>() == bundle_id;
+    });
+    if (found != snapshot->at("bundles").end()) {
+      bundle   = *found;
+      category = std::string(name);
+      break;
+    }
+  }
+  if (category.empty())
+    return skip("no store snapshot lists the bundle");
+  if (category != "refining_materials" && category != "refining_ship_parts")
+    return skip("the bundle is not in a refining category");
+
+  const auto  count = static_cast<int64_t>(order.orderitems_size());
+  const json* tier  = nullptr;
+  size_t      index = 0;
+  size_t      match = 0;
+  size_t      at    = 0;
+  for (const auto& cost : bundle.at("cost")) {
+    if (cost.at("qty").get<int64_t>() == count) {
+      tier  = &cost;
+      index = at;
+      ++match;
+    }
+    ++at;
+  }
+  if (match != 1)
+    return skip(match ? "several prices match the item count" : "no price matches the item count");
+  if (tier->at("res").empty())
+    return skip("the matching price has no resources");
+
+  auto chests = json::array();
+  for (const auto& item : order.orderitems()) {
+    const auto& customized = item.content().customized();
+    chests.push_back(customized.empty() ? json::array() : BundleItems(customized.Get(0).contents()));
+  }
+  records[order.orderid()] = {{"bid", bundle_id}, {"at", order.created().seconds()}, {"category", category},
+                              {"tier", index},    {"paid", tier->at("res")},         {"chests", std::move(chests)}};
+}
+
+// One order, delivered alone as the platform's order result.
+void ProcessStoreOrder(const Input& input)
+{
+  const auto parsed = Parse<content::Order>(input, "store order");
+  if (!parsed)
+    return;
+  RecordSet records;
+  AddStoreOrder(*parsed, input.generation, records);
+  if (!records.empty())
+    Publish(Stream::kStoreOrders, std::move(records), input.generation);
+}
+
+// A list of orders, which the game delivers for a bulk purchase: every order goes through the same rules as a single
+// one, an order that fails them is skipped on its own, and the records of one response are published together.
+void ProcessStoreOrders(const Input& input)
+{
+  const auto parsed = Parse<content::Orders>(input, "store orders");
+  if (!parsed)
+    return;
+  RecordSet records;
+  for (const auto& order : parsed->orders_())
+    AddStoreOrder(order, input.generation, records);
+  if (!records.empty())
+    Publish(Stream::kStoreOrders, std::move(records), input.generation);
+}
+
+// AllianceDetails is an AllianceProfile. Only the league and level are kept: no id, name, tag, slogan or members.
+// The group may describe an alliance the player is looking at, so it counts only when it is the alliance the own
+// profile record lists; before that record has been read, nothing is sent. Nothing resets the record, so after
+// leaving an alliance the last league and level stay for the session.
+void ProcessAllianceLeague(const Input& input)
+{
+  const auto parsed = Parse<pb::AllianceProfile>(input, "alliance details");
+  if (!parsed)
+    return;
+  if (own_alliance.generation != input.generation || own_alliance.id == 0 || parsed->id() != own_alliance.id)
+    return;
+  RecordSet records;
+  records["alliance_league"] = {{"league", parsed->league()}, {"level", parsed->level()}};
+  Publish(Stream::kAlliance, std::move(records), input.generation);
+}
+
+// UserProfiles responses also list other players; only the local player's record is read. The level is the in-memory
+// Level captured with the response: it lags one own-record response after a level-up. (The record's own level is a
+// fixed32 field; it read 0 while it was declared as a varint.)
 void ProcessOwnProfile(const Input& input)
 {
   const auto response = Parse<pb::UserProfilesResponse>(input, "own profile");
@@ -828,6 +1095,7 @@ void ProcessOwnProfile(const Input& input)
       profiles, [&input](const pb::UserProfile& profile) { return profile.userid() == input.user_id; });
   if (own == profiles.end())
     return;
+  own_alliance = {input.generation, own->allianceid()};
   RecordSet records;
   records[input.user_id] = {{"uid", input.user_id},
                             {"level", input.level},

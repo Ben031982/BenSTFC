@@ -23,6 +23,7 @@
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 namespace il2cpp
 {
@@ -35,6 +36,15 @@ void SetErrorHandler(void (*handler)(std::string_view message));
 void Report(std::string_view message);
 // "Namespace.Outer/Inner", for diagnostics.
 std::string ClassName(Il2CppClass* klass);
+
+// --- Metadata scans ---
+
+// Every class of every loaded assembly, for diagnostics that look for classes by shape rather than by name. Walks
+// every image, so call it rarely and on a thread the runtime knows.
+std::vector<Il2CppClass*> AllClasses();
+// The value of a static, parameterless property on a class found at run time, after its class constructor has run.
+// Null when the class has no such getter, the getter returns a value type, or it throws (reported once).
+Il2CppObject* StaticProperty(Il2CppClass* klass, std::string_view name);
 
 // --- Bindings ---
 
@@ -225,7 +235,7 @@ namespace detail
 
   // Runs `method` through the runtime's invoker, which boxes value results. A managed exception is reported and
   // returns null.
-  Il2CppObject* InvokeBoxed(const MethodInfo* method, void* target, void** args);
+  Il2CppObject* InvokeBoxed(const MethodInfo* method, void* target, void** args, bool* succeeded = nullptr);
   void          ReportException(const MethodInfo* method, Il2CppException* exception);
 
   // An InvokeBoxed result as R: a reference is the object itself, a value is unboxed. R() for a null result.
@@ -458,6 +468,22 @@ struct Object : Il2CppObject {
     });
     detail::Invoke<void>(setter, &self, value);
   }
+  // Use the runtime's exception slot when the caller needs to know that a void setter completed.
+  template <Name N, typename Self, typename T> bool TrySet(this Self& self, T value)
+  {
+    auto* setter = detail::Lookup<Self>(self, [](Il2CppClass* klass) {
+      return detail::ResolveProperty(klass, N.View(), detail::SlotOf<T>(), true, false);
+    });
+    if (setter && (setter->flags & METHOD_ATTRIBUTE_VIRTUAL))
+      setter = il2cpp_object_get_virtual_method(&self, setter);
+    if (!setter || !setter->invoker_method)
+      return false;
+    void* args[]    = {detail::ToBoxedArgument(value)};
+    void* receiver  = il2cpp_class_is_valuetype(setter->klass) ? il2cpp_object_unbox(&self) : &self;
+    bool  succeeded = false;
+    detail::InvokeBoxed(setter, receiver, args, &succeeded);
+    return succeeded;
+  }
   template <Name N, typename T, typename Self> T Field(this Self& self)
   {
     auto* field = detail::Lookup<Self>(
@@ -609,7 +635,7 @@ template <typename T> struct List : Object {
   { Call<"RemoveAt">(index); }
   void Clear()
   { Call<"Clear">(); }
-  // A new list of the same class with `count` elements from `index`; GetRange(0, 0) gives an empty one.
+  // A new list of `count` items from `index`: List`1.GetRange, a shallow copy. GetRange(0, 0) gives an empty one.
   List* GetRange(int32_t index, int32_t count)
   { return Call<"GetRange", List*>(index, count); }
 
@@ -668,6 +694,8 @@ template <typename T> T At(List<T>* list, std::integral auto index)
 // Build a delegate of `delegate_class` bound to a static method. With `native`, invocations jump to
 // that C++ function instead of the method's generated code; it must match the method's native ABI.
 Il2CppObject* NewDelegate(Il2CppClass* delegate_class, Method target, Il2CppMethodPointer native = nullptr);
+// Bind an instance callback after checking its receiver and the closed delegate signature.
+Il2CppObject* NewClosedDelegate(Il2CppClass* delegate_class, Object* receiver, Method target);
 
 // Runs the method a delegate is bound to on its target directly, skipping the delegate's invoke stub. Single-cast
 // delegates only: it ignores invocation lists and native redirects, and calls the bound method without virtual

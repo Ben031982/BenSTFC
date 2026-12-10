@@ -75,6 +75,8 @@ extern const Feature kQueueAddressGuard;
 
 // alliance_store.cc
 extern const Feature kAllianceGamesStore;
+// Installs the hook on a store's regeneration that the store search shares, which then calls StoreSearchRegenerated.
+bool InstallStoreSearchRegenerate();
 
 // anomaly_timer.cc
 extern const Feature kAnomalyTimer;
@@ -156,6 +158,8 @@ bool SelectManagedDock(int32_t index);
 // fleet_actions.cc
 extern const Feature kQueueSwitch;
 extern const Feature kAbilityButtons;
+extern const Feature kOccupiedNodeInspection;
+extern const Feature kRepairSpeedups;
 // The pre-scan cargo hooks; installed with the hotkeys.
 void InstallFleetActions();
 // A target or object viewer card is open in space.
@@ -220,6 +224,10 @@ extern const Feature kDailyClaimFilter;
 
 // officers.cc
 extern const Feature kOfficerSort;
+extern const Feature kLowerDecks;
+
+// proto_schemas.cc
+extern const Feature kProtoSchemas;
 
 // screens.cc: shortcut helpers only, so no descriptor.
 // Presses a button a screen shortcut opened a screen for, once the screen is up. True when one was pressed.
@@ -228,11 +236,33 @@ bool PressAwaitedButton();
 bool ScreenShortcuts();
 void ResetScreenShortcuts();
 
+// search_boxes.cc
+extern const Feature kArtifactSearch;
+extern const Feature kExocompSearch;
+extern const Feature kStoreSearch;
+extern const Feature kCanBuildFilter;
+extern const Feature kTechSearch;
+// Filters a store's cards by the store search once it has regenerated them.
+struct ShopListScrollerViewController;
+void StoreSearchRegenerated(ShopListScrollerViewController* store);
+// Focuses a search box the mod added, when its screen is on screen. True
+// when it did.
+bool FocusModSearchBox();
+
+// settings.cc
+extern const Feature kModSettings;
+
 // shop.cc
 extern const Feature kGiftsAutoOpen;
 extern const Feature kShopLimits;
 extern const Feature kSkipRevealSequence;
 extern const Feature kArtifactExchange;
+// The primary action presses the speedup popup's one-click button. True when the key must not reach the game.
+bool SpeedupShortcuts();
+// A speedup popup with its one-click button is showing.
+bool SpeedupPopupShown();
+// Presses the speedup popup's one-click button, which spends the speedups the game picks. True when pressed.
+bool PressOneClickSpeedup();
 
 // job_notifications.cc
 extern const Feature kJobNotifications;

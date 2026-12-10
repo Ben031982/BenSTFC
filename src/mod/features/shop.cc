@@ -4,11 +4,13 @@
 
 #include "config.h"
 #include "features/features.h"
+#include "shortcuts.h"
 
 #include "game/inventory.h"
 
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
+#include <unity/tracker.h>
 
 #include <algorithm>
 #include <utility>
@@ -149,6 +151,19 @@ void InventoryUsePopupViewController_OnDidBindCanvasContext_Hook(auto original, 
     object->SetActive(false);
 }
 
+// --- Speedup popup ---
+
+// The one-click button of the speedup popup that is showing, or null. The game picks the speedups it spends, and
+// spends no more than the job needs to reach its free time.
+GenericButtonWidget* ShownOneClickSpeedup()
+{
+  auto* popup = unity::Newest<InventoryUsePopupViewController>();
+  if (!popup || !popup->isActiveAndEnabled())
+    return nullptr;
+  auto* widget = popup->oneClickSpeedupButton();
+  return widget && widget->isActiveAndEnabled() ? widget : nullptr;
+}
+
 bool InstallGiftsAutoOpen()
 {
   using Scroller = ShopListScrollerViewController::Class;
@@ -189,6 +204,30 @@ bool InstallArtifactExchange()
   return hooks.Commit();
 }
 } // namespace
+
+bool SpeedupPopupShown()
+{ return ShownOneClickSpeedup() != nullptr; }
+
+// Uses the same button as a normal click, including its confirmation flow.
+bool PressOneClickSpeedup()
+{
+  auto* widget   = ShownOneClickSpeedup();
+  auto* listener = widget ? widget->semaphoreButtonListener() : nullptr;
+  if (!widget || !widget->Interactable() || !listener || !listener->isActiveAndEnabled())
+    return false;
+  listener->Press();
+  return true;
+}
+
+// The primary action presses the speedup popup's one-click button.
+bool SpeedupShortcuts()
+{
+  if (!Shortcut::IsDown(Action::kActionPrimary) || !SpeedupPopupShown())
+    return false;
+  PressOneClickSpeedup();
+  // Consume the press even while unavailable, so it cannot command a fleet behind the popup.
+  return true;
+}
 
 const Feature kGiftsAutoOpen{"GiftsAutoOpen", &Config::Patches::giftsbulkclaimhooks, InstallGiftsAutoOpen};
 const Feature kShopLimits{"ShopLimits", &Config::Patches::miscpatches, InstallShopLimits};

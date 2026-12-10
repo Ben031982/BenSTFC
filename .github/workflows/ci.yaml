@@ -15,16 +15,22 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  ZIG_VERSION: "0.16.0"
+  ZIG_VERSION: "0.17.1"
 
 jobs:
   build-win:
     runs-on: windows-2025-vs2026
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: ${{ env.ZIG_VERSION }}
+          # Bumped to drop the broken cache saved by run 47230147688.
+          cache-key: v2
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
@@ -100,6 +106,60 @@ jobs:
         run: >-
           Copy-Item docs/configuration/example_community_patch_settings_de-x-ngo.toml
           zig-out/bin/community_patch_settings.toml
+      # Azure Artifact Signing signs every Build from a push to main or dev, which includes each merged PR, in the
+      # upstream repository once the owner configures the AZURE_CODESIGN_* variables. Pull request builds stay
+      # unsigned. Releases reuse the DLL from that push Build, and attest-win attests the signed file.
+      # Provenance is verified on the unsigned DLL first.
+      - name: Azure login
+        if: >-
+          github.event_name == 'push' &&
+          github.repository == 'STFC-Mod/mod' &&
+          github.ref_protected &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
+          vars.AZURE_CODESIGN_ACCOUNT != ''
+        uses: azure/login@v3
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows DLL with Artifact Signing
+        if: >-
+          github.event_name == 'push' &&
+          github.repository == 'STFC-Mod/mod' &&
+          github.ref_protected &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
+          vars.AZURE_CODESIGN_ACCOUNT != ''
+        uses: azure/trusted-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_CODESIGN_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_CODESIGN_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CODESIGN_PROFILE }}
+          files: ${{ github.workspace }}\zig-out\bin\version.dll
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify Authenticode signature
+        if: >-
+          github.event_name == 'push' &&
+          github.repository == 'STFC-Mod/mod' &&
+          github.ref_protected &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
+          vars.AZURE_CODESIGN_ACCOUNT != ''
+        shell: pwsh
+        run: |
+          $sig = Get-AuthenticodeSignature "zig-out/bin/version.dll"
+          if ($sig.Status -ne 'Valid') { throw "Authenticode verification failed: $($sig.Status) ($($sig.StatusMessage))" }
+          Write-Host "Signed by: $($sig.SignerCertificate.Subject)"
       - uses: actions/upload-artifact@v7.0.1
         with:
           name: stfc-community-mod
@@ -107,6 +167,12 @@ jobs:
             zig-out/bin/version.dll
             zig-out/bin/community_patch_settings.toml
           if-no-files-found: error
+      # setup-zig saves .zig-cache after every job, even a failed or cancelled one. A run cancelled while
+      # the cache was still restoring once saved a half-extracted cache that broke every later build-win.
+      - name: Keep a failed or cancelled run out of the Zig cache
+        if: failure() || cancelled()
+        shell: bash
+        run: rm -rf .zig-cache
 
   cross-win:
     # Enable this by configuring a hosted sysroot URL; no temporary URL is committed.
@@ -124,6 +190,10 @@ jobs:
           zig build fetch-toolchains
           zig build install build-tests -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug
           python3 scripts/verify-windows-binary.py
+      - name: Keep a failed or cancelled run out of the Zig cache
+        if: failure() || cancelled()
+        shell: bash
+        run: rm -rf .zig-cache
 
   # The native fixtures need no SDK, so they run on Linux too, where they are cheapest.
   test-linux:
@@ -135,9 +205,15 @@ jobs:
           version: ${{ env.ZIG_VERSION }}
       - name: Test
         run: zig build test-toolchains test-codegen test-il2cpp test-mod test-sync test-launcher test-spud
+      - name: Keep a failed or cancelled run out of the Zig cache
+        if: failure() || cancelled()
+        shell: bash
+        run: rm -rf .zig-cache
 
   build-mac:
     name: build-mac (${{ matrix.arch }})
+    # Forks that only need Windows artifacts can set SKIP_MACOS_BUILD.
+    if: vars.SKIP_MACOS_BUILD != 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -181,6 +257,10 @@ jobs:
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
+      - name: Keep a failed or cancelled run out of the Zig cache
+        if: failure() || cancelled()
+        shell: bash
+        run: rm -rf .zig-cache
 
   attest-win:
     name: attest-win

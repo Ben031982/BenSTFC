@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 struct ByteString : il2cpp::Object {
@@ -19,6 +20,21 @@ struct ByteString : il2cpp::Object {
   // The payload. This client's ByteString owns its whole array (Length is bytes.Length), so that is all of it.
   std::span<const uint8_t> Span()
   { return il2cpp::Items(bytes()); }
+};
+
+// Generated protobuf code decodes each schema it embeds with FromBase64String, which calls FromBase64CharPtr.
+using SystemConvert = il2cpp::Class<"mscorlib", "System", "Convert">;
+
+// One .proto file as the client's generated code registered it. Each generated `XxxReflection` class exposes its
+// file through a static `Descriptor` property.
+struct FileDescriptor : il2cpp::Object {
+  using Class = il2cpp::Class<"Google.Protobuf", "Google.Protobuf.Reflection", "FileDescriptor">;
+
+  // The encoded FileDescriptorProto the generated code was built from.
+  ByteString* serializedData()
+  { return Field<"SerializedData", ByteString*>(); }
+  std::string Name()
+  { return il2cpp::ToUtf8(Get<"Name", Il2CppString*>()); }
 };
 
 struct EntityGroup : il2cpp::Object {
@@ -394,6 +410,14 @@ struct IdRefs : il2cpp::Object {
   { return Field<"locaId_", int64_t>(); }
 };
 
+// HullSpec.Types.CrewSlot: one crew seat of a hull and the ship level that unlocks it, read on its runtime class.
+struct HullCrewSlot : il2cpp::Object {
+  int32_t Index()
+  { return Get<"Index", int32_t>(); }
+  int32_t UnlockLevel()
+  { return Get<"UnlockLevel", int32_t>(); }
+};
+
 struct HullSpec : il2cpp::Object {
   using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "HullSpec">;
 
@@ -406,6 +430,9 @@ struct HullSpec : il2cpp::Object {
   { return Get<"Type", HullType>(); }
   IdRefs* idRefs()
   { return Field<"idRefs_", IdRefs*>(); }
+  // A RepeatedField<CrewSlot>; List resolves Count/get_Item on it.
+  il2cpp::List<HullCrewSlot*>* CrewSlots()
+  { return Get<"CrewSlots", il2cpp::List<HullCrewSlot*>*>(); }
 };
 
 // IShipModel, read on each ship's runtime class.
@@ -423,11 +450,43 @@ struct FleetService : il2cpp::Object {
   { return Call<"GetShip", ShipModel*>(ship_id); }
 };
 
+// One tier of a forbidden or chaos tech, with the buffs a ship carries while the tech is fitted at that tier.
+struct ForbiddenTechTier : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "ForbiddenTechTier">;
+
+  // A RepeatedField<long>; List resolves Count/get_Item on it.
+  il2cpp::List<int64_t>* BuffEffectsIds()
+  { return Get<"BuffEffectsIds", il2cpp::List<int64_t>*>(); }
+};
+
+struct ForbiddenTechSpec : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "ForbiddenTechSpec">;
+
+  int64_t Id()
+  { return Get<"Id", int64_t>(); }
+  // The kind of ship slot the tech fits: EntitySlot::kForbiddenTechSlot or kChaosTechSlot.
+  int64_t RequiredSlotSpecId()
+  { return Get<"RequiredSlotSpecId", int64_t>(); }
+  il2cpp::List<ForbiddenTechTier*>* Tiers()
+  { return Get<"Tiers", il2cpp::List<ForbiddenTechTier*>*>(); }
+};
+
+// A standing buff on a fleet, from its officers, research, tech and the like.
+struct BuffData : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "BuffData">;
+
+  int64_t Id()
+  { return Get<"Id", int64_t>(); }
+};
+
 struct SpecService : il2cpp::Object {
   using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Services", "SpecService">;
 
   HullSpec* GetHull(int64_t hullId)
   { return Call<"GetHull", HullSpec*>(hullId); }
+  // An IList<ForbiddenTechSpec>, a RepeatedField at runtime.
+  il2cpp::List<ForbiddenTechSpec*>* GetForbiddenTechSpecs()
+  { return Call<"GetForbiddenTechSpecs", il2cpp::List<ForbiddenTechSpec*>*>(); }
 };
 
 struct UserProfile : il2cpp::Object {
@@ -579,6 +638,11 @@ struct ResourceSpec : il2cpp::Object {
   // Such as "Resource_FactionPoint_Federation".
   Il2CppString* resourceId()
   { return Field<"resourceId_", Il2CppString*>(); }
+  // The internal name, used where no translation is found.
+  Il2CppString* name()
+  { return Field<"name_", Il2CppString*>(); }
+  IdRefs* idRefs()
+  { return Field<"idRefs_", IdRefs*>(); }
 };
 
 struct ForbiddenTech : il2cpp::Object {
@@ -596,8 +660,35 @@ struct ForbiddenTechSlotParams : il2cpp::Object {
   { return Get<"OwnerId", int64_t>(); }
 };
 
+// What an exocomp is and does.
+struct ConsumableSpec : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "ConsumableSpec">;
+
+  // The spec's own name, in English.
+  std::string Name()
+  { return il2cpp::ToUtf8(Get<"Name", Il2CppString*>()); }
+};
+
 struct InventoryItem : il2cpp::Object {
   using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "InventoryItem">;
+
+  // Set for exocomps.
+  ::ConsumableSpec* ConsumableSpec()
+  { return Get<"ConsumableSpec", ::ConsumableSpec*>(); }
+  int64_t GetLocaId()
+  { return Call<"GetLocaId", int64_t>(); }
+
+  // InventoryItem.BlueprintState, for a hull's blueprints.
+  enum class BlueprintState : int32_t {
+    Undefined            = -1,
+    Locked               = 0,
+    UnlockedBlueprints   = 1,
+    UnlockedSchematics   = 2,
+    IncompleteBlueprints = 3,
+    IncompleteSchematics = 4,
+  };
+  BlueprintState BlueprintStatus()
+  { return Get<"BlueprintStatus", BlueprintState>(); }
 
   ResourceSpec* resourceSpec()
   { return Field<"_resourceSpec", ResourceSpec*>(); }

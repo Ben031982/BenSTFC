@@ -46,6 +46,13 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
         addFixture(ctx, build_tests, test_mod, "zoom-entry-tests", module);
     }
 
+    {
+        const module = ctx.createModule(true);
+        module.addIncludePath(b.path("src/mod"));
+        module.addCSourceFile(.{ .file = b.path("tests/occupied_node_cycle.cc"), .flags = flags });
+        addFixture(ctx, build_tests, test_mod, "occupied-node-cycle-tests", module);
+    }
+
     // IL2CPP bindings and GC handles against a fake runtime API defined in each test file.
     {
         const module = ctx.createModule(true);
@@ -71,6 +78,15 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
         addFixture(ctx, build_tests, test_il2cpp, "unity-tracker-tests", module);
     }
 
+    {
+        const test_settings_callbacks = b.step("test-settings-callbacks", "Run the native Mod Settings callback tests");
+        const module = ctx.createModule(true);
+        libs.il2cpp.includeInto(module);
+        module.addIncludePath(b.path("src/mod"));
+        module.addCSourceFile(.{ .file = b.path("tests/native_boolean_callback_test.cc"), .flags = flags });
+        addFixture(ctx, test_settings_callbacks, test_settings_callbacks, "settings-callback-tests", module);
+    }
+
     // Settings, shortcuts and reload. The fixture paths are defined on mod_logic.cc alone, so the shared settings
     // objects compile with identical flags and come from Clang's cache for the second fixture.
     {
@@ -92,6 +108,7 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
             .files = &.{
                 "src/mod/shortcuts.cc",
                 "src/mod/config.cc",
+                "src/mod/config_save.cc",
                 "src/mod/file.cc",
                 "src/mod/features/notification_audio.cc",
             },
@@ -118,6 +135,7 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
                 "tests/config_reload.cc",
                 "src/mod/shortcuts.cc",
                 "src/mod/config.cc",
+                "src/mod/config_save.cc",
                 "src/mod/features/notification_audio.cc",
             },
             .flags = mod_flags,

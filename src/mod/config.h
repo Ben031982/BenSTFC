@@ -27,31 +27,36 @@ struct SyncConfig {
   };
 
   std::string proxy;
-  bool        verify_ssl       = true;
-  bool        away_assignments = false;
-  bool        battlelogs       = false;
-  bool        buffs            = false;
-  bool        buildings        = false;
-  bool        fleets           = false;
-  bool        haven            = false;
-  bool        inventory        = false;
-  bool        jobs             = false;
-  bool        missions         = false;
-  bool        officers         = false;
-  bool        profile          = false;
-  bool        research         = false;
-  bool        resources        = false;
-  bool        ships            = false;
-  bool        slots            = false;
-  bool        store_offers     = false;
-  bool        tech             = false;
-  bool        traits           = false;
+  bool        verify_ssl           = true;
+  bool        alliance             = false;
+  bool        away_assignments     = false;
+  bool        battlelogs           = false;
+  bool        buffs                = false;
+  bool        buildings            = false;
+  bool        fleets               = false;
+  bool        haven                = false;
+  bool        inventory            = false;
+  bool        jobs                 = false;
+  bool        mission_requirements = false;
+  bool        missions             = false;
+  bool        officers             = false;
+  bool        profile              = false;
+  bool        research             = false;
+  bool        resources            = false;
+  bool        ships                = false;
+  bool        slots                = false;
+  bool        store_bundles        = false;
+  bool        store_offers         = false;
+  bool        store_orders         = false;
+  bool        tech                 = false;
+  bool        traits               = false;
 
   bool operator==(const SyncConfig&) const = default;
 };
 
 // Every category, as [sync] and [sync.targets.<name>] spell it.
 constexpr auto SyncOptions = std::to_array<SyncConfig::Option>({
+    {"alliance", &SyncConfig::alliance},
     {"away_assignments", &SyncConfig::away_assignments},
     {"battlelogs", &SyncConfig::battlelogs},
     {"buffs", &SyncConfig::buffs},
@@ -60,6 +65,7 @@ constexpr auto SyncOptions = std::to_array<SyncConfig::Option>({
     {"haven", &SyncConfig::haven},
     {"inventory", &SyncConfig::inventory},
     {"jobs", &SyncConfig::jobs},
+    {"mission_requirements", &SyncConfig::mission_requirements},
     {"missions", &SyncConfig::missions},
     {"officers", &SyncConfig::officers, "officer"},
     {"profile", &SyncConfig::profile},
@@ -67,7 +73,9 @@ constexpr auto SyncOptions = std::to_array<SyncConfig::Option>({
     {"resources", &SyncConfig::resources},
     {"ships", &SyncConfig::ships},
     {"slots", &SyncConfig::slots},
+    {"store_bundles", &SyncConfig::store_bundles},
     {"store_offers", &SyncConfig::store_offers},
+    {"store_orders", &SyncConfig::store_orders},
     {"tech", &SyncConfig::tech},
     {"traits", &SyncConfig::traits},
 });
@@ -175,6 +183,8 @@ public:
   // Re-reads the settings file and makes it current, rebinding shortcuts. A file that does not parse keeps the
   // current settings. [patches] decides which hooks are installed, so its changes wait for a restart. Game thread.
   static bool Reload();
+  static bool SetSaveSettings(bool enabled);
+  static bool SetMirrorSpaceTimer(bool enabled);
   // The frame tick's check: reloads once the settings file has changed and then stayed unchanged for a second.
   static void ReloadIfChanged();
   // Reloads at once after the mod itself wrote the settings file, which the frame tick's check then takes as
@@ -190,6 +200,7 @@ public:
     bool actionqueuerecoveryhooks   = true;
     bool alliancegamesstorehooks    = true;
     bool artifactexchangehooks      = true;
+    bool artifactsearchhooks        = true;
     bool audioeventhooks            = true;
     bool bufffixhooks               = true;
     bool cargoformathooks           = true;
@@ -197,6 +208,10 @@ public:
     bool chattitledisplayhooks      = true;
     bool dailyfactionbulkclaimhooks = true;
     bool doubleclickassignshiphooks = true;
+    bool exocompsearchhooks         = true;
+    bool storesearchhooks           = true;
+    bool canbuildfilterhooks        = true;
+    bool techsearchhooks            = true;
     bool forbiddentechconfirmhooks  = true;
     bool forbiddentechshipnamehooks = true;
     bool freeresizehooks            = true;
@@ -210,13 +225,16 @@ public:
     bool interiorzoomhooks          = true;
     bool loadingscreenhooks         = true;
     bool loadingtiphooks            = true;
+    bool lowerdeckshooks            = true;
     bool miscpatches                = true;
     bool missionhudtweakshooks      = true;
+    bool nativesettingshooks        = true;
     bool objecttracker              = true;
     bool officersorthooks           = true;
     bool panhooks                   = true;
     bool pinnedshipclicktoggle      = true;
     bool pinnedshiphooks            = true;
+    bool protoschemahooks           = true;
     bool queueaddressguardhooks     = true;
     bool revealconfirmhooks         = true;
     bool syncpatches                = true;
@@ -232,6 +250,7 @@ public:
   } patches;
 
   struct Control {
+    bool save_settings                   = false;
     bool primary_requires_visible_target = false;
     bool kirshara_fixes                  = true;
     bool queue_enabled                   = true;
@@ -241,6 +260,8 @@ public:
     bool macos_navigation_mouse          = false;
     // Milliseconds within which pressing a ship's number again flies the camera to it.
     int  select_timer        = 500;
+    // The repair shortcut also takes a repair's free speedup and spends speedups down to the free time.
+    bool repair_speedups     = true;
     bool enable_experimental = false;
   } control;
 
@@ -265,7 +286,9 @@ public:
     bool              remember_window     = true;
     bool              allow_cursor        = true;
     float             keyboard_zoom_speed = 350.0f;
-    // TODO(tashcan): read (with enable_experimental) but nothing applies it.
+    float             system_pan_speed    = 1.0f;
+    float             galaxy_pan_speed    = 1.0f;
+    // Retained compatibility key; use system_pan_speed for panning speed.
     float system_pan_momentum = 0.4f;
     // How much of the pan speed is kept each frame after a drag or key is released.
     float system_pan_momentum_falloff = 0.8f;
@@ -352,10 +375,23 @@ public:
     // On the ship management screen, select the managed ship's dock slot as well.
     bool dock_syncmanagement = true;
     bool focus_search        = true;
+    // Adds a search box and a Hide max checkbox to the Artifact Gallery, to filter its artifacts.
+    bool artifact_search = true;
+    // Adds a search box to the Exocomps screen that filters the owned exocomps by name.
+    bool exocomp_search = true;
+    // Adds a search box to the stores, such as the faction stores, that filters their offers by name.
+    bool store_search = true;
+    // Adds a "Can build" checkbox to ship construction that hides the hulls whose blueprints are not all there.
+    bool ship_can_build = true;
+    // Adds a search box to the Forbidden Tech and Chaos Tech screen that filters the techs by name.
+    bool tech_search = true;
     // Abbreviated cargo values use cargo_significant_decimals.
     bool format_cargo_values = true;
     // Restores the Below Deck Ability officer sort option.
     bool officer_sort              = true;
+    // Shows each ship's below decks seats under its bridge officers on the scan screen, battle reports and the ship
+    // screen, and each side's forbidden and chaos tech on battle reports.
+    bool lower_decks               = true;
     bool arrow_keys_to_select_ship = true;
     bool auto_confirm_ft_upgrade   = false;
     // Shows the equipped ship below the Forbidden Tech header, including ships without a dock.
@@ -451,6 +487,8 @@ public:
   struct Game {
     std::string settings_url;
     std::string assets_url_override;
+    // Writes the client's protobuf schemas to a file once, each time this turns on.
+    bool dump_proto_schemas = false;
   } game;
 
   // Settings from a parsed settings file; an empty table gives the defaults. `effective` receives every value
