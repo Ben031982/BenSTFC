@@ -1,16 +1,36 @@
-# NGO Community Mod – Release 1.0
+# NGO Community Mod – Release 1.1
 
-Der erste Release des NGO Community Mod für die Allianz **New Galaxy Order** (Server 139). Er baut auf dem
-[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; dessen Funktionen bleiben alle erhalten.
+Der NGO Community Mod für die Allianz **New Galaxy Order** (Server 139). Er baut auf dem
+[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; Release 1.1 übernimmt dessen neuen Stand.
 
 **Kein Bot – nur Komfort.** Der Mod zeigt mehr an und erinnert an Termine. Er spielt nicht selbst, klickt nichts von
 allein und schreibt nie von selbst in den Chat.
+
+## Neu in 1.1
+
+- **Unterdeck-Crew sichtbar:** im Schiffsbildschirm, beim Scannen und im Kampfbericht. Der Kampfbericht zeigt auch die
+  verbotene und die Chaos-Technologie beider Seiten.
+- **Suchfelder und Filter:** Suche für Läden, Artefakte, Exocomps sowie verbotene und Chaos-Technologie. Bei den
+  Artefakten blendet „Hide max“ die fertigen aus, im Schiffsbau zeigt „Can build“ nur Schiffe mit allen Blaupausen.
+- **Besetzte Minen:** `V` zeigt nacheinander Fracht und Stärke des fremden Schiffs und die Mine selbst.
+- **Systemzoom:** Dein gespeicherter Zoom gilt jetzt sofort beim Betreten eines Systems.
+- **Schwenken:** eigene Geschwindigkeiten für System und Galaxie (`system_pan_speed`, `galaxy_pan_speed`).
+- **Beschleunigen per Rechtsklick:** Im Beschleuniger-Fenster, auch bei Armadas, löst Rechtsklick oder die Leertaste
+  den Ein-Klick-Knopf aus.
+- **Reparieren mit Beschleunigern – standardmäßig aus:** Mit `repair_speedups = true` unter `[control]` verbraucht die
+  Reparatur-Taste auch Beschleuniger, bis der Rest gratis ist.
+- **Seite „Mod Settings“ in den Spieleinstellungen:** bisher nur für den Spiegelraum-Timer. Alles andere bleibt unter
+  `ALT-E`.
+
+**Update:** Spiel beenden, die `version.dll` ersetzen, fertig. Deine Einstellungen bleiben.
 
 ## Installation (Windows)
 
 1. `stfc-community-mod.zip` unten herunterladen.
 2. Das Spiel beenden.
-3. Die `version.dll` aus dem ZIP in den Spielordner kopieren, dorthin, wo die `prime.exe` liegt.
+3. Die `version.dll` aus dem ZIP in den Spielordner kopieren, dorthin, wo die `prime.exe` liegt – meist der
+   Unterordner `default\game`, z. B. `…\Star Trek Fleet Command\default\game`. **Nicht** in den Ordner des
+   Launchers (dort liegt die `launcher.exe`): Dort wirkt die Mod nicht.
 4. Spiel starten. Beim ersten Start legt der Mod die NGO-Einstellungen an; `ALT-E` öffnet das Einstellungs-Panel.
 
 Ausführlich, mit Bildern: **NGO-Mod-Spieler-Guide.pdf** (unten zum Download und im ZIP).
