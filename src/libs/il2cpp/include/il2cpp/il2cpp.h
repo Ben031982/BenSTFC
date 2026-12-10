@@ -235,7 +235,7 @@ namespace detail
 
   // Runs `method` through the runtime's invoker, which boxes value results. A managed exception is reported and
   // returns null.
-  Il2CppObject* InvokeBoxed(const MethodInfo* method, void* target, void** args);
+  Il2CppObject* InvokeBoxed(const MethodInfo* method, void* target, void** args, bool* succeeded = nullptr);
   void          ReportException(const MethodInfo* method, Il2CppException* exception);
 
   // An InvokeBoxed result as R: a reference is the object itself, a value is unboxed. R() for a null result.
@@ -468,6 +468,22 @@ struct Object : Il2CppObject {
     });
     detail::Invoke<void>(setter, &self, value);
   }
+  // Use the runtime's exception slot when the caller needs to know that a void setter completed.
+  template <Name N, typename Self, typename T> bool TrySet(this Self& self, T value)
+  {
+    auto* setter = detail::Lookup<Self>(self, [](Il2CppClass* klass) {
+      return detail::ResolveProperty(klass, N.View(), detail::SlotOf<T>(), true, false);
+    });
+    if (setter && (setter->flags & METHOD_ATTRIBUTE_VIRTUAL))
+      setter = il2cpp_object_get_virtual_method(&self, setter);
+    if (!setter || !setter->invoker_method)
+      return false;
+    void* args[]    = {detail::ToBoxedArgument(value)};
+    void* receiver  = il2cpp_class_is_valuetype(setter->klass) ? il2cpp_object_unbox(&self) : &self;
+    bool  succeeded = false;
+    detail::InvokeBoxed(setter, receiver, args, &succeeded);
+    return succeeded;
+  }
   template <Name N, typename T, typename Self> T Field(this Self& self)
   {
     auto* field = detail::Lookup<Self>(
@@ -678,6 +694,8 @@ template <typename T> T At(List<T>* list, std::integral auto index)
 // Build a delegate of `delegate_class` bound to a static method. With `native`, invocations jump to
 // that C++ function instead of the method's generated code; it must match the method's native ABI.
 Il2CppObject* NewDelegate(Il2CppClass* delegate_class, Method target, Il2CppMethodPointer native = nullptr);
+// Bind an instance callback after checking its receiver and the closed delegate signature.
+Il2CppObject* NewClosedDelegate(Il2CppClass* delegate_class, Object* receiver, Method target);
 
 // Runs the method a delegate is bound to on its target directly, skipping the delegate's invoke stub. Single-cast
 // delegates only: it ignores invocation lists and native redirects, and calls the bound method without virtual

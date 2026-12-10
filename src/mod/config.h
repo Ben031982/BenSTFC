@@ -28,6 +28,7 @@ struct SyncConfig {
 
   std::string proxy;
   bool        verify_ssl           = true;
+  bool        alliance             = false;
   bool        away_assignments     = false;
   bool        battlelogs           = false;
   bool        buffs                = false;
@@ -55,6 +56,7 @@ struct SyncConfig {
 
 // Every category, as [sync] and [sync.targets.<name>] spell it.
 constexpr auto SyncOptions = std::to_array<SyncConfig::Option>({
+    {"alliance", &SyncConfig::alliance},
     {"away_assignments", &SyncConfig::away_assignments},
     {"battlelogs", &SyncConfig::battlelogs},
     {"buffs", &SyncConfig::buffs},
@@ -179,6 +181,8 @@ public:
   // Re-reads the settings file and makes it current, rebinding shortcuts. A file that does not parse keeps the
   // current settings. [patches] decides which hooks are installed, so its changes wait for a restart. Game thread.
   static bool Reload();
+  static bool SetSaveSettings(bool enabled);
+  static bool SetMirrorSpaceTimer(bool enabled);
   // The frame tick's check: reloads once the settings file has changed and then stayed unchanged for a second.
   static void ReloadIfChanged();
   // Reloads at once after the mod itself wrote the settings file, which the frame tick's check then takes as
@@ -219,8 +223,10 @@ public:
     bool interiorzoomhooks          = true;
     bool loadingscreenhooks         = true;
     bool loadingtiphooks            = true;
+    bool lowerdeckshooks            = true;
     bool miscpatches                = true;
     bool missionhudtweakshooks      = true;
+    bool nativesettingshooks        = true;
     bool objecttracker              = true;
     bool officersorthooks           = true;
     bool panhooks                   = true;
@@ -242,6 +248,7 @@ public:
   } patches;
 
   struct Control {
+    bool save_settings                   = false;
     bool primary_requires_visible_target = false;
     bool kirshara_fixes                  = true;
     bool queue_enabled                   = true;
@@ -251,6 +258,8 @@ public:
     bool macos_navigation_mouse          = false;
     // Milliseconds within which pressing a ship's number again flies the camera to it.
     int  select_timer        = 500;
+    // The repair shortcut also takes a repair's free speedup and spends speedups down to the free time.
+    bool repair_speedups     = true;
     bool enable_experimental = false;
   } control;
 
@@ -378,6 +387,9 @@ public:
     bool format_cargo_values = true;
     // Restores the Below Deck Ability officer sort option.
     bool officer_sort              = true;
+    // Shows each ship's below decks seats under its bridge officers on the scan screen, battle reports and the ship
+    // screen, and each side's forbidden and chaos tech on battle reports.
+    bool lower_decks               = true;
     bool arrow_keys_to_select_ship = true;
     bool auto_confirm_ft_upgrade   = false;
     // Shows the equipped ship below the Forbidden Tech header, including ships without a dock.

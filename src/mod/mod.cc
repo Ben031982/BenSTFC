@@ -157,6 +157,7 @@ constexpr const Feature* kFeatures[] = {
     &kQueueSwitch,
     &kAbilityButtons,
     &kOccupiedNodeInspection,
+    &kRepairSpeedups,
     // fleet_labels.cc
     &kFleetLabels,
     // forbidden_tech_ship_name.cc
@@ -180,6 +181,7 @@ constexpr const Feature* kFeatures[] = {
     &kDailyClaimFilter,
     // officers.cc
     &kOfficerSort,
+    &kLowerDecks,
     // proto_schemas.cc
     &kProtoSchemas,
     // search_boxes.cc
@@ -188,6 +190,8 @@ constexpr const Feature* kFeatures[] = {
     &kStoreSearch,
     &kCanBuildFilter,
     &kTechSearch,
+    // settings.cc
+    &kModSettings,
     // shop.cc
     &kGiftsAutoOpen,
     &kShopLimits,
