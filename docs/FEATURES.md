@@ -81,6 +81,7 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 - Open alliance side chat once per login, once the station and chat have finished loading, and set side chat's
   starting width. Both are off by default.
 - Hide **Exchange All** in the artifact-shards popup while retaining single exchanges.
+- List avatars, frames, and player titles marked new first on the avatar selection screen. This is off by default.
 - Restore the native **Research** actions on Alliance Games Store items, and refresh the store's currencies and
   visible offers after it reloads them.
 
@@ -125,6 +126,7 @@ Each target has its own options and access token.
 | Store bundles | Sync store bundles for the refining and alliance tournament store categories: costs, requirements, contents, remaining purchases and validity times. Off unless a target sets `store_bundles`. |
 | Store orders | Sync the results of refining store purchases (`refining_materials` and `refining_ship_parts`), one record per order, including each order of a bulk purchase: the bundle, what was paid and what each chest granted. Up to 300 recent orders per session; orders not yet delivered when a new session starts are dropped. A request that got no answer is retried, so a record can arrive more than once. It carries no order id: a repeat is identical, and `bid` and `at` together recognise it. An order is only recorded when the store's bundles were received in the same session. Off unless a target sets `store_orders`. |
 | Alliance | Sync the player's own alliance league and level (two numbers; no alliance id, name or members). Off unless a target sets `alliance`. |
+| Territories | Territories your own alliance holds or is taking over: the systems they cover, tier, weekly takeover windows and the last takeover window the game reported. Nothing about other alliances, and no scores. A territory your alliance no longer holds is reported as lost, and so is every territory when you leave or change alliance (a profile that lists no alliance at login removes nothing). Read from the responses of the Territory Capture screens, so it fills in as the game sends them. Off unless a target sets `territories`. |
 | Profile | Your own level, XP, Power and Haven unlock. Other players' records are never sent. Off unless a target sets `profile`. |
 | Mission requirements | Acceptance requirements of the mission specs the client receives (login, active missions, and systems you enter). Off unless a target sets `mission_requirements`. |
 
