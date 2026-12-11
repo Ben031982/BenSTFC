@@ -272,6 +272,9 @@ primary_requires_visible_target = false
 # Zeitfenster für Doppeltippen in ms, um die Schiffe 1–8 auszuwählen/zu orten. Niedriger = schneller, höher = langsamer. Standardwert: 500
 select_timer = 500
 
+# Die Reparatur-Taste nimmt auch die Gratis-Beschleunigung und verbraucht deine Beschleuniger bis zur Gratis-Zeit
+repair_speedups = false
+
 # Subgroup: Tastenkürzel
 # ----------------------
 

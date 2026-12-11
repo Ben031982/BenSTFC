@@ -42,6 +42,8 @@ The code reads `system_pan_momentum`, but does not currently apply it.
 - Select ships 1 through 8. Configure the double-tap interval that locates a selected ship.
 - Use context-sensitive attack, warp, recall, repair, cancel, and cargo actions. The primary action also joins a wave
   defense from its course or viewer card.
+- With `[control] repair_speedups`, off by default in the NGO mod, the repair action also takes a repair's free speedup
+  and spends speedups down to the free time.
 - Clear text focus with Escape and control whether Escape opens the exit prompt, including an optional double press.
 
 Extended shortcuts add controls such as cargo toggles and zoom-preset saving.

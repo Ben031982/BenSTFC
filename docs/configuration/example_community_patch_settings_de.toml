@@ -134,7 +134,7 @@ use_scopely_hotkeys = false
 enable_experimental = false
 
 # The repair shortcut also claims free repair speedups and spends speedups down to the free time.
-repair_speedups = true
+repair_speedups = false
 
 # Save changes made in the in-game Mod settings to the configuration file. When disabled, those changes apply only for the current session.
 save_settings = false
