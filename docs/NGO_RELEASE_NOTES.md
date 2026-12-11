@@ -1,10 +1,15 @@
-# NGO Community Mod – Release 1.1
+# NGO Community Mod – Release 1.1.1
 
 Der NGO Community Mod für die Allianz **New Galaxy Order** (Server 139). Er baut auf dem
 [STFC Community Mod](https://github.com/STFC-Mod/mod) auf; Release 1.1 übernimmt dessen neuen Stand.
 
 **Kein Bot – nur Komfort.** Der Mod zeigt mehr an und erinnert an Termine. Er spielt nicht selbst, klickt nichts von
 allein und schreibt nie von selbst in den Chat.
+
+## Behoben in 1.1.1
+
+- **Unterdeck-Crew im Schiffsbildschirm:** Die Reihe flackert nicht mehr und verschwindet nicht mehr, während ein Schiff
+  repariert wird.
 
 ## Neu in 1.1
 
