@@ -13,6 +13,20 @@
 
 namespace unity
 {
+struct GridLayoutGroup : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "GridLayoutGroup">;
+
+  Vector2 cellSize()
+  { return Get<"cellSize", Vector2>(); }
+  void SetCellSize(Vector2 value)
+  { Set<"cellSize">(value); }
+  // Its columns, when the grid has a fixed number of them.
+  int32_t constraintCount()
+  { return Get<"constraintCount", int32_t>(); }
+  void SetConstraintCount(int32_t value)
+  { Set<"constraintCount">(value); }
+};
+
 struct LayoutElement : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "LayoutElement">;
 
@@ -40,6 +54,14 @@ struct CanvasScaler : Behaviour {
   { Set<"scaleFactor">(value); }
 };
 
+// UnityEngine.UI.Slider; handleRect is the knob the player drags, null on a slider without one.
+struct Slider : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Slider">;
+
+  RectTransform* handleRect()
+  { return Get<"handleRect", RectTransform*>(); }
+};
+
 // UnityEngine.UI.Image; color and raycastTarget come from Graphic.
 struct Image : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Image">;
@@ -65,6 +87,8 @@ struct Image : Behaviour {
   { Set<"preserveAspect">(value); }
   void SetPixelsPerUnitMultiplier(float value)
   { Set<"pixelsPerUnitMultiplier">(value); }
+  Color color()
+  { return Get<"color", Color>(); }
   void SetColor(Color value)
   { Set<"color">(value); }
   void SetRaycastTarget(bool value)
@@ -73,11 +97,37 @@ struct Image : Behaviour {
   { Call<"SetVerticesDirty">(); }
 };
 
+// UnityEngine.Events.UnityAction, a delegate without parameters.
+struct UnityAction : il2cpp::Object {
+  using Class = il2cpp::Class<"UnityEngine.CoreModule", "UnityEngine.Events", "UnityAction">;
+
+  // An action calling the instance method `target` on `receiver`; null when their types do not fit.
+  static UnityAction* New(il2cpp::Object* receiver, il2cpp::Method target)
+  { return static_cast<UnityAction*>(il2cpp::NewClosedDelegate(Class::Raw(), receiver, target)); }
+};
+
 struct Button : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Button">;
 
+  // Declared on Selectable.
+  void SetInteractable(bool value)
+  { Set<"interactable">(value); }
+  bool IsInteractable()
+  { return Call<"IsInteractable", bool>(); }
+  // Declared on Selectable: the graphic tinted on hover and press.
+  void SetTargetGraphic(Image* value)
+  { Set<"targetGraphic">(value); }
+  // Calls `action` on each click; the button keeps it alive.
+  bool AddListener(UnityAction* action)
+  {
+    auto* event = Get<"onClick", il2cpp::Object*>();
+    return event && event->TryCall<"AddListener", void(UnityAction*)>(action);
+  }
+
   void Press()
   { Call<"Press">(); }
+  bool TryPress()
+  { return static_cast<bool>(TryCall<"Press">()); }
 };
 
 // Any UI control a player can press: Button, Toggle and the game's own.
@@ -92,6 +142,12 @@ struct EventSystem : Behaviour {
   { return Get<"currentSelectedGameObject", GameObject*>(); }
   void SetSelectedGameObject(GameObject* object)
   { Call<"SetSelectedGameObject">(object); }
+
+  // Keyboard navigation: arrows move the selection, Enter presses it.
+  bool sendNavigationEvents()
+  { return Get<"sendNavigationEvents", bool>(); }
+  void SetSendNavigationEvents(bool value)
+  { Set<"sendNavigationEvents">(value); }
 
   static EventSystem* current()
   { return Class::Get<"current", EventSystem*>(); }
@@ -129,9 +185,15 @@ struct TMP_Text : Behaviour {
 
   // TMPro.TextAlignmentOptions, the ones in use.
   enum class Alignment : int32_t {
-    Left   = 0x201,
-    Center = 0x202,
-    Right  = 0x204,
+    TopLeft = 0x101,
+    Top     = 0x102,
+    Left    = 0x201,
+    Center  = 0x202,
+    Right   = 0x204,
+  };
+  // TMPro.FontStyles, the flags in use.
+  enum class Style : int32_t {
+    Underline = 4,
   };
   // TMPro.TextOverflowModes, the ones in use.
   enum class Overflow : int32_t {
@@ -148,12 +210,26 @@ struct TMP_Text : Behaviour {
   // The width the text needs on one line, in its own units.
   float preferredWidth()
   { return Get<"preferredWidth", float>(); }
+  // The size the text needs when wrapped at `width`, with room for `height`.
+  Vector2 GetPreferredValues(float width, float height)
+  { return Call<"GetPreferredValues", Vector2(float, float)>(width, height); }
+  // The box around the drawn characters, in local space; empty until the text is first drawn.
+  Bounds textBounds()
+  { return Get<"textBounds", Bounds>(); }
   void SetFontSize(float value)
   { Set<"fontSize">(value); }
+  Style fontStyle()
+  { return Get<"fontStyle", Style>(); }
+  void SetFontStyle(Style value)
+  { Set<"fontStyle">(value); }
   void SetAlignment(Alignment value)
   { Set<"alignment">(value); }
+  Color color()
+  { return Get<"color", Color>(); }
   void SetColor(Color value)
   { Set<"color">(value); }
+  bool raycastTarget()
+  { return Get<"raycastTarget", bool>(); }
   void SetRaycastTarget(bool value)
   { Set<"raycastTarget">(value); }
   void SetEnableWordWrapping(bool value)
@@ -201,6 +277,9 @@ struct TMP_InputField : Behaviour {
   { Set<"fontAsset">(value); }
   void SetPointSize(float value)
   { Set<"pointSize">(value); }
+  // Off shows typed tags as they are.
+  void SetRichText(bool value)
+  { Set<"richText">(value); }
   void SetCaretColor(Color value)
   {
     Set<"customCaretColor">(true);
@@ -246,12 +325,12 @@ class ImageAsset
 {
 public:
   // Decodes `data` unless the texture is still loaded. False when it cannot be decoded.
-  bool Load(const uint8_t* data, size_t size)
+  bool Load(const uint8_t* data, size_t size, bool mipmaps = false)
   {
     if (Texture())
       return true;
     sprite_.Reset();
-    texture_ = il2cpp::GcHandle::Strong(Texture2D::Decode(data, size));
+    texture_ = il2cpp::GcHandle::Strong(Texture2D::Decode(data, size, mipmaps));
     return Texture() != nullptr;
   }
 

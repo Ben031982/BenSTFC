@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+struct ButtonAndTextOptionWidget;
 struct ChatMessage;
 namespace territory_schedule
 {
@@ -137,6 +138,7 @@ std::optional<std::string> UpdateTip(bool rich);
 // chat_highlight.cc
 extern const Feature kChatHighlight;
 extern const Feature kChatTitles;
+extern const Feature kPrivateMessageAudio;
 // Opens chat, or focuses side chat's input. Never swallows the key.
 void OpenChatShortcut();
 // In chat, the channel shortcuts. True when the key was used.
@@ -162,7 +164,6 @@ bool SelectManagedDock(int32_t index);
 extern const Feature kQueueSwitch;
 extern const Feature kAbilityButtons;
 extern const Feature kOccupiedNodeInspection;
-extern const Feature kRepairSpeedups;
 // The pre-scan cargo hooks; installed with the hotkeys.
 void InstallFleetActions();
 // A target or object viewer card is open in space.
@@ -186,6 +187,9 @@ extern const Feature kFleetLabels;
 void FleetLabelsFollowDepth(NavigationZoom* zoom, NodeDepth depth);
 void FleetLabelsAfterZoom(NavigationZoom* zoom);
 
+// opc_indicators.cc
+extern const Feature kOpcIndicators;
+
 // forbidden_tech_ship_name.cc
 extern const Feature kForbiddenTechShipName;
 
@@ -198,6 +202,7 @@ extern const Feature kHavenHistory;
 
 // hotkeys.cc
 extern const Feature kHotkeys;
+extern const Feature kKeyboardConfirm;
 // Arms the tutorial-input override before the Settings section transition begins.
 void PrepareSettingsInput();
 // The shortcut dispatch for one frame, run by the frame tick. True when the game's own ScreenManager.Update must
@@ -253,7 +258,10 @@ void StoreSearchRegenerated(ShopListScrollerViewController* store);
 bool FocusModSearchBox();
 
 // settings.cc
+// Focuses the Mod Settings page's filter box, when it is on screen. True when it did.
+bool                 FocusModSettingsSearch();
 extern const Feature kModSettings;
+extern const Feature kShortcutsEntry;
 
 // shop.cc
 extern const Feature kGiftsAutoOpen;
@@ -262,8 +270,8 @@ extern const Feature kSkipRevealSequence;
 extern const Feature kArtifactExchange;
 // The primary action presses the speedup popup's one-click button. True when the key must not reach the game.
 bool SpeedupShortcuts();
-// A speedup popup with its one-click button is showing.
-bool SpeedupPopupShown();
+// The id of the job the shown speedup popup is for, when it has its one-click button.
+std::optional<int32_t> SpeedupPopupJob();
 // Presses the speedup popup's one-click button, which spends the speedups the game picks. True when pressed.
 bool PressOneClickSpeedup();
 
@@ -307,6 +315,13 @@ extern const Feature kToasts;
 // A Windows notification from the game thread, sent the way notify_banner_types sends banners.
 void ShowDesktopNotification(const char* title, const std::string& body);
 #endif
+
+// streamer.cc
+extern const Feature kStreamerMode;
+// Called around settings.cc's drawing of a General page row: before, to give back a label it masked; after, to mask
+// the player id.
+void StreamerReleaseSettingsValue(ButtonAndTextOptionWidget* widget);
+void StreamerMaskSettingsValue(ButtonAndTextOptionWidget* widget);
 
 // tracked_objects.cc
 extern const Feature kObjectTracker;

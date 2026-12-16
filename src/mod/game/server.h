@@ -4,6 +4,7 @@
 // server models and services the mod reads, such as battle results, hull specs, buffs and events.
 
 #include "app.h"
+#include "ui.h"
 
 #include <il2cpp/il2cpp.h>
 
@@ -11,6 +12,13 @@
 #include <span>
 #include <string>
 #include <vector>
+
+struct Job : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "Job">;
+
+  int32_t Id()
+  { return Get<"Id", int32_t>(); }
+};
 
 struct ByteString : il2cpp::Object {
   using Class = il2cpp::Class<"Google.Protobuf", "Google.Protobuf", "ByteString">;
@@ -510,6 +518,14 @@ struct UserProfileManager : MonoSingleton<UserProfileManager> {
   { return Call<"GetLocalUserProfile", UserProfile*>(); }
 };
 
+// Shows the local player's id; SetPlayerIdToText(enabled) fills its label.
+struct PlayerIdViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.UI", "PlayerIdViewController">;
+
+  TextLocalizer* textLocalizer()
+  { return Field<"_textLocalizer", TextLocalizer*>(); }
+};
+
 enum class BattleType : int32_t {
   Fleet                       = 0,
   Base                        = 1,
@@ -528,6 +544,8 @@ enum class BattleType : int32_t {
   PvpCuttingBeam              = 14,
   PveChainShot                = 15,
   PvpChainShot                = 16,
+  ArmadaOutpost               = 17,
+  DefensiveOutpost            = 18,
 };
 
 // One side of a battle as the journal sums it up: each ship's hull and its hull points at the end. Read on its runtime
