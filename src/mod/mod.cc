@@ -147,6 +147,8 @@ constexpr const Feature* kFeatures[] = {
     // confirmations.cc
     &kForbiddenTechConfirm,
     &kRevealConfirm,
+    // cosmetics.cc
+    &kNewCosmeticsFirst,
     // dock.cc
     &kPinnedShips,
     &kPinnedShipClick,
