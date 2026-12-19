@@ -5,6 +5,9 @@
 // It also writes community_patch_resource_probe.json: for every resource id in the store's offers, a few ids asked
 // about by name, and every id of the resource list the server sends at login (when it sends one), what the game's own
 // resource data says (internal name, German name, subtype, grade, rarity, what a token holds), and the OPS level.
+// And community_patch_names_probe.json: the card name of every offer whose type a store tab has shown, the texts the
+// store's group and bucket keys localize to, and the officer and planetary base building data the server sends at
+// login, with the German names the game's locale gives them.
 
 #include "features/features.h"
 #include "file.h"
@@ -21,9 +24,11 @@
 #include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <exception>
 #include <filesystem>
 #include <format>
@@ -32,6 +37,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -39,10 +45,12 @@
 namespace
 {
 namespace content = Digit::PrimePlatform::Content;
+namespace models  = Digit::PrimeServer::Models;
 using json        = nlohmann::ordered_json;
 
 constexpr std::string_view kStoreProbeFile         = "community_patch_store_probe.json";
 constexpr std::string_view kStoreProbeResourcesFile = "community_patch_resource_probe.json";
+constexpr std::string_view kStoreProbeNamesFile     = "community_patch_names_probe.json";
 // Ids asked about by name that no store offer may hold.
 constexpr std::array<int64_t, 6> kStoreProbeAskedIds{156323681, 970475396, 1970361654, 3175891366, 743985951,
                                                      4272690020};
@@ -53,8 +61,9 @@ constexpr size_t kStoreProbeLookupsPerFrame = 200;
 struct StoreProbeBlob {
   PlatformEntityGroup::Kind kind;
   std::vector<uint8_t>      bytes;
-  // A game server group with the resource specs; `kind` is then unused.
-  bool resource_specs = false;
+  // A game server group (resource, officer or planetary base specs); `kind` is then unused.
+  bool              server      = false;
+  EntityGroup::Kind server_kind = EntityGroup::Kind::ResourceSpecs;
 };
 std::mutex                  store_probe_mutex;
 std::vector<StoreProbeBlob> store_probe_pending;
@@ -73,6 +82,18 @@ std::set<int64_t> store_probe_looked_up;
 json              store_probe_resources       = json::object(); // id -> resource
 size_t            store_probe_spec_list_ids   = 0;              // ids in the server's resource list, if it sent one
 bool              store_probe_resources_dirty = false;
+
+// Names. Game thread only.
+// Bundle type (as the offers name it) -> the store's name text for that type, learned from the cards a tab shows.
+std::map<std::string, std::pair<std::string, std::string>> store_probe_name_contexts;
+json store_probe_all_names  = json::object(); // bundle id -> card name, for every offer of a learned type
+json store_probe_key_names  = json::object(); // store group or bucket key -> localized text
+json store_probe_officers   = json::object(); // officer id -> officer
+json store_probe_buildings  = json::object(); // planetary base building id -> building
+// Officers and buildings whose name is still to be looked up: {true for a building, id}.
+std::deque<std::pair<bool, int64_t>> store_probe_name_queue;
+std::string                          store_probe_buildings_form; // which message the building specs parsed as
+bool                                 store_probe_names_dirty = false;
 
 json StoreProbeItems(const content::ContentItemList& list)
 {
@@ -209,11 +230,99 @@ void StoreProbeWantBundle(const content::Bundle& bundle)
       StoreProbeWant(resource.id());
 }
 
+constexpr std::array<const char*, 6> kStoreProbeRarities{"base", "common", "uncommon", "rare", "epic", "legendary"};
+
+template <size_t N> json StoreProbeEnum(const std::array<const char*, N>& names, int32_t value)
+{ return value >= 0 && static_cast<size_t>(value) < N ? json(names[value]) : json(value); }
+
+void StoreProbeDecodeOfficers(const std::vector<uint8_t>& bytes)
+{
+  models::StaticSyncOfficerSpecsResponse specs;
+  if (!specs.ParseFromArray(bytes.data(), static_cast<int>(bytes.size()))) {
+    spdlog::warn("[StoreProbe] the officer specs do not parse ({} bytes)", bytes.size());
+    return;
+  }
+  for (const auto& [id, spec] : specs.officerspecs()) {
+    const auto key = std::to_string(id);
+    if (store_probe_officers.contains(key))
+      continue;
+    store_probe_officers[key] = {{"id", id},
+                                 {"spec_id", spec.id()},
+                                 {"loca_id", spec.idrefs().locaid()},
+                                 {"rarity", StoreProbeEnum(kStoreProbeRarities, static_cast<int32_t>(spec.rarity()))},
+                                 {"faction", static_cast<int32_t>(spec.faction())},
+                                 {"faction_id", spec.factionid()},
+                                 {"class", static_cast<int32_t>(spec.officerclasstype())},
+                                 {"officer_type", static_cast<int32_t>(spec.officertype())},
+                                 {"shards_to_unlock", spec.shardstounlock()},
+                                 {"name_de", nullptr},
+                                 {"name_source", nullptr}};
+    store_probe_name_queue.emplace_back(false, id);
+  }
+  store_probe_names_dirty = true;
+  spdlog::info("[StoreProbe] officer specs from the server: {} officers", specs.officerspecs_size());
+}
+
+// How many of `specs` look like real buildings: an id and a name.
+int StoreProbePlausibleBuildings(const models::PlanetaryStaticSpecs& specs)
+{
+  int count = 0;
+  for (const auto& spec : specs.planetarybasespecs())
+    count += spec.id() > 0 && !spec.buildingname().empty();
+  return count;
+}
+
+// The group may hold the planetary specs bare or wrapped in their sync response; whichever parses into more
+// plausible buildings is taken, and the file says which.
+void StoreProbeDecodeBuildings(const std::vector<uint8_t>& bytes)
+{
+  models::StaticSyncPlanetarySpecsResponse wrapped;
+  models::PlanetaryStaticSpecs             bare;
+  const int  size        = static_cast<int>(bytes.size());
+  const int  as_wrapped  = wrapped.ParseFromArray(bytes.data(), size)
+                               ? StoreProbePlausibleBuildings(wrapped.planetarystaticspecs())
+                               : -1;
+  const int  as_bare     = bare.ParseFromArray(bytes.data(), size) ? StoreProbePlausibleBuildings(bare) : -1;
+  const bool use_wrapped = as_wrapped >= as_bare;
+  spdlog::info("[StoreProbe] planetary specs ({} bytes): {} buildings wrapped, {} bare", bytes.size(), as_wrapped,
+               as_bare);
+  if (std::max(as_wrapped, as_bare) <= 0)
+    return;
+  store_probe_buildings_form = use_wrapped ? "StaticSyncPlanetarySpecsResponse" : "PlanetaryStaticSpecs";
+  const auto& specs          = use_wrapped ? wrapped.planetarystaticspecs() : bare;
+  for (const auto& spec : specs.planetarybasespecs()) {
+    const auto key = std::to_string(spec.id());
+    if (spec.id() <= 0 || store_probe_buildings.contains(key))
+      continue;
+    store_probe_buildings[key] = {{"id", spec.id()},
+                                  {"building_name", spec.buildingname()},
+                                  {"ref", spec.ref()},
+                                  {"loca_id", spec.idrefs().locaid()},
+                                  {"art_file", spec.idrefs().artfilereference()},
+                                  {"building_type", spec.buildingtype()},
+                                  {"category", spec.category()},
+                                  {"rarity", spec.rarity()},
+                                  {"has_pieces", spec.haspieces()},
+                                  {"name_de", nullptr},
+                                  {"name_source", nullptr}};
+    store_probe_name_queue.emplace_back(true, spec.id());
+  }
+  store_probe_names_dirty = true;
+}
+
 void StoreProbeDecode(const StoreProbeBlob& blob)
 {
   ++store_probe_responses;
-  if (blob.resource_specs) {
-    Digit::PrimeServer::Models::StaticSyncResourceSpecsResponse specs;
+  if (blob.server && blob.server_kind == EntityGroup::Kind::OfficerSpecs) {
+    StoreProbeDecodeOfficers(blob.bytes);
+    return;
+  }
+  if (blob.server && blob.server_kind == EntityGroup::Kind::PlanetaryStaticSpecs) {
+    StoreProbeDecodeBuildings(blob.bytes);
+    return;
+  }
+  if (blob.server) {
+    models::StaticSyncResourceSpecsResponse specs;
     if (!specs.ParseFromArray(blob.bytes.data(), static_cast<int>(blob.bytes.size()))) {
       spdlog::warn("[StoreProbe] the resource list does not parse ({} bytes)", blob.bytes.size());
       return;
@@ -258,14 +367,117 @@ void StoreProbeDecode(const StoreProbeBlob& blob)
 }
 
 // The store's card name for a bundle: the name text for its type, with the bundle id as the parameter.
+// The text for the bundle's type is remembered for the offers' type name, so that every offer of that type can be
+// named, its tab open or not.
 std::string StoreProbeCardName(Bundle* bundle)
 {
   auto* settings = BundleDataLocaleSettings::SharedSettings();
   auto* context  = settings ? settings->GetNameContext(bundle->BundleType()) : nullptr;
   if (!context)
     return {};
-  auto* id = il2cpp::NewString(std::to_string(bundle->BundleId()));
+  const auto key = std::to_string(bundle->BundleId());
+  const auto found = store_probe_bundles.find(key);
+  const auto type  = found != store_probe_bundles.end() ? found->value("type", std::string()) : std::string();
+  if (!type.empty() && !store_probe_name_contexts.contains(type)) {
+    store_probe_name_contexts[type] = {context->Identifier(), context->Category()};
+    spdlog::info("[StoreProbe] name text for {} offers: {}/{}", type, context->Category(), context->Identifier());
+  }
+  auto* id = il2cpp::NewString(key);
   return LocaleUtilities::Localize(context->Identifier(), context->Category(), reinterpret_cast<Il2CppObject*>(id));
+}
+
+// The first identifier and category the game's locale has a text for, as {text, "category/identifier"}; empty when
+// none has one. An unknown identifier localizes to itself.
+std::pair<std::string, std::string> StoreProbeLocalize(const std::vector<std::string>& identifiers,
+                                                      const std::vector<std::string>& categories)
+{
+  for (const auto& identifier : identifiers) {
+    if (identifier.empty())
+      continue;
+    for (const auto& category : categories) {
+      auto* context = LocaleTextContext::New(identifier, category);
+      auto  text    = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
+      if (!text.empty() && text != identifier)
+        return {std::move(text), category + "/" + identifier};
+    }
+  }
+  return {};
+}
+
+// Categories to try for the store's group and bucket keys: the store's own name text categories first.
+std::vector<std::string> StoreProbeStoreCategories()
+{
+  std::vector<std::string> categories;
+  for (const auto& [type, context] : store_probe_name_contexts)
+    if (std::find(categories.begin(), categories.end(), context.second) == categories.end())
+      categories.push_back(context.second);
+  for (const char* category : {"store", "shop", "bundles", "bundle", "offers", "store_groups"})
+    if (std::find(categories.begin(), categories.end(), category) == categories.end())
+      categories.emplace_back(category);
+  return categories;
+}
+
+// Names a bounded number of offers, store keys, officers and buildings not named yet.
+void StoreProbeName()
+{
+  size_t budget = kStoreProbeLookupsPerFrame;
+  for (const auto& [key, bundle] : store_probe_bundles.items()) {
+    if (budget == 0)
+      return;
+    if (store_probe_all_names.contains(key))
+      continue;
+    const auto found = store_probe_name_contexts.find(bundle.value("type", std::string()));
+    if (found == store_probe_name_contexts.end())
+      continue;
+    --budget;
+    store_probe_all_names[key] = LocaleUtilities::Localize(found->second.first, found->second.second,
+                                                           reinterpret_cast<Il2CppObject*>(il2cpp::NewString(key)));
+    store_probe_names_dirty    = true;
+  }
+
+  std::vector<std::string> keys;
+  for (const auto& [id, group] : store_probe_groups.items())
+    keys.push_back(group.value("trans_id", std::string()));
+  for (const auto& [id, bundle] : store_probe_bundles.items())
+    keys.push_back(bundle["metadata"]["bucket"].value("trans_id", std::string()));
+  // Store keys are tried again once a tab has taught the store's own categories.
+  const auto categories = StoreProbeStoreCategories();
+  const auto tried      = std::to_string(categories.size());
+  for (const auto& key : keys) {
+    if (key.empty() || budget == 0)
+      continue;
+    if (auto found = store_probe_key_names.find(key);
+        found != store_probe_key_names.end() && (!(*found)["text"].is_null() || (*found)["tried"] == tried))
+      continue;
+    budget -= std::min<size_t>(budget, categories.size());
+    auto [text, source]        = StoreProbeLocalize({key}, categories);
+    store_probe_key_names[key] = {{"text", text.empty() ? json(nullptr) : json(text)},
+                                  {"source", source.empty() ? json(nullptr) : json(source)},
+                                  {"tried", tried}};
+    store_probe_names_dirty    = true;
+  }
+
+  for (; budget > 0 && !store_probe_name_queue.empty(); --budget) {
+    const auto [building, id] = store_probe_name_queue.front();
+    store_probe_name_queue.pop_front();
+    auto&      entry = (building ? store_probe_buildings : store_probe_officers)[std::to_string(id)];
+    const auto loca  = std::to_string(entry.value("loca_id", int64_t{0}));
+    std::pair<std::string, std::string> found;
+    if (building)
+      found = StoreProbeLocalize({entry.value("building_name", std::string()), entry.value("ref", std::string()),
+                                  "building_name_" + loca, "planetary_base_building_name_" + loca,
+                                  "planetary_building_name_" + loca},
+                                 {"planetary_base", "planetary", "planetarybase", "haven", "buildings"});
+    else
+      found = StoreProbeLocalize({"officer_name_" + loca, "officer_short_name_" + loca, "officer_name_" +
+                                  std::to_string(id)},
+                                 {"officers", "officer", "officer_names"});
+    if (!found.first.empty()) {
+      entry["name_de"]     = found.first;
+      entry["name_source"] = found.second;
+    }
+    store_probe_names_dirty = true;
+  }
 }
 
 // The player's OPS level; 0 while the profile is not there.
@@ -292,11 +504,6 @@ constexpr std::array<const char*, 18> kStoreProbeSubtypes{
     "none",  "soft",     "hard",        "raw_material",     "refined_material",  "token",
     "intel", "faction_point", "speedup_token", "resource_batch", "daily", "material",
     "peace_shield_token", "peace_shield", "scrapped_material", "territory_capture", "cosmetics_shard", "rating"};
-constexpr std::array<const char*, 6> kStoreProbeRarities{"base", "common", "uncommon", "rare", "epic", "legendary"};
-
-template <size_t N> json StoreProbeEnum(const std::array<const char*, N>& names, int32_t value)
-{ return value >= 0 && static_cast<size_t>(value) < N ? json(names[value]) : json(value); }
-
 // What the game's resource data says about `id`; null when the game has no such resource.
 json StoreProbeResource(SpecService* specs, int64_t id)
 {
@@ -400,6 +607,23 @@ void StoreProbeWriteResources()
                        {"resources", store_probe_resources}});
 }
 
+void StoreProbeWriteNames()
+{
+  auto contexts = json::object();
+  for (const auto& [type, context] : store_probe_name_contexts)
+    contexts[type] = {{"category", context.second}, {"identifier", context.first}};
+  StoreProbeWriteFile(kStoreProbeNamesFile,
+                      {{"note", "Names read test: card names, store key texts, officers and planetary buildings."},
+                       {"written", static_cast<int64_t>(std::time(nullptr))},
+                       {"ops_level", StoreProbeOpsLevel()},
+                       {"card_name_texts", std::move(contexts)},
+                       {"card_names", store_probe_all_names},
+                       {"store_key_names", store_probe_key_names},
+                       {"officers", store_probe_officers},
+                       {"buildings_form", store_probe_buildings_form},
+                       {"buildings", store_probe_buildings}});
+}
+
 void StoreProbeWrite()
 {
   json file = {{"note", "Store read test: what the game received for the store tabs opened in this session."},
@@ -418,12 +642,16 @@ void StoreProbe_ProcessResultInternal_Hook(auto original, void* _this, void* par
 {
   if (service_response && service_response->Is<ServiceResponse>())
     for (auto* group : il2cpp::Items(service_response->EntityGroups())) {
-      auto* bytes = group && group->Type() == EntityGroup::Kind::ResourceSpecs ? group->Group() : nullptr;
+      const auto kind = group ? group->Type() : EntityGroup::Kind::ResourceSpecs;
+      if (!group || (kind != EntityGroup::Kind::ResourceSpecs && kind != EntityGroup::Kind::OfficerSpecs &&
+                     kind != EntityGroup::Kind::PlanetaryStaticSpecs))
+        continue;
+      auto* bytes = group->Group();
       if (!bytes)
         continue;
       const auto       span = bytes->Span();
       std::scoped_lock lock(store_probe_mutex);
-      store_probe_pending.push_back({PlatformEntityGroup::Kind::Json, {span.begin(), span.end()}, true});
+      store_probe_pending.push_back({PlatformEntityGroup::Kind::Json, {span.begin(), span.end()}, true, kind});
     }
   if (service_response && !service_response->Is<ServiceResponse>())
     if (auto* platform = service_response->As<PlatformServiceResponse>())
@@ -479,6 +707,9 @@ void StoreProbeFrame()
     StoreProbeDecode(blob);
   if (std::exchange(store_probe_dirty, false))
     StoreProbeWrite();
+  StoreProbeName();
+  if (std::exchange(store_probe_names_dirty, false))
+    StoreProbeWriteNames();
   StoreProbeLookUp();
   // Written once every wanted id is looked up, and again when more come in.
   if (store_probe_resources_dirty && store_probe_looked_up.size() >= store_probe_wanted.size()) {

@@ -48,6 +48,8 @@ Digit.PrimeServer.Models.ResourcesResponse
 Digit.PrimeServer.Models.ServiceResponse
 Digit.PrimeServer.Models.StarbaseModulesResponse
 # Read by the store read test (store_probe.cc), branch lesetest-shop only.
+Digit.PrimeServer.Models.StaticSyncOfficerSpecsResponse
+Digit.PrimeServer.Models.StaticSyncPlanetarySpecsResponse
 Digit.PrimeServer.Models.StaticSyncResourceSpecsResponse
 Digit.PrimeServer.Models.TerritoriesStaticDataResponse
 Digit.PrimeServer.Models.TerritoryTakeoverResponse
