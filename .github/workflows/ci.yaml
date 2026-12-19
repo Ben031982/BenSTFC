@@ -2,7 +2,8 @@ name: Build
 
 on:
   push:
-    branches: [main, dev, spielwiese]
+    # lesetest-shop: one-time store read test build, never merged.
+    branches: [main, dev, spielwiese, lesetest-shop]
   pull_request:
     branches: [main, dev]
 

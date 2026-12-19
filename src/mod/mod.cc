@@ -218,6 +218,8 @@ constexpr const Feature* kFeatures[] = {
     &kDailyProbe,
     // session_probe.cc (temporary read test)
     &kSessionProbe,
+    // store_probe.cc (temporary store read test, branch lesetest-shop only)
+    &kStoreProbe,
     // refinery_all.cc
     &kRefineryAll,
     // officer_tabs.cc

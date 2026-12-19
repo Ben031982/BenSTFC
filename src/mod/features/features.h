@@ -303,6 +303,9 @@ extern const Feature kDailyProbe;
 // session_probe.cc (temporary read test)
 extern const Feature kSessionProbe;
 
+// store_probe.cc (temporary store read test, branch lesetest-shop only)
+extern const Feature kStoreProbe;
+
 // refinery_all.cc
 extern const Feature kRefineryAll;
 
