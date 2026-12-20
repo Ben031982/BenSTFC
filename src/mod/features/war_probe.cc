@@ -12,12 +12,25 @@
 //     data type and text parameters;
 //   - in the galaxy and system views, a few snapshots of the visible texts: text, object path, world and screen
 //     position, to find where the system names sit and how they move with the zoom.
+// Round 2 (20.12.):
+//   - station scans read through the game's own message: owner with name, level and alliance tag, the peace shield
+//     from and until (local time) with the time left, shield and hull points, platforms, drydocks, and every resource
+//     the scan shows as loot (resource id and amount; the scan already leaves out what is protected);
+//   - battle reports read through the game's own message: time, type, who attacked whom with name and alliance tag,
+//     who won, the system, the resources dropped and transferred, both sides' cargo before and after, the chests;
+//   - player and alliance profiles kept by id for those lookups; a profile that arrives after the scan or report
+//     that needed it is logged then;
+//   - the view texts again, now on every camera change (zoom or move, at most every 4 s, up to 25 per view): the
+//     cameras first, then per kind of text object at most 2 examples, with enabled, alpha, its root canvas, render
+//     mode and camera, and the screen position from that camera; plus how many of each kind. Unity UI texts and
+//     3D TextMeshes are counted too, in case the system names are no TextMeshPro.
 
 #include "features/features.h"
 #include "game/app.h"
 #include "game/server.h"
 #include "game/ui.h"
 
+#include <Digit.PrimeServer.Models.pb.h>
 #include <il2cpp/hook.h>
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
@@ -26,23 +39,30 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <format>
 #include <map>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace
 {
+namespace war_pb    = Digit::PrimeServer::Models;
 using WarProbeClock = std::chrono::steady_clock;
 
-constexpr auto   kWarProbeCountPeriod = std::chrono::minutes(10);
-constexpr auto   kWarProbeTextPeriod  = std::chrono::seconds(20);
-constexpr int    kWarProbeTextShots   = 8;
-constexpr size_t kWarProbeTextsPerShot = 60;
+constexpr auto   kWarProbeCountPeriod  = std::chrono::minutes(10);
+constexpr auto   kWarProbeTextPeriod   = std::chrono::seconds(4);
+constexpr auto   kWarProbeCameraCheck  = std::chrono::seconds(1);
+constexpr int    kWarProbeTextShots    = 25;
+constexpr size_t kWarProbeTextsPerShot = 90;
+constexpr int    kWarProbeTextsPerKind = 2;
+constexpr float  kWarProbeCameraChange = 0.03F;
 constexpr int    kWarProbeToasts       = 60;
 constexpr int    kWarProbeDepth        = 8;
 
@@ -54,10 +74,10 @@ struct WarProbeKind {
   const char* name;
 };
 constexpr WarProbeKind kWarProbeKinds[] = {
-    {0, 10, 3000, "UserProfiles"},
-    {57, 5, 6000, "StarbaseDetailedScan"},
+    {0, 2, 3000, "UserProfiles"},
+    {57, 2, 6000, "StarbaseDetailedScan"},
     {63, 5, 6000, "AllianceMembersStarbasesLocations"},
-    {71, 10, 3000, "AllianceProfiles"},
+    {71, 2, 3000, "AllianceProfiles"},
     {89, 6, 2000, "SetAllianceDiplomacy"},
     {96, 1, 20000, "TerritoryStaticData"},
     {97, 4, 12000, "TerritoryAllOwners"},
@@ -66,24 +86,36 @@ constexpr WarProbeKind kWarProbeKinds[] = {
     {100, 6, 3000, "TerritoryTakeover"},
     {204, 4, 6000, "VisitedSystems"},
     {219, 6, 6000, "BattleResultHeaders"},
-    {221, 12, 8000, "BattleReport"},
-    {225, 6, 4000, "AllianceDetails"},
-    {228, 6, 4000, "AllianceDiplomacy"},
-    {241, 20, 6000, "Starbase"},
-    {242, 20, 14000, "NodeSystem"},
-    {244, 20, 14000, "PlayerContainer"},
-    {246, 20, 8000, "AllianceContainer"},
-    {248, 12, 8000, "DeployedFleets"},
+    {221, 3, 8000, "BattleReport"},
+    {225, 2, 4000, "AllianceDetails"},
+    {228, 3, 4000, "AllianceDiplomacy"},
+    {241, 5, 6000, "Starbase"},
+    {242, 6, 14000, "NodeSystem"},
+    {244, 6, 14000, "PlayerContainer"},
+    {246, 6, 8000, "AllianceContainer"},
+    {248, 3, 8000, "DeployedFleets"},
 };
 
 WarProbeClock::time_point war_probe_counted{};
 WarProbeClock::time_point war_probe_texts_at{};
+WarProbeClock::time_point war_probe_camera_at{};
+float                     war_probe_camera_sum = 0;
 int                       war_probe_toasts = 0;
 SectionID                 war_probe_section{};
 auto& war_probe_kinds_seen = *new std::set<int32_t>;
 auto& war_probe_counts     = *new std::map<int32_t, int32_t>;
 auto& war_probe_dumped     = *new std::map<int32_t, int>;
 auto& war_probe_shots      = *new std::map<int32_t, int>;
+
+// Profiles by id for the scan and report lookups, and the users a scan or report named before their profile came.
+struct WarProbePlayer {
+  std::string name;
+  int32_t     level    = 0;
+  int64_t     alliance = 0;
+};
+auto& war_probe_players   = *new std::unordered_map<std::string, WarProbePlayer>;
+auto& war_probe_alliances = *new std::unordered_map<int64_t, std::string>;
+auto& war_probe_wanted    = *new std::set<std::string>;
 
 // --- Raw protobuf ---
 
@@ -207,6 +239,139 @@ bool WarProbeRaw(std::span<const uint8_t> data, int depth, std::string& out, siz
   return true;
 }
 
+// --- Decoded server data ---
+
+template <typename Message> bool WarProbeParse(std::span<const uint8_t> span, Message& message)
+{ return message.ParseFromArray(span.data(), static_cast<int>(span.size())); }
+
+// "20.12. 14:12:39" in local time for unix seconds, "none" for an unset time.
+std::string WarProbeLocal(int64_t unix_seconds)
+{
+  if (unix_seconds <= 0)
+    return "none";
+  const auto time = static_cast<std::time_t>(unix_seconds);
+  std::tm    local{};
+#ifdef _WIN32
+  localtime_s(&local, &time);
+#else
+  localtime_r(&time, &local);
+#endif
+  char text[32]{};
+  std::strftime(text, sizeof(text), "%d.%m. %H:%M:%S", &local);
+  return text;
+}
+
+int64_t WarProbeNow()
+{
+  return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+// "Name [TAG] 67", or the id while the profile is unknown; an unknown id is remembered for when its profile comes.
+std::string WarProbeWho(const std::string& user_id)
+{
+  if (user_id.empty())
+    return "none";
+  const auto found = war_probe_players.find(user_id);
+  if (found == war_probe_players.end()) {
+    war_probe_wanted.insert(user_id);
+    return "user " + user_id;
+  }
+  const auto& player = found->second;
+  const auto  tag    = war_probe_alliances.find(player.alliance);
+  return std::format("{} [{}] {}", player.name,
+                     tag != war_probe_alliances.end() ? tag->second
+                     : player.alliance != 0         ? std::to_string(player.alliance)
+                                                    : "-",
+                     player.level);
+}
+
+std::string WarProbeResources(const google::protobuf::Map<int64_t, int64_t>& resources)
+{
+  std::string text;
+  for (const auto& [id, amount] : resources)
+    text += std::format(" {}={}", id, amount);
+  return text.empty() ? " none" : text;
+}
+
+void WarProbeProfiles(std::span<const uint8_t> span)
+{
+  war_pb::UserProfilesResponse message;
+  if (!WarProbeParse(span, message))
+    return;
+  for (const auto& profile : message.userprofiles()) {
+    war_probe_players[profile.userid()] = {profile.name(), profile.level(), profile.allianceid()};
+    if (war_probe_wanted.erase(profile.userid()))
+      spdlog::info("[WarProbe] profile {} came later: {}", profile.userid(), WarProbeWho(profile.userid()));
+  }
+}
+
+void WarProbeAlliances(std::span<const uint8_t> span)
+{
+  war_pb::GetAllianceProfilesResponse message;
+  if (!WarProbeParse(span, message))
+    return;
+  for (const auto& alliance : message.allianceprofiles())
+    war_probe_alliances[alliance.id()] = alliance.tag();
+}
+
+void WarProbeScan(std::span<const uint8_t> span)
+{
+  war_pb::StarbaseDetailedScanResponse message;
+  if (!WarProbeParse(span, message) || !message.has_starbasedetailedscan()) {
+    spdlog::info("[WarProbe] scan: could not be read");
+    return;
+  }
+  const auto& scan = message.starbasedetailedscan();
+  const auto  now  = WarProbeNow();
+  std::string shield = "none";
+  if (scan.has_playershield()) {
+    const auto from  = scan.playershield().triggeredon().seconds();
+    const auto until = scan.playershield().expirytime().seconds();
+    const auto left  = until - now;
+    shield = std::format("{} until {} ({}), target {}, resource {}", WarProbeLocal(from), WarProbeLocal(until),
+                         left > 0 ? std::format("{}h{:02}m left", left / 3600, left % 3600 / 60) : "over",
+                         scan.playershield().target(), scan.playershield().peaceshieldresourceid());
+  }
+  spdlog::info("[WarProbe] scan of {} (owner id {}): shield {}; shield points {:.0f}/{:.0f}, hull {:.0f}/{:.0f}, "
+               "regeneration {:.0f}, platforms {}, drydocks {}, fleets {}, alliance station level {}, ceasefire "
+               "broken {}, updated {}",
+               WarProbeWho(scan.owneruserid()), scan.ownerid(), shield, scan.currentshieldhp(), scan.maxshieldhp(),
+               scan.currenthp(), scan.maxhp(), scan.shieldregenerationduration(), scan.numdefenceplatforms(),
+               scan.numdrydocks(), scan.defensivefleets_size(), scan.alliancestarbaselevel(),
+               WarProbeLocal(scan.ceasefirebrokenat().seconds()), WarProbeLocal(scan.lastupdatetime().seconds()));
+  spdlog::info("[WarProbe]   loot:{}", WarProbeResources(scan.resources()));
+}
+
+void WarProbeCargo(const war_pb::JournalFleetData& fleet, const char* side)
+{
+  spdlog::info("[WarProbe]   {}: data type {}, drydocks {}, cargo max {}, ships {}, cargo before:{}", side,
+               fleet.battledatatype(), fleet.numdrydocks(), fleet.cargomax(), fleet.hullids_size(),
+               WarProbeResources(fleet.initialcargo().resources()));
+  spdlog::info("[WarProbe]   {} cargo after:{}", side, WarProbeResources(fleet.finalcargo().resources()));
+}
+
+void WarProbeReport(std::span<const uint8_t> span)
+{
+  war_pb::JournalResponse message;
+  if (!WarProbeParse(span, message)) {
+    spdlog::info("[WarProbe] report: could not be read");
+    return;
+  }
+  spdlog::info("[WarProbe] report {} at {}: type {}, {} attacked {}, {} won, system {}, chests gained {}, context "
+               "flags {}",
+               message.id(), WarProbeLocal(message.battletime().seconds()), message.battletype(),
+               WarProbeWho(message.initiatorid()), WarProbeWho(message.targetid()),
+               message.initiatorwins() ? "attacker" : "target", message.systemid(),
+               message.chestdrop().chestsgained_size(), message.battlecontextdata().contextdatamapping().flags());
+  spdlog::info("[WarProbe]   dropped:{}", WarProbeResources(message.resourcesdropped()));
+  spdlog::info("[WarProbe]   transferred:{}", WarProbeResources(message.resourcestransferred()));
+  if (message.has_initiatorfleetdata())
+    WarProbeCargo(message.initiatorfleetdata(), "attacker");
+  if (message.has_targetfleetdata())
+    WarProbeCargo(message.targetfleetdata(), "target");
+}
+
 // --- Server data ---
 
 const WarProbeKind* WarProbeFind(int32_t kind)
@@ -228,6 +393,22 @@ void WarProbeGroup(EntityGroup* entity_group)
   if (war_probe_kinds_seen.insert(number).second)
     spdlog::info("[WarProbe] first server data of kind {} ({} bytes, section {})", number, span.size(),
                  static_cast<int32_t>(Hub::CurrentSection()));
+  switch (number) {
+  case 0:
+    WarProbeProfiles(span);
+    break;
+  case 57:
+    WarProbeScan(span);
+    break;
+  case 71:
+    WarProbeAlliances(span);
+    break;
+  case 221:
+    WarProbeReport(span);
+    break;
+  default:
+    break;
+  }
   const auto* kind = WarProbeFind(number);
   if (!kind || war_probe_dumped[number] >= kind->dumps)
     return;
@@ -277,12 +458,54 @@ struct WarProbeTransform : unity::Transform {
   { return Get<"position", unity::Vector3>(); }
 };
 
-struct WarProbeCamera : unity::Camera {
+struct WarProbeCamera : unity::Component {
+  using Class = il2cpp::Class<"UnityEngine.CoreModule", "UnityEngine", "Camera">;
+
   static WarProbeCamera* Main()
   { return Class::Get<"main", WarProbeCamera*>(); }
+  static il2cpp::Array<WarProbeCamera*>* All()
+  { return Class::Get<"allCameras", il2cpp::Array<WarProbeCamera*>*>(); }
   unity::Vector3 ToScreen(unity::Vector3 position)
   { return Call<"WorldToScreenPoint", unity::Vector3(unity::Vector3)>(position); }
+  bool Orthographic()
+  { return Get<"orthographic", bool>(); }
+  float OrthographicSize()
+  { return Get<"orthographicSize", float>(); }
+  float FieldOfView()
+  { return Get<"fieldOfView", float>(); }
 };
+
+struct WarProbeCanvas : unity::Canvas {
+  enum class Mode : int32_t {
+    Overlay = 0,
+    Camera  = 1,
+    World   = 2,
+  };
+  Mode RenderMode()
+  { return Get<"renderMode", Mode>(); }
+  WarProbeCanvas* Root()
+  { return Get<"rootCanvas", WarProbeCanvas*>(); }
+  WarProbeCamera* WorldCamera()
+  { return Get<"worldCamera", WarProbeCamera*>(); }
+};
+
+struct WarProbeLegacyText : unity::Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Text">;
+  std::string Value()
+  { return il2cpp::ToUtf8(Get<"text", Il2CppString*>()); }
+};
+
+struct WarProbeTextMesh : unity::Component {
+  using Class = il2cpp::Class<"UnityEngine.TextRenderingModule", "UnityEngine", "TextMesh">;
+  std::string Value()
+  { return il2cpp::ToUtf8(Get<"text", Il2CppString*>()); }
+};
+
+std::string WarProbeName(unity::Component* component)
+{
+  auto* object = component ? component->gameObject() : nullptr;
+  return object ? object->Name() : std::string("?");
+}
 
 std::string WarProbePath(unity::Transform* transform)
 {
@@ -294,18 +517,65 @@ std::string WarProbePath(unity::Transform* transform)
   return path;
 }
 
+// The cameras' positions and sizes added up: a change of more than 3 % is a zoom or a move of the view.
+float WarProbeCameraSum()
+{
+  auto* cameras = WarProbeCamera::All();
+  if (!cameras)
+    return 0;
+  float sum = 0;
+  for (auto* camera : il2cpp::Items(cameras)) {
+    auto* transform = camera ? static_cast<WarProbeTransform*>(camera->transform()) : nullptr;
+    if (!transform)
+      continue;
+    const auto position = transform->Position();
+    sum += std::fabs(position.x) + std::fabs(position.y) + std::fabs(position.z) +
+           (camera->Orthographic() ? camera->OrthographicSize() : camera->FieldOfView());
+  }
+  return sum;
+}
+
+void WarProbeCameras()
+{
+  auto* cameras = WarProbeCamera::All();
+  auto* main    = WarProbeCamera::Main();
+  if (!cameras)
+    return;
+  for (auto* camera : il2cpp::Items(cameras)) {
+    auto* transform = camera ? static_cast<WarProbeTransform*>(camera->transform()) : nullptr;
+    if (!transform)
+      continue;
+    const auto position = transform->Position();
+    spdlog::info("[WarProbe]   camera \"{}\"{} at {:.1f} {:.1f} {:.1f}, {} {:.2f}", WarProbeName(camera),
+                 camera == main ? " (main)" : "", position.x, position.y, position.z,
+                 camera->Orthographic() ? "orthographic size" : "field of view",
+                 camera->Orthographic() ? camera->OrthographicSize() : camera->FieldOfView());
+  }
+}
+
+// The kind of a text object: its path without the clone marks, so equal widgets count as one kind.
+std::string WarProbeKindOf(const std::string& path)
+{
+  std::string kind = path;
+  for (auto at = kind.find("(Clone)"); at != std::string::npos; at = kind.find("(Clone)"))
+    kind.erase(at, 7);
+  return kind;
+}
+
 void WarProbeTexts(SectionID section)
 {
   auto* texts = unity::FindObjectsOfType<unity::TMP_Text>();
   if (!texts)
     return;
-  auto*  camera = WarProbeCamera::Main();
-  size_t logged = 0;
-  spdlog::info("[WarProbe] texts in section {}, snapshot {}, {} text objects, camera {}",
+  auto* main = WarProbeCamera::Main();
+  spdlog::info("[WarProbe] texts in section {}, snapshot {}, {} text objects, screen {}x{}",
                static_cast<int32_t>(section), war_probe_shots[static_cast<int32_t>(section)],
-               il2cpp::Items(texts).size(), camera ? "main" : "none");
+               il2cpp::Items(texts).size(), unity::Screen::width(), unity::Screen::height());
+  WarProbeCameras();
+  std::map<std::string, int> kinds;
+  size_t                     logged = 0;
   for (auto* text : il2cpp::Items(texts)) {
-    if (!text || logged >= kWarProbeTextsPerShot)
+    if (!text)
       continue;
     auto* object = text->gameObject();
     if (!object || !object->activeInHierarchy())
@@ -313,16 +583,52 @@ void WarProbeTexts(SectionID section)
     auto value = text->text();
     if (value.empty())
       continue;
+    auto*      transform = static_cast<WarProbeTransform*>(text->transform());
+    const auto path      = WarProbePath(transform);
+    const auto kind      = WarProbeKindOf(path);
+    if (++kinds[kind] > kWarProbeTextsPerKind || logged >= kWarProbeTextsPerShot)
+      continue;
+    ++logged;
     if (value.size() > 50)
       value = value.substr(0, 50) + "…";
-    auto*      transform = static_cast<WarProbeTransform*>(text->transform());
-    const auto world     = transform ? transform->Position() : unity::Vector3{};
-    const auto screen    = camera ? camera->ToScreen(world) : unity::Vector3{};
-    ++logged;
-    spdlog::info("[WarProbe]   \"{}\" {} {} world {:.1f} {:.1f} {:.1f} screen {:.0f} {:.0f} {:.1f}", value,
-                 il2cpp::ClassName(text->klass), WarProbePath(transform), world.x, world.y, world.z, screen.x,
-                 screen.y, screen.z);
+    auto* canvas = transform ? transform->FindInParents<WarProbeCanvas>() : nullptr;
+    auto* root   = canvas ? canvas->Root() : nullptr;
+    if (!root)
+      root = canvas;
+    const auto mode   = root ? root->RenderMode() : WarProbeCanvas::Mode::World;
+    auto*      camera = root && mode != WarProbeCanvas::Mode::Overlay ? root->WorldCamera() : nullptr;
+    if (!camera && mode != WarProbeCanvas::Mode::Overlay)
+      camera = main;
+    const auto world  = transform ? transform->Position() : unity::Vector3{};
+    const auto screen = mode == WarProbeCanvas::Mode::Overlay ? world
+                        : camera                              ? camera->ToScreen(world)
+                                                              : unity::Vector3{};
+    spdlog::info("[WarProbe]   \"{}\" {} {} enabled {} alpha {:.2f} canvas \"{}\" mode {} camera \"{}\" world {:.1f} "
+                 "{:.1f} {:.1f} screen {:.0f} {:.0f} {:.1f}",
+                 value, il2cpp::ClassName(text->klass), path, text->enabled() ? "yes" : "no",
+                 text->Get<"alpha", float>(), root ? WarProbeName(root) : std::string("none"),
+                 static_cast<int32_t>(mode), camera ? WarProbeName(camera) : std::string("none"), world.x, world.y,
+                 world.z, screen.x, screen.y, screen.z);
   }
+  std::string counts;
+  for (const auto& [kind, count] : kinds)
+    counts += std::format("\n    {} x {}", count, kind);
+  spdlog::info("[WarProbe]   text kinds:{}", counts);
+  int         legacy = 0;
+  std::string legacy_examples;
+  if (auto* others = unity::FindObjectsOfType<WarProbeLegacyText>())
+    for (auto* other : il2cpp::Items(others))
+      if (other && ++legacy <= 5)
+        legacy_examples += std::format(" \"{}\" ({})", other->Value().substr(0, 40),
+                                       WarProbePath(other->transform()));
+  int         meshes = 0;
+  std::string mesh_examples;
+  if (auto* others = unity::FindObjectsOfType<WarProbeTextMesh>())
+    for (auto* other : il2cpp::Items(others))
+      if (other && ++meshes <= 5)
+        mesh_examples += std::format(" \"{}\" ({})", other->Value().substr(0, 40), WarProbePath(other->transform()));
+  spdlog::info("[WarProbe]   Unity UI texts {}:{}; text meshes {}:{}", legacy, legacy_examples, meshes,
+               mesh_examples);
 }
 
 void WarProbeFrame()
@@ -342,13 +648,18 @@ void WarProbeFrame()
   if (section != SectionID::Navigation_Galaxy && section != SectionID::Navigation_System)
     return;
   auto& shots = war_probe_shots[static_cast<int32_t>(section)];
-  if (shots >= kWarProbeTextShots)
+  if (shots >= kWarProbeTextShots || now - war_probe_camera_at < kWarProbeCameraCheck)
     return;
-  // A new view gets its snapshot at once, the same view one every 20 s.
-  if (section == war_probe_section && now - war_probe_texts_at < kWarProbeTextPeriod)
+  war_probe_camera_at = now;
+  // A new view gets its snapshot at once; the same view one when the camera moved or zoomed, at most every 4 s.
+  const auto sum   = WarProbeCameraSum();
+  const auto limit = kWarProbeCameraChange * std::max(1.0F, war_probe_camera_sum);
+  const bool moved = std::fabs(sum - war_probe_camera_sum) > limit;
+  if (section == war_probe_section && (!moved || now - war_probe_texts_at < kWarProbeTextPeriod))
     return;
-  war_probe_section  = section;
-  war_probe_texts_at = now;
+  war_probe_section    = section;
+  war_probe_texts_at   = now;
+  war_probe_camera_sum = sum;
   ++shots;
   WarProbeTexts(section);
 }
