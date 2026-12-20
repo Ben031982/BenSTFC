@@ -309,6 +309,11 @@ extern const Feature kDailyProbe;
 extern const Feature kSessionProbe;
 #endif
 
+#ifdef NGO_READ_TESTS
+// war_probe.cc (temporary read test, spielwiese only)
+extern const Feature kWarProbe;
+#endif
+
 // refinery_all.cc
 extern const Feature kRefineryAll;
 

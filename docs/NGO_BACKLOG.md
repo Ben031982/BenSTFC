@@ -143,6 +143,27 @@ Realistisch passen zwei, höchstens drei davon in Release 2; der Rest geht in Re
 
 ---
 
+## Release 2.5 – NGO War Edition (Planung ab 20.12.)
+
+Release 2.0 veröffentlicht 20.12.2026 als `v1.1.11.2-ngo.1`. Für 2.5 besprochen am 20.12. (Admiral): Krieg mit anderen
+Allianzen – PvP der Kampfschiffe, Mining-Überfälle, Stationsangriffe, Gebiete und gestohlene TCs. Nur Anzeige aus dem,
+was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Discord-Bild `NGO/ngo-war-edition-2.5.png`.
+
+- [ ] **Lesetest Krieg** (S) – *gebaut 20.12. (freigegeben), nur Spielwiese*: `war_probe.cc`, Präfix `[WarProbe]`. Rohe
+  Serverdaten der Arten Diplomatie, Station, System, Spieler-/Allianzprofil, Gebiete, Kampfberichte; Toasts (Angriff,
+  Stationskampf, Diplomatie, Übernahme); Texte in Galaxie- und Systemansicht mit Bildschirmposition.
+- [ ] **Kriegsliste** (S–M): Gegner-Allianzen selbst in der Einstellungsdatei (`war_alliances`, Wunsch Admiral: nicht
+  über den Allianz-Chat); auf Wunsch die Feind-Markierungen aus dem Spiel übernehmen.
+- [ ] **Basenkarte** (L): feindliche Stationen, die man gesehen hat, je System gemerkt (Allianz, Stufen, Spielernamen,
+  „zuletzt gesehen“); Abzeichen über dem Systemnamen in der Galaxiekarte (⚔ 20), alte Daten verblassen; Liste für
+  Discord kopierbar.
+- [ ] **Spieler-Suche** (S): gesuchte Spieler in der Einstellungsdatei (`war_watch_players`), hervorgehoben bzw. gemeldet.
+- [ ] **Feind im System** (M): Hinweis im HUD oder per Windows-Meldung; Warnung an der Flottenleiste beim Mining-Schiff.
+- [ ] **Kriegsbilanz** (M): Reiter in der Statistik, nur markierte Allianzen: PvP, Mining-Überfälle, Stationsangriffe,
+  TCs, je Allianz.
+- [ ] **Angriffsziele** (M): Übernahmefenster feindlicher Gebiete mit Stufe, Countdown und Erinnerung.
+- [ ] **Gegner-Steckbrief** (S, Extra): beim Anklicken eines Feindes die eigene Vorgeschichte mit ihm.
+
 ## Geparkt – vielleicht später
 - **Missionssuche** (M–L, Kandidat Release 3): Wunsch des Beta-Spielers 07.12. – Suche im Missionsbildschirm; ein Klick auf eine Meilenstein-Aufgabe springt direkt zur Mission.
 - Countdown in der Ankündigung: `!NGO Armada 20:00` zeigt „Armada in 1:25 h“ und erinnert per Windows-Meldung
