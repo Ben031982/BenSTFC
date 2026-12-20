@@ -23,6 +23,7 @@
 #include "features/officer_tabs.h"
 #include "features/raid_list.h"
 #include "features/war_balance.h"
+#include "features/war_systems.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
@@ -2809,6 +2810,58 @@ void StreamerText()
   Check(ReplaceAll("text", "", "x") == "text", "an empty name changes nothing");
 }
 
+void RaidSystemNames()
+{
+  using raid_list::SystemName;
+  Check(SystemName("6 Littledove") == "Littledove", "the HUD's number in front of a system name goes");
+  Check(SystemName("Littledove (6)") == "Littledove", "the galaxy map's level behind a system name goes");
+  Check(SystemName("Kepler-018 (20)") == "Kepler-018" && SystemName("Tenzen-1029") == "Tenzen-1029",
+        "digits inside a system name stay");
+  Check(SystemName(" 12  Beta Penthe ") == "Beta Penthe" && SystemName("T4_2 - A") == "T4_2 - A",
+        "spaces around a system name go");
+  Check(SystemName("1983") == "1983" && SystemName("Alpha (b)") == "Alpha (b)", "other names stay as they are");
+}
+
+void WarSystems()
+{
+  using namespace war_systems;
+  const int64_t now = 10'000'000;
+  State         state;
+  const auto    station = [](std::string system, std::string user, std::string tag, int64_t seen) {
+    return Station{std::move(system), std::move(user), "Name " + user, std::move(tag), seen};
+  };
+  Check(See(state, station("Littledove", "a", "MAD", now - 60)), "a scanned station is kept by its system");
+  See(state, station("Littledove", "b", "MAD", now - 120));
+  See(state, station("littledove", "c", "SONS", now - 30));
+  See(state, station("Littledove", "d", "", now - 30));
+  See(state, station("Eeli", "e", "MAD", now - 2 * 86400 - 60));
+  See(state, station("Eeli", "f", "NGO", now - 60));
+  Check(!See(state, station("", "g", "MAD", now)) && !See(state, station("Eeli", "", "MAD", now)),
+        "a station without system or player is not kept");
+  See(state, station("Beta Penthe", "b", "MAD", now - 10));
+  Check(state.stations.size() == 6, "a player's station moves to the system it was seen in last");
+
+  const auto badges = Badges(state, [](const std::string& tag) { return tag == "MAD" || tag == "SONS"; });
+  Check(badges.size() == 3, "only systems with enemy stations get a badge");
+  const auto& little = badges[0].second;
+  Check(badges[0].first == "Littledove" && little.total == 2 && little.tags[0].first == "MAD"
+            && little.newest == now - 30 && little.Fresh(now),
+        "a badge counts the enemy stations of a system by alliance, names in any case");
+  Check(BadgeText(little, now) == "1 MAD · 1 SONS", "the badge names each alliance with its stations");
+  Check(BadgeText(badges[1].second, now) == "1 MAD · vor 2 Tg" && !badges[1].second.Fresh(now),
+        "a badge older than 24 hours says how old");
+  Badge hours;
+  hours.tags   = {{"MAD", 3}};
+  hours.newest = now - 30 * 3600;
+  Check(BadgeText(hours, now) == "3 MAD · vor 30 Std", "a badge a day old says its hours");
+
+  Check(Expire(state, now + 5 * 86400) && state.stations.size() == 5,
+        "a station seen more than 7 days ago goes");
+  const auto again = FromToml(ToToml(state));
+  Check(again.stations.size() == 5 && again.stations[0].system == "Littledove" && again.stations[0].tag == "MAD",
+        "the stations file reads back what it holds");
+}
+
 void WarBalance()
 {
   using namespace war_balance;
@@ -2870,6 +2923,35 @@ void WarBalance()
             && again.fights[2].kind == Kind::kPvp && again.fights[3].kind == Kind::kMining && again.fights[3].report,
         "the war balance file reads back what it holds");
 
+  // The cargo of a docking goes to the won raids on enemies since the last docking that have no report.
+  State cargo;
+  NewWar(cargo, 100);
+  Add(cargo, fight(31, 200, Kind::kStation, true, true, "MAD"));
+  Add(cargo, fight(32, 300, Kind::kStation, true, true, "MAD"));
+  Add(cargo, fight(33, 350, Kind::kStation, true, false, "MAD"));
+  Add(cargo, fight(34, 380, Kind::kPvp, true, true, "MAD"));
+  Report(*cargo.Find(32), {{kParsteel, 50}});
+  Check(!Cargo(cargo, 99, {{kParsteel, 1000}}, 390) && cargo.docked == 390 && !cargo.Find(31)->cargo,
+        "a docking after a raid on someone else books nothing but counts as a docking");
+  Add(cargo, fight(35, 400, Kind::kStation, true, true, "MAD"));
+  Add(cargo, fight(36, 410, Kind::kStation, true, true, "SONS"));
+  Check(Cargo(cargo, 36, {{kParsteel, 1001}, {743985951, 10}}, 500), "a docking after a raid on an enemy books");
+  Check(cargo.Find(35)->cargo && cargo.Find(35)->loot.at(kParsteel) == 501 && cargo.Find(36)->loot.at(kParsteel) == 500
+            && cargo.Find(36)->loot.at(743985951) == 5 && !cargo.Find(31)->cargo && !cargo.Find(33)->cargo
+            && cargo.Find(32)->loot.at(kParsteel) == 50,
+        "the cargo is shared among the raids since the last docking without a report");
+  Report(*cargo.Find(35), {{kParsteel, 700}});
+  Check(!cargo.Find(35)->cargo && cargo.Find(35)->loot.at(kParsteel) == 700 && cargo.Find(35)->loot.size() == 1,
+        "a report that comes later replaces the cargo's share");
+  const auto docked = FromToml(ToToml(cargo));
+  Check(docked.docked == 500 && docked.Find(36)->cargo, "the docking and the cargo shares are kept in the file");
+
+  // The game day begins at the reset hour, the day before when it is earlier.
+  Check(DayStart(1'000'000 + 3600 * 20, 86400 * 10 + 3600 * 20, 5) == 1'000'000 + 3600 * 5,
+        "the war begins at today's reset hour");
+  Check(DayStart(1'000'000 + 3600 * 3, 86400 * 10 + 3600 * 3, 5) == 1'000'000 + 3600 * 3 - 3600 * 22,
+        "before the reset hour, the war begins at yesterday's");
+
   NewWar(state, 5000);
   Check(state.started == 5000 && state.fights.empty(), "a new war starts empty");
   for (int64_t i = 0; i < static_cast<int64_t>(kMaxFights) + 5; ++i)
@@ -2907,7 +2989,9 @@ int main()
   OfficerTabs();
   WarModeLists();
   RaidList();
+  RaidSystemNames();
   WarBalance();
+  WarSystems();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

@@ -168,6 +168,32 @@ inline std::string Span(int64_t seconds)
   return std::to_string(std::max<int64_t>(minutes, 1)) + " Min";
 }
 
+// The system's name alone: without the number the HUD puts in front ("6 Littledove") and the level the galaxy map
+// puts behind ("Littledove (6)").
+inline std::string SystemName(std::string_view text)
+{
+  const auto space = [](char c) { return c == ' ' || c == '\t'; };
+  while (!text.empty() && space(text.front()))
+    text.remove_prefix(1);
+  while (!text.empty() && space(text.back()))
+    text.remove_suffix(1);
+  size_t digits = 0;
+  while (digits < text.size() && text[digits] >= '0' && text[digits] <= '9')
+    ++digits;
+  if (digits > 0 && digits < text.size() && space(text[digits])) {
+    text.remove_prefix(digits);
+    while (!text.empty() && space(text.front()))
+      text.remove_prefix(1);
+  }
+  if (text.ends_with(')'))
+    if (const auto open = text.rfind(" ("); open != std::string_view::npos) {
+      const auto inside = text.substr(open + 2, text.size() - open - 3);
+      if (!inside.empty() && std::ranges::all_of(inside, [](char c) { return c >= '0' && c <= '9'; }))
+        text = text.substr(0, open);
+    }
+  return std::string(text);
+}
+
 inline toml::table ToToml(const State& state)
 {
   toml::array stations;
@@ -201,7 +227,7 @@ inline State FromToml(const toml::table& table)
       entry.name         = t["name"].value_or(std::string());
       entry.tag          = t["tag"].value_or(std::string());
       entry.level        = static_cast<int32_t>(t["level"].value_or(int64_t{0}));
-      entry.system       = t["system"].value_or(std::string());
+      entry.system       = SystemName(t["system"].value_or(std::string()));
       entry.scanned      = t["scanned"].value_or(int64_t{0});
       entry.shield_from  = t["shield_from"].value_or(int64_t{0});
       entry.shield_until = t["shield_until"].value_or(int64_t{0});

@@ -7,12 +7,16 @@
 // And every fight against an enemy alliance goes into the war balance (war_balance.h): the game's battle headers say
 // who fought whom and who won, the battle reports the game loads say what changed hands. Kept in
 // community_patch_war_balance.toml on this PC only; the statistics' "Krieg" tab shows it.
+// The scanned stations are also kept per system for 7 days (war_systems.h, community_patch_war_systems.toml) for the
+// galaxy map's badges.
 
 #include "config.h"
+#include "features/battle_stats.h"
 #include "features/features.h"
 #include "features/raid_list.h"
 #include "features/war_balance.h"
 #include "features/war_mode.h"
+#include "features/war_systems.h"
 #include "file.h"
 #include "game/app.h"
 #include "game/battle.h"
@@ -29,6 +33,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -76,6 +81,12 @@ bool                       war_raid_loaded  = false;
 uint64_t                   war_raid_version = 1;
 // When the names and the 24 h were last looked at.
 std::chrono::steady_clock::time_point war_raid_checked{};
+
+// The stations per system; game thread only.
+constexpr std::string_view kWarSystemsFile    = "community_patch_war_systems.toml";
+auto&                      war_systems_state  = *new war_systems::State;
+bool                       war_systems_loaded = false;
+uint64_t                   war_systems_version = 1;
 
 // The war balance; game thread only.
 constexpr std::string_view kWarBalanceFile   = "community_patch_war_balance.toml";
@@ -144,6 +155,22 @@ int64_t WarModeNow()
 {
   return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch())
       .count();
+}
+
+// The Unix time the current game day began, at [ngo] battle_stats_reset_hour local time.
+int64_t WarModeDayStart()
+{
+  const auto  now  = WarModeNow();
+  const auto  time = static_cast<std::time_t>(now);
+  std::tm     local{};
+#if _WIN32
+  localtime_s(&local, &time);
+#else
+  localtime_r(&time, &local);
+#endif
+  const auto seconds = battle_stats::DaysFromCivil(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday) * 86400
+                       + local.tm_hour * 3600 + local.tm_min * 60 + local.tm_sec;
+  return war_balance::DayStart(now, seconds, Config::Get().ui.battle_stats_reset_hour);
 }
 
 // A station scan, kept for the frame while the war mode is on.
@@ -270,6 +297,52 @@ void WarRaidSave()
     spdlog::warn("[WarMode] could not replace {}: {}", kRaidListFile, error.message());
 }
 
+// --- The stations per system ---
+
+void WarSystemsLoad()
+{
+  war_systems_loaded = true;
+  const auto      path = File::Path(kWarSystemsFile);
+  std::error_code error;
+  if (!std::filesystem::exists(path, error))
+    return;
+  try {
+    const auto name   = path.u8string();
+    war_systems_state = war_systems::FromToml(
+        toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size())));
+    war_systems::Expire(war_systems_state, WarModeNow());
+    spdlog::info("[WarMode] read {} stations in systems from {}", war_systems_state.stations.size(),
+                 kWarSystemsFile);
+  } catch (const std::exception& exception) {
+    war_systems_state = {};
+    spdlog::warn("[WarMode] could not read {}: {}; starting an empty list", kWarSystemsFile, exception.what());
+  }
+}
+
+void WarSystemsSave()
+{
+  ++war_systems_version;
+  std::ostringstream text;
+  text << "# Stationen je System der NGO War Edition (Galaxie-Abzeichen), nur auf diesem PC. Die Mod schreibt diese "
+          "Datei selbst; ein Eintrag bleibt 7 Tage.\n\n"
+       << war_systems::ToToml(war_systems_state) << '\n';
+  const auto path      = File::Path(kWarSystemsFile);
+  auto       temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    file << text.str();
+    if (!file) {
+      spdlog::warn("[WarMode] could not write {}", kWarSystemsFile);
+      return;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error)
+    spdlog::warn("[WarMode] could not replace {}: {}", kWarSystemsFile, error.message());
+}
+
 // --- The war balance ---
 
 void WarBalanceLoad()
@@ -287,9 +360,9 @@ void WarBalanceLoad()
       war_balance_state = {};
       spdlog::warn("[WarMode] could not read {}: {}; starting a new war balance", kWarBalanceFile, exception.what());
     }
-  // The war begins when the war mode is first on.
+  // The war begins with the game day on which the war mode is first on.
   if (war_balance_state.started == 0)
-    war_balance_state.started = WarModeNow();
+    war_balance_state.started = WarModeDayStart();
 }
 
 void WarBalanceSave()
@@ -478,9 +551,12 @@ void WarModeFrame()
   }
   if (!war_raid_loaded)
     WarRaidLoad();
+  if (!war_systems_loaded)
+    WarSystemsLoad();
   bool changed = false;
+  bool systems = false;
   if (war_mode_scans_wait.exchange(false)) {
-    const auto       system = WarModeSystemName();
+    const auto       system = raid_list::SystemName(WarModeSystemName());
     std::scoped_lock lock(war_mode_mutex);
     for (auto& entry : war_mode_scans) {
       entry.system     = system;
@@ -488,6 +564,7 @@ void WarModeFrame()
       spdlog::info("[WarMode] scan kept in the raid list: {} [{}] {}, system '{}', shield {} to {}, parsteel {}",
                    named ? entry.name : "user " + entry.user, entry.tag, entry.level, entry.system,
                    entry.shield_from, entry.shield_until, entry.parsteel);
+      systems |= war_systems::See(war_systems_state, {entry.system, entry.user, entry.name, entry.tag, entry.scanned});
       raid_list::Upsert(war_raid, std::move(entry));
     }
     war_mode_scans.clear();
@@ -498,13 +575,27 @@ void WarModeFrame()
   if (now - war_raid_checked > std::chrono::minutes(1)) {
     war_raid_checked = now;
     changed |= raid_list::Expire(war_raid, WarModeNow());
+    systems |= war_systems::Expire(war_systems_state, WarModeNow());
     std::scoped_lock lock(war_mode_mutex);
     for (auto& entry : war_raid.entries)
       if (entry.name.empty() && WarModeName(entry))
         changed = true;
+    // The alliance of a station whose profile came after its scan.
+    for (auto& station : war_systems_state.stations)
+      if (station.name.empty()) {
+        raid_list::Entry entry;
+        entry.user = station.user;
+        if (WarModeName(entry)) {
+          station.name = entry.name;
+          station.tag  = entry.tag;
+          systems      = true;
+        }
+      }
   }
   if (changed)
     WarRaidSave();
+  if (systems)
+    WarSystemsSave();
 
   // The war balance: new battle headers every two seconds, reports as they come.
   if (!war_balance_loaded)
@@ -565,14 +656,48 @@ const war_balance::State& WarBalance()
 uint64_t WarBalanceVersion()
 { return war_balance_version; }
 
+const war_systems::State& WarSystems()
+{
+  if (!war_systems_loaded)
+    WarSystemsLoad();
+  return war_systems_state;
+}
+
+uint64_t WarSystemsVersion()
+{ return war_systems_version; }
+
 void WarBalanceNewWar()
 {
   if (!war_balance_loaded)
     WarBalanceLoad();
-  war_balance::NewWar(war_balance_state, WarModeNow());
+  war_balance::NewWar(war_balance_state, WarModeDayStart());
   war_balance_seen.clear();
   war_balance_waiting.clear();
-  spdlog::info("[WarMode] a new war begins: the war balance starts empty");
+  spdlog::info("[WarMode] a new war begins with today's game day: the war balance counts again from then");
+  WarBalanceSave();
+}
+
+void WarBalanceCargo(int64_t battle, const std::vector<std::pair<int64_t, int64_t>>& gains, int64_t at)
+{
+  if (!Config::Get().ui.war_mode)
+    return;
+  if (!war_balance_loaded)
+    WarBalanceLoad();
+  std::map<int64_t, int64_t> moved;
+  for (const auto& [resource, amount] : gains)
+    if (amount > 0)
+      moved[resource] += amount;
+  if (moved.empty())
+    return;
+  const auto since  = war_balance_state.docked;
+  const bool booked = war_balance::Cargo(war_balance_state, battle, moved, at);
+  if (booked) {
+    int32_t shares = 0;
+    for (const auto& fight : war_balance_state.fights)
+      shares += fight.cargo && fight.time > since && fight.time <= at ? 1 : 0;
+    spdlog::info("[WarMode] cargo after raid {} docked: {} resources go to {} station attacks without a report",
+                 battle, moved.size(), shares);
+  }
   WarBalanceSave();
 }
 

@@ -155,11 +155,14 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
   Ergebnis Runde 1: Feind-Markierungen, Allianz-Tags, Spielerprofile (Name, Stufe, Allianz), Gebiete und Live-Meldungen
   lesbar. Stations-Scan liefert Schild von–bis (sekundengenau) und die Beute (Schutz schon abgezogen, Zahlen stimmen
   mit der Anzeige). Runde 2 (gepusht 20.12., `435b9d4`): Scan und Kampfbericht vollständig, Systemnamen beim Zoomen.
+  Runde 3 (Schritt 4, 20.12.): ob beim Betreten eines Systems dessen Stationen ohne Scan ankommen (Station mit
+  Besitzer und System, Spielerliste je Knoten), höchstens 60 Zeilen je Art.
 - [ ] **Kriegsmodus an/aus** (M) – *entschieden 20.12.*: eigener Reiter „Kriegsmodus“ in den NGO-Einstellungen
   (ALT-E). Schalter, Standard aus; aus = verhält sich wie 2.0, die Listen bleiben gespeichert. Gegner-Allianzen (Tag)
   und gesuchte Spieler (Name) per Eingabefeld hinzufügen/entfernen, gespeichert in der `.toml` (`war_alliances`,
   `war_watch_players`) – gleiches Prinzip wie das Sync-Token-Feld. Knopf „Aus Diplomatie übernehmen“ (Feind-Markierungen
-  des Spiels). Bei „an“ ein Kriegs-Ladebild statt des NGO-Ladebilds (wirkt ab dem nächsten Start).
+  des Spiels). Bei „an“ ein Kriegs-Ladebild statt des NGO-Ladebilds (wirkt ab dem nächsten Start; gebaut mit
+  Schritt 4, `assets/loadingscreen_war.png`).
 - [ ] **Zielliste / Beute-Rangliste** (M) – *entschieden 20.12.*: jeder Scan wird gemerkt (Spieler, Allianz, System,
   Schild aus seit … / läuft noch …, Beute, Alter des Scans); oben ohne Schild nach Beute, darunter mit Schild und
   Countdown. Darstellung noch offen; dazu eine kurze Anzeige an der Station in der Systemansicht (nach Auswertung
@@ -170,13 +173,17 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
   dem Scan sekundengenau (gegengeprüft bei Solray). Offen (kleiner Lesetest): ob die Karte schon ohne Scan das
   Schildende bekommt – sie zeigt „GESCHÜTZT“ ja ohne Scan.
 - [x] **Kriegsliste** – aufgegangen im Reiter „Kriegsmodus“.
-- [ ] **Basenkarte** (L): feindliche Stationen, die man gesehen hat, je System gemerkt (Allianz, Stufen, Spielernamen,
-  „zuletzt gesehen“); Abzeichen über dem Systemnamen in der Galaxiekarte (⚔ 20), alte Daten verblassen; Liste für
-  Discord kopierbar.
+- [ ] **Basenkarte** (L) – *Schritt 4 gebaut 20.12., Mockup `NGO/mockup_galaxie_abzeichen.png` freigegeben*: jede
+  gescannte Station 7 Tage je System gemerkt (`community_patch_war_systems.toml`); in der Galaxiekarte roter Wimpel
+  mit gekreuzten Schwertern neben dem Systemnamen (jeder Zoom) und darunter „3 MAD · 1 SONS“, nach 24 h verblasst mit
+  „vor 2 Tg“. Test im Spiel steht aus (Lage des Wimpels neben Event-Bannern, Log `[WarGalaxy]`). Offen: Liste für
+  Discord kopierbar; Stationen ohne Scan, falls Runde 3 sie zeigt.
 - [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) hervorgehoben bzw. gemeldet.
 - [ ] **Feind im System** (M): Hinweis im HUD oder per Windows-Meldung; Warnung an der Flottenleiste beim Mining-Schiff.
 - [ ] **Kriegsbilanz** (M): Reiter in der Statistik, nur markierte Allianzen: PvP, Mining-Überfälle, Stationsangriffe,
-  TCs, je Allianz; dazu die tatsächlich erbeuteten Rohstoffe aus den Kampfberichten (entschieden 20.12.).
+  TCs, je Allianz; dazu die tatsächlich erbeuteten Rohstoffe aus den Kampfberichten (entschieden 20.12.). Schritt 3
+  gebaut und getestet 20.12. (`07b4969`); Schritt 4: Beginn ab Spieltag-Beginn, Beute ohne Kampfbericht aus der
+  Fracht beim nächsten Andocken („(Fracht)“). Offen: Gebiete/TCs.
 - Zurückgestellt (20.12.): Erinnerung bei Schildende eines gescannten Ziels.
 - Gestrichen (20.12.): Rohstoff-Filter für die Zielliste (meist Parstahl), Vergleich Beute gegen eigene Fracht.
 - [ ] **Angriffsziele** (M): Übernahmefenster feindlicher Gebiete mit Stufe, Countdown und Erinnerung.

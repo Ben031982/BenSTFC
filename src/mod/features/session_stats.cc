@@ -492,6 +492,9 @@ void SessionStatsSettle(bool all = false)
         session_stats_attribution.Settle(all ? (std::numeric_limits<int64_t>::max)() : SessionStatsNow(), name);
   }
   for (const auto& list : settled) {
+    // Raided resources to the war balance, for raids on enemies without a battle report.
+    if (list.source == session_stats::Source::kRaid && list.battle != 0)
+      WarBalanceCargo(list.battle, list.gains, list.at);
     if (session_stats_attributions_logged >= kSessionStatsAttributionLog)
       return;
     if (++session_stats_attributions_logged == kSessionStatsAttributionLog)
@@ -2753,8 +2756,8 @@ void SessionStatsWarResources(SessionStatsBuilder& b, const war_balance::Summary
   auto card = b.Card(x, y, w, h, "BEUTE UND VERLUSTE");
   if (!card)
     return;
-  b.Text(w - 14 - 300, 10, 300, 22, "aus den Kampfberichten", 12, kSessionStatsMuted, SessionStatsAlign::Right,
-         card);
+  b.Text(w - 14 - 300, 10, 300, 22, "aus Kampfberichten, sonst der Fracht", 12, kSessionStatsMuted,
+         SessionStatsAlign::Right, card);
   const auto order = war_balance::ResourceOrder(summary);
   if (order.empty()) {
     b.Text(14, 60, w - 28, 80,
@@ -2827,13 +2830,13 @@ void SessionStatsWarRecent(SessionStatsBuilder& b, const war_balance::Summary& s
     // The resource most moved, as loot or as loss.
     std::string  moved = "kein Bericht";
     unity::Color color = kSessionStatsMuted;
-    if (fight->report) {
+    if (fight->report || fight->cargo) {
       moved           = "–";
       const auto& map = fight->won ? fight->loot : fight->lost;
       const auto  top = std::ranges::max_element(map, {}, [](const auto& entry) { return entry.second; });
       if (top != map.end()) {
         moved = (fight->won ? "+" : "-") + session_stats::Short(top->second) + " "
-                + SessionStatsWarLabel(top->first, specs, star);
+                + SessionStatsWarLabel(top->first, specs, star) + (fight->cargo ? " (Fracht)" : "");
         color = fight->won ? kSessionStatsGreen : kSessionStatsRed;
       }
     }
@@ -2856,7 +2859,8 @@ void SessionStatsWarNotes(SessionStatsBuilder& b, const war_balance::Summary& su
   const std::array<std::string, 5> notes{
       "Gegner: " + (enemies.empty() ? std::string("keine eingetragen") : enemies),
       "Nur Kämpfe gegen diese Allianzen seit Kriegsbeginn; alle anderen zählen in Sitzung, Heute und Woche.",
-      std::format("Beute = was der Kampfbericht als übertragen zeigt. Kampfberichte gelesen: {} von {}.",
+      std::format("Beute = was der Kampfbericht als übertragen zeigt, sonst der Anteil an der Fracht beim nächsten "
+                  "Andocken. Kampfberichte gelesen: {} von {}.",
                   summary.reports, summary.fights),
       "Mining = Schiffskampf, in dem Fracht den Besitzer wechselte.",
       "Keine Anfragen an den Server: nur was das Spiel ohnehin lädt.",

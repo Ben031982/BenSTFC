@@ -31,6 +31,7 @@
 // Generated into the Zig build cache from assets/ (or -Dbg_image).
 #include "embedded_cc_logo_image.h"
 #include "embedded_loading_image.h"
+#include "embedded_war_image.h"
 #include "embedded_logo_image.h"
 
 namespace
@@ -62,8 +63,8 @@ unity::ImageAsset* LoadScreenImage(unity::ImageAsset& asset, const uint8_t* data
 struct ScreenImages {
   unity::ImageAsset background, logo, community_logo;
 
-  // The configured loader_image, or the embedded one when it is unset or unreadable. Called from hooks, so it
-  // never throws.
+  // The configured loader_image, or the embedded one when it is unset or unreadable: the NGO War Edition's while
+  // [ngo] war_mode is on (read once, so a change shows from the next start). Called from hooks, so it never throws.
   unity::ImageAsset* Background()
   {
     if (background.Texture())
@@ -77,6 +78,9 @@ struct ScreenImages {
       if (!data.empty() && LoadScreenImage(background, data.data(), data.size(), "custom loading background"))
         return &background;
     }
+    if (Config::Get().ui.war_mode
+        && LoadScreenImage(background, g_embeddedWarImage, g_embeddedWarImage_SIZE, "war mode loading background"))
+      return &background;
     return LoadScreenImage(background, g_embeddedLoadingImage, g_embeddedLoadingImage_SIZE,
                            "embedded loading background");
   }

@@ -24,6 +24,10 @@
 //     cameras first, then per kind of text object at most 2 examples, with enabled, alpha, its root canvas, render
 //     mode and camera, and the screen position from that camera; plus how many of each kind. Unity UI texts and
 //     3D TextMeshes are counted too, in case the system names are no TextMeshPro.
+// Round 3 (20.12.), for the galaxy badges: whether entering a system shows its stations without a scan. Systems
+// (kind 242) are kept by id with their name; each station that arrives (kind 241) is logged with its owner (name,
+// level, alliance tag), the system it is in by name and its node; each player list (kind 244) with its node, the
+// system that node belongs to, and its players by name and alliance. At most 60 lines each per session.
 
 #include "features/features.h"
 #include "game/app.h"
@@ -50,6 +54,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <vector>
 
 namespace
 {
@@ -372,6 +377,162 @@ void WarProbeReport(std::span<const uint8_t> span)
     WarProbeCargo(message.targetfleetdata(), "target");
 }
 
+// --- Stations seen in a system (round 3) ---
+
+constexpr int kWarProbeSeenLines = 60;
+int           war_probe_station_lines = 0;
+int           war_probe_container_lines = 0;
+// Systems by id: the name, and the raw message to look a node id up in.
+struct WarProbeSystem {
+  std::string          name;
+  std::vector<uint8_t> raw;
+};
+auto& war_probe_systems = *new std::map<int64_t, WarProbeSystem>;
+
+struct WarProbeField {
+  uint32_t                 number = 0;
+  uint32_t                 wire   = 0;
+  uint64_t                 value  = 0;
+  std::span<const uint8_t> bytes;
+};
+
+// The top-level fields of a message; stops at the first that cannot be read.
+std::vector<WarProbeField> WarProbeFields(std::span<const uint8_t> data)
+{
+  std::vector<WarProbeField> fields;
+  size_t                     at = 0;
+  while (at < data.size()) {
+    uint64_t tag = 0;
+    if (!WarProbeVarint(data, at, tag))
+      break;
+    WarProbeField field{static_cast<uint32_t>(tag >> 3), static_cast<uint32_t>(tag & 7), 0, {}};
+    if (field.wire == 0) {
+      if (!WarProbeVarint(data, at, field.value))
+        break;
+    } else if (field.wire == 2) {
+      uint64_t size = 0;
+      if (!WarProbeVarint(data, at, size) || size > data.size() - at)
+        break;
+      field.bytes = data.subspan(at, static_cast<size_t>(size));
+      at += static_cast<size_t>(size);
+    } else if (field.wire == 1 && data.size() - at >= 8) {
+      at += 8;
+    } else if (field.wire == 5 && data.size() - at >= 4) {
+      at += 4;
+    } else {
+      break;
+    }
+    fields.push_back(field);
+  }
+  return fields;
+}
+
+std::string WarProbeText(std::span<const uint8_t> bytes)
+{ return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()); }
+
+// The name of the system whose message holds `node` as a number; the system id itself when that is one.
+std::string WarProbeSystemOf(uint64_t node)
+{
+  if (const auto found = war_probe_systems.find(static_cast<int64_t>(node)); found != war_probe_systems.end())
+    return "'" + found->second.name + "'";
+  std::vector<uint8_t> encoded;
+  for (auto value = node; ; value >>= 7) {
+    encoded.push_back(static_cast<uint8_t>((value & 0x7F) | (value > 0x7F ? 0x80 : 0)));
+    if (value <= 0x7F)
+      break;
+  }
+  for (const auto& [id, system] : war_probe_systems)
+    if (!std::ranges::search(system.raw, encoded).empty())
+      return "'" + system.name + "' (by its node)";
+  return "unknown";
+}
+
+// Systems: field 1 per system, with its id (1) and properties (5) of key (1) and value (2).
+void WarProbeSystems(std::span<const uint8_t> span)
+{
+  for (const auto& entry : WarProbeFields(span)) {
+    if (entry.number != 1 || entry.wire != 2)
+      continue;
+    WarProbeSystem system;
+    int64_t        id = 0;
+    for (const auto& field : WarProbeFields(entry.bytes)) {
+      if (field.number == 1 && field.wire == 0)
+        id = static_cast<int64_t>(field.value);
+      if (field.number == 5 && field.wire == 2) {
+        std::string key, value;
+        for (const auto& part : WarProbeFields(field.bytes))
+          (part.number == 1 ? key : value) = part.wire == 2 ? WarProbeText(part.bytes) : std::string();
+        if (key == "name")
+          system.name = value;
+      }
+    }
+    if (id != 0 && war_probe_systems.size() < 400) {
+      system.raw.assign(entry.bytes.begin(), entry.bytes.end());
+      war_probe_systems[id] = std::move(system);
+    }
+  }
+}
+
+// Stations: field 1 per station, its address (3: system 2, node 3, server 4) and owner (10).
+void WarProbeStations(std::span<const uint8_t> span)
+{
+  for (const auto& entry : WarProbeFields(span)) {
+    if (entry.number != 1 || entry.wire != 2 || war_probe_station_lines >= kWarProbeSeenLines)
+      continue;
+    uint64_t    system = 0, node = 0;
+    std::string owner;
+    for (const auto& field : WarProbeFields(entry.bytes)) {
+      if (field.number == 3 && field.wire == 2)
+        for (const auto& part : WarProbeFields(field.bytes)) {
+          if (part.number == 2)
+            system = part.value;
+          if (part.number == 3)
+            node = part.value;
+        }
+      if (field.number == 10 && field.wire == 2)
+        owner = WarProbeText(field.bytes);
+    }
+    if (owner.empty() && system == 0)
+      continue;
+    ++war_probe_station_lines;
+    spdlog::info("[WarProbe] station seen: {} in system {} ({}), node {}", WarProbeWho(owner), system,
+                 WarProbeSystemOf(system), node);
+  }
+}
+
+// Player lists: field 1 per node, its id (1) and the players (2, field 1 each; "None" for an empty place).
+void WarProbeContainers(std::span<const uint8_t> span)
+{
+  for (const auto& entry : WarProbeFields(span)) {
+    if (entry.number != 1 || entry.wire != 2 || war_probe_container_lines >= kWarProbeSeenLines)
+      continue;
+    uint64_t                 node = 0;
+    std::vector<std::string> players;
+    int                      empty = 0;
+    for (const auto& field : WarProbeFields(entry.bytes)) {
+      if (field.number == 1 && field.wire == 0)
+        node = field.value;
+      if (field.number == 2 && field.wire == 2)
+        for (const auto& part : WarProbeFields(field.bytes))
+          if (part.number == 1 && part.wire == 2) {
+            auto user = WarProbeText(part.bytes);
+            if (user == "None" || user.empty())
+              ++empty;
+            else
+              players.push_back(std::move(user));
+          }
+    }
+    if (players.empty())
+      continue;
+    ++war_probe_container_lines;
+    std::string who;
+    for (const auto& player : players)
+      who += (who.empty() ? "" : ", ") + WarProbeWho(player);
+    spdlog::info("[WarProbe] players at node {} (system {}): {} of {} places: {}", node, WarProbeSystemOf(node),
+                 players.size(), players.size() + empty, who);
+  }
+}
+
 // --- Server data ---
 
 const WarProbeKind* WarProbeFind(int32_t kind)
@@ -405,6 +566,15 @@ void WarProbeGroup(EntityGroup* entity_group)
     break;
   case 221:
     WarProbeReport(span);
+    break;
+  case 241:
+    WarProbeStations(span);
+    break;
+  case 242:
+    WarProbeSystems(span);
+    break;
+  case 244:
+    WarProbeContainers(span);
     break;
   default:
     break;

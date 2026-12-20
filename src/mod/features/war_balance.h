@@ -1,10 +1,11 @@
 #pragma once
 
-// The NGO War Edition's war balance: every fight against the war mode's enemy alliances since the war began (the war
-// mode's first switching on, or the "Neuer Krieg" button), kept in community_patch_war_balance.toml on this PC only.
-// The statistics' "Krieg" tab shows it. A fight comes from the game's battle headers; what it moved comes from its
-// battle report, when the game loaded that one. The logic without the game, so it can be tested; war_mode.cc reads
-// the battles and the statistics panel shows them.
+// The NGO War Edition's war balance: every fight against the war mode's enemy alliances since the war began (the
+// start of the game day on which the war mode was first switched on or "Neuer Krieg" was clicked), kept in
+// community_patch_war_balance.toml on this PC only. The statistics' "Krieg" tab shows it. A fight comes from the
+// game's battle headers; what it moved comes from its battle report when the game loaded that one, else, for our
+// station attacks, from the raided resources that came into the station at the next docking ("aus Fracht"). The
+// logic without the game, so it can be tested; war_mode.cc reads the battles and the statistics panel shows them.
 
 #include <toml++/toml.h>
 
@@ -43,8 +44,10 @@ struct Fight {
   std::string user;
   std::string name;
   std::string tag;
-  // The battle report was read; without it, nothing is known of what it moved.
+  // The battle report was read; without it, nothing is known of what it moved, unless the cargo told.
   bool        report = false;
+  // The loot is the fight's share of what came in at the next docking, not the report's.
+  bool        cargo = false;
   // What it moved by resource id: to us when we won, from us when we lost.
   std::map<int64_t, int64_t> loot;
   std::map<int64_t, int64_t> lost;
@@ -52,6 +55,8 @@ struct Fight {
 
 struct State {
   int64_t            started = 0;
+  // When raided resources last came into the station: a docking's cargo comes from the raids after it.
+  int64_t            docked = 0;
   std::vector<Fight> fights;
 
   Fight* Find(int64_t id)
@@ -70,6 +75,11 @@ inline bool Report(Fight& fight, const std::map<int64_t, int64_t>& moved)
   if (fight.report)
     return false;
   fight.report = true;
+  // The report is exact: it replaces what the cargo told.
+  if (fight.cargo) {
+    fight.loot.clear();
+    fight.cargo = false;
+  }
   for (const auto& [resource, amount] : moved)
     if (amount > 0)
       (fight.won ? fight.loot : fight.lost)[resource] += amount;
@@ -91,10 +101,46 @@ inline bool Add(State& state, Fight fight)
   return true;
 }
 
-// A new war from now: the fights go.
-inline void NewWar(State& state, int64_t now)
+// Raided resources came into the station at `at`, after the raid `battle`: they go in equal shares to our won station
+// attacks on enemies since the last docking that have neither a report nor cargo yet. False when `battle` is none of
+// them (a raid on someone else); the docking counts either way.
+inline bool Cargo(State& state, int64_t battle, const std::map<int64_t, int64_t>& gains, int64_t at)
 {
-  state.started = now;
+  const auto          since = state.docked;
+  std::vector<Fight*> raids;
+  for (auto& fight : state.fights)
+    if (fight.kind == Kind::kStation && fight.ours && fight.won && !fight.report && !fight.cargo
+        && fight.time > since && fight.time <= at)
+      raids.push_back(&fight);
+  state.docked = std::max(state.docked, at);
+  if (std::ranges::none_of(raids, [&](const Fight* fight) { return fight->id == battle; }))
+    return false;
+  const auto count = static_cast<int64_t>(raids.size());
+  for (size_t i = 0; i < raids.size(); ++i) {
+    auto& fight = *raids[i];
+    fight.cargo = true;
+    for (const auto& [resource, amount] : gains)
+      if (amount > 0)
+        // The first share takes what does not divide evenly.
+        fight.loot[resource] += amount / count + (i == 0 ? amount % count : 0);
+  }
+  return true;
+}
+
+// The Unix time the game day of `now` began: `local` is `now` as a local date and time counted like Unix seconds,
+// and the day begins at `reset_hour`.
+inline int64_t DayStart(int64_t now, int64_t local, int32_t reset_hour)
+{
+  const int64_t shifted = local - static_cast<int64_t>(reset_hour) * 3600;
+  const int64_t day     = (shifted >= 0 ? shifted : shifted - 86399) / 86400;
+  return now - (local - (day * 86400 + static_cast<int64_t>(reset_hour) * 3600));
+}
+
+// A new war from `start` (the game day's start): the fights go.
+inline void NewWar(State& state, int64_t start)
+{
+  state.started = start;
+  state.docked  = 0;
   state.fights.clear();
 }
 
@@ -231,9 +277,10 @@ inline toml::table ToToml(const State& state)
                                  {"name", fight.name},
                                  {"tag", fight.tag},
                                  {"report", fight.report},
+                                 {"cargo", fight.cargo},
                                  {"loot", ResourcesToToml(fight.loot)},
                                  {"lost", ResourcesToToml(fight.lost)}});
-  return toml::table{{"started", state.started}, {"fight", std::move(fights)}};
+  return toml::table{{"started", state.started}, {"docked", state.docked}, {"fight", std::move(fights)}};
 }
 
 // The fights a file holds; one without an id is left out, a second one with the same id too.
@@ -241,6 +288,7 @@ inline State FromToml(const toml::table& table)
 {
   State state;
   state.started = table["started"].value_or(int64_t{0});
+  state.docked  = table["docked"].value_or(int64_t{0});
   if (const auto* fights = table["fight"].as_array())
     for (const auto& node : *fights) {
       const auto* entry = node.as_table();
@@ -258,6 +306,7 @@ inline State FromToml(const toml::table& table)
       fight.name        = t["name"].value_or(std::string());
       fight.tag         = t["tag"].value_or(std::string());
       fight.report      = t["report"].value_or(false);
+      fight.cargo       = t["cargo"].value_or(false);
       fight.loot        = ResourcesFromToml(t["loot"]);
       fight.lost        = ResourcesFromToml(t["lost"]);
       if (fight.id != 0 && !state.Find(fight.id))

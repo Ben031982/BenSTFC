@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct ButtonAndTextOptionWidget;
@@ -324,6 +325,10 @@ namespace war_balance
 {
 struct State;
 }
+namespace war_systems
+{
+struct State;
+}
 extern const Feature kWarMode;
 // An alliance the game's diplomacy marks; tag and name stay empty until the game loaded its profile.
 struct WarAlliance {
@@ -353,6 +358,16 @@ void                    RaidListClear();
 const war_balance::State& WarBalance();
 uint64_t                  WarBalanceVersion();
 void                      WarBalanceNewWar();
+// Raided resources came into the station at `at` (Unix seconds) after the own raid `battle`, as the statistics put
+// them: their share goes to the war balance's raids that have no battle report.
+void WarBalanceCargo(int64_t battle, const std::vector<std::pair<int64_t, int64_t>>& gains, int64_t at);
+// The scanned stations per system (war_systems.h) for the galaxy badges; game thread only. The version changes with
+// every change.
+const war_systems::State& WarSystems();
+uint64_t                  WarSystemsVersion();
+
+// war_galaxy.cc
+extern const Feature kWarGalaxy;
 
 // war_card.cc
 extern const Feature kWarCard;

@@ -138,10 +138,12 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   players looked for by name (`war_watch_players`), both comma-separated, at most 12 each. "Aus Diplomatie
   übernehmen" adds the alliances the game's diplomacy marks as enemies; each alliance row shows its name and
   diplomacy status once the game has loaded them. Read from server answers the game receives anyway, with no extra
-  requests. With war mode on, every tab shows "KRIEGSMODUS AKTIV" next to the title. Off, the mod behaves as before
-  and the lists stay. German text. Always installed.
+  requests. With war mode on, every tab shows "KRIEGSMODUS AKTIV" next to the title, and from the next start the
+  loading screens show the War Edition's image instead of the NGO one (a `loader_image` of the player's own still
+  comes first). Off, the mod behaves as before and the lists stay. German text. Always installed.
 - Keep a raid list while war mode is on: every station scan is kept per player for 24 hours in
-  `community_patch_raid_list.toml`, on this PC only, with the player, alliance, the system named in the HUD, the
+  `community_patch_raid_list.toml`, on this PC only, with the player, alliance, the system named in the HUD (its
+  name only, without the number before it), the
   peace shield and the loot the scan shows (parsteel, tritanium, dilithium). The "Raidliste" tab, shown only in war
   mode, lists at most 8 stations without a shield by parsteel and 5 with one by the shield's end, and counts the
   rest; a newer scan replaces the old one, scans older than an hour are greyed. `[ngo] war_raid_enemies_only`, on by
@@ -150,14 +152,23 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   left ("erst scannen" when unknown) and puts "SCHILD AUS" above the buttons of a station without a shield, with
   since when when that is known (with the date when not today).
   The time comes from the card's own data (the shield's time left) or from the scan. German text. Always installed.
-- Keep a war balance while war mode is on: every fight against an enemy alliance since the war began (war mode's
-  first switching on) is kept in `community_patch_war_balance.toml`, on this PC only: station attacks both ways,
-  fights between ships and raids on cargo (a fight between ships in which cargo changed hands), won or lost, from the
-  game's battle headers; what changed hands from the battle reports the game loads. The statistics' "Krieg" tab,
+- Keep a war balance while war mode is on: every fight against an enemy alliance since the war began (the start of
+  the game day, at `battle_stats_reset_hour`, on which war mode was first switched on) is kept in
+  `community_patch_war_balance.toml`, on this PC only: station attacks both ways, fights between ships and raids on
+  cargo (a fight between ships in which cargo changed hands), won or lost, from the game's battle headers; what
+  changed hands from the battle reports the game loads, or, for our station attacks without one, the raided
+  resources that came into the station at the next docking, shared evenly between those attacks and marked
+  "(Fracht)"; a report that comes later replaces that share. The statistics' "Krieg" tab,
   shown only in war mode, has tiles for fights, parsteel taken and lost and its balance, station attacks by and on
   us and fights between ships; a row per enemy alliance; loot and losses per resource; the newest 7 fights; and how
-  many battle reports were read. "Neuer Krieg" starts it empty after a second click; "Für Discord kopieren" copies
-  it as the other tabs. No extra requests. German text. Installed with the session statistics.
+  many battle reports were read. "Neuer Krieg" starts it again from today's game day after a second click; "Für
+  Discord kopieren" copies it as the other tabs. No extra requests. German text. Installed with the session
+  statistics.
+- Mark the enemy's systems on the galaxy map while war mode is on: every scanned player station is kept by its system
+  for 7 days in `community_patch_war_systems.toml`, on this PC only (a newer sighting elsewhere moves it). A system
+  with stations of the enemy alliances gets a red pennant with crossed swords beside its name, visible at every
+  zoom, and under the name how many of which alliance ("3 MAD · 1 SONS"), shown with the name; after 24 hours both
+  are faded and say how old. No extra requests. German text. Always installed.
 - Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy, system and station views. Its first tab switches and steps the `[ngo]` settings for what the mod shows (including `battle_stats` and `officer_tabs`), and on Windows opens the settings file in Notepad for the texts; its second, "Benachrichtigungen", switches the Windows notifications and the reminders with their lead times; its third edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its fourth tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
 - Start a new NGO player from the alliance's settings: when there is no settings file yet, the mod writes `docs/configuration/example_community_patch_settings_de-x-ngo.toml`, built in, before it first reads the settings. That is the German example with an `[ngo]` block on top: the current territory defenses, the mining-agreement tips and the recommended defaults, which each player then changes in game (ALT-E). An existing file is never touched.
 - Hear of a newer NGO release: with `[ngo] update_check`, on by default, the mod asks GitHub at game start and every 6 hours for the fork's latest release and whether it has commits the running build lacks. A newer one shows in the settings panel (ALT-E), with a button that opens its download page, and on the first loading screen and among the tips. Nothing of the player's is sent and nothing is downloaded; local builds never check. German text.
