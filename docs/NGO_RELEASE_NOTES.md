@@ -1,33 +1,59 @@
-# NGO Community Mod – Release 1.1.1
+# NGO Community Mod – Release 2.0
 
 Der NGO Community Mod für die Allianz **New Galaxy Order** (Server 139). Er baut auf dem
-[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; Release 1.1 übernimmt dessen neuen Stand.
+[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; Release 2.0 übernimmt dessen Stand vom 16.12.2026.
 
 **Kein Bot – nur Komfort.** Der Mod zeigt mehr an und erinnert an Termine. Er spielt nicht selbst, klickt nichts von
-allein und schreibt nie von selbst in den Chat.
+allein und schreibt nie von selbst in den Chat. Er liest nur, was das Spiel ohnehin vom Server bekommt, und stellt
+keine eigenen Anfragen.
 
-## Behoben in 1.1.1
+## Neu in 2.0
 
-- **Unterdeck-Crew im Schiffsbildschirm:** Die Reihe flackert nicht mehr und verschwindet nicht mehr, während ein Schiff
-  repariert wird.
+### Statistik
+- **Statistik im Spielerprofil:** Der Knopf „Statistik“ im eigenen Profil öffnet ein Fenster mit den Reitern
+  **Sitzung**, **Heute** und **Woche**: Kämpfe nach Gegnergruppe (Spiegeluniversum, Polaron, Gruppierungen, Borg,
+  PvP, Armadas, Stationen …), eigene Verluste mit Schiffsnamen, Beute erhalten und ausgegeben, Ruf je Fraktion,
+  Raids, Kisten, Spielzeit und deine laufenden Event-Bestenlisten mit Platz. Als Bild für Discord kopierbar, ohne
+  fremde Spielernamen. Die Tage speichert der Mod 14 Tage lang auf deinem PC.
 
-## Neu in 1.1
+### Erinnerungen (Windows-Meldungen)
+- **Friedensschild läuft ab:** rechtzeitig vor dem Ende deines Schilds.
+- **Tagestruhen nicht abgeholt:** vor dem Tagesreset, wenn eine erreichte Tagesziele-Truhe noch nicht abgeholt ist.
+- **Buff läuft ab:** kurz bevor ein aktiver Buff endet.
+- **Neuer Reiter „Benachrichtigungen“** im NGO-Fenster (`ALT-E`): alle Meldungen und Erinnerungen an einer Stelle,
+  jeweils mit Vorlauf.
 
-- **Unterdeck-Crew sichtbar:** im Schiffsbildschirm, beim Scannen und im Kampfbericht. Der Kampfbericht zeigt auch die
-  verbotene und die Chaos-Technologie beider Seiten.
-- **Suchfelder und Filter:** Suche für Läden, Artefakte, Exocomps sowie verbotene und Chaos-Technologie. Bei den
-  Artefakten blendet „Hide max“ die fertigen aus, im Schiffsbau zeigt „Can build“ nur Schiffe mit allen Blaupausen.
-- **Besetzte Minen:** `V` zeigt nacheinander Fracht und Stärke des fremden Schiffs und die Mine selbst.
-- **Systemzoom:** Dein gespeicherter Zoom gilt jetzt sofort beim Betreten eines Systems.
-- **Schwenken:** eigene Geschwindigkeiten für System und Galaxie (`system_pan_speed`, `galaxy_pan_speed`).
-- **Beschleunigen per Rechtsklick:** Im Beschleuniger-Fenster, auch bei Armadas, löst Rechtsklick oder die Leertaste
-  den Ein-Klick-Knopf aus.
-- **Reparieren mit Beschleunigern – standardmäßig aus:** Mit `repair_speedups = true` unter `[control]` verbraucht die
-  Reparatur-Taste auch Beschleuniger, bis der Rest gratis ist.
-- **Seite „Mod Settings“ in den Spieleinstellungen:** bisher nur für den Spiegelraum-Timer. Alles andere bleibt unter
-  `ALT-E`.
+### Allianz
+- **Gebietsverteidigung aus dem Spiel:** Zeiten, Stufen und Namen der Allianzgebiete liest der Mod jetzt selbst aus
+  dem Spiel; sie stimmen also immer, auch wenn sich Gebiete ändern. Eigene Termine kannst du weiter dazu eintragen.
 
-**Update:** Spiel beenden, die `version.dll` ersetzen, fertig. Deine Einstellungen bleiben.
+### Komfort
+- **Alle Reiter raffinieren:** Ein Knopf in der Raffinerie (und bei den Fraktionsabholungen) holt deine gespeicherte
+  Auswahl in allen Reitern nacheinander ab, genau so, als würdest du jeden Reiter selbst anklicken.
+- **Offizier-Voreinstellungen mit Reitern:** eigene Reiter wie PvE, PvP, Armada, Spezialcrews zum Einsortieren und
+  eine eigene Reihenfolge mit ▲ ▼. Gespeichert nur auf deinem PC.
+- **`ALT-E` und `ALT-T` auch in der Station**, innen und außen.
+
+### Flottenleiste
+- **Geschützte Fracht:** beim Abbau ein farbiger Punkt, wie voll die geschützte Fracht ist (Gelb/Rot einstellbar),
+  auf Wunsch mit Windows-Meldung.
+- **Restzeit bei „Jagd“** und kein falsches „zerstört“ mehr nach einer beschleunigten Reparatur.
+
+### Behoben
+- **`version.dll` im falschen Ordner:** Statt eines Systemfehlers, der sich nicht wegklicken ließ, sagt jetzt ein
+  Hinweisfenster, in welchen Ordner die Datei gehört.
+
+## Vom Community Mod übernommen (Stand 16.12.2026)
+
+- **Seite „Mod Settings“ in den Spieleinstellungen** mit Tasten-Editor. Unsere Tasten `F11`, `ALT-T` und `ALT-E`
+  stehen dort unter „Interface Shortcuts“. Das NGO-Fenster bleibt unter `ALT-E`.
+- **Leertaste und Enter im Chat** bestätigen keine Fenster mehr.
+- **Kampfbericht:** keine Unterdeck-Zeile mehr bei Feinden.
+- **Neu und standardmäßig aus:** Streamer-Modus, Ton bei privaten Nachrichten, Sofortsprung ab einer Warpdauer.
+- **Reparieren mit Beschleunigern** bleibt bei NGO aus (`repair_speedups = false` unter `[control]`).
+
+**Update:** Spiel beenden, die `version.dll` ersetzen, fertig. Deine Einstellungen bleiben. Die neuen Funktionen
+schaltest du im NGO-Fenster (`ALT-E`) ein und aus.
 
 ## Installation (Windows)
 
@@ -51,30 +77,32 @@ Hattest du schon den Community Mod, ersetze nur die `version.dll`; deine Einstel
 - **Mining-Abkommen beim Laden:** die Regeln als kurze Tipps auf dem Ladebildschirm.
 - **Allianz-Ankündigungen:** Admiral und Kommodore schreiben `!NGO <Text>` (oder senden über `ALT-E` → Allianz),
   alle Mod-Nutzer sehen es als Banner; `!NGO-ENDE` beendet es.
-- **Gebietsverteidigung:** die nächste Verteidigung mit Countdown, beim Laden und im HUD.
+- **Gebietsverteidigung:** die nächste Verteidigung mit Countdown, beim Laden und im HUD – Zeiten direkt aus dem
+  Spiel.
 - **Erinnerung:** Windows-Meldung vor jeder Verteidigung.
 
 ### Überblick
-- **Flottenleiste:** Schiffe 1–8 mit Status und Restzeit am Bildschirmrand. Klick wählt das Schiff aus, ein zweiter
-  Klick fliegt hin. `ALT-T` blendet sie aus und ein.
-- **Benachrichtigungen (Windows):** Reparatur fertig, angekommen, Frachtraum voll, Abbau fertig, Schiff zerstört –
-  und wenn ein Gebäude, eine Forschung oder ein Schiffsbau fertig ist.
+- **Flottenleiste:** Schiffe 1–8 mit Status, Restzeit und geschützter Fracht am Bildschirmrand. Klick wählt das Schiff
+  aus, ein zweiter Klick fliegt hin. `ALT-T` blendet sie aus und ein.
+- **Benachrichtigungen (Windows):** Reparatur fertig, angekommen, Frachtraum voll, Abbau fertig, Schiff zerstört,
+  Gebäude, Forschung und Schiffsbau fertig; Erinnerungen für Friedensschild, Tagestruhen und Buffs.
+- **Statistik:** Sitzung, Heute und Woche im Spielerprofil.
 - **Chat-Hervorhebung:** eigene Stichwörter in Farbe.
 - **Kampf-Kurzfassung:** Ergebnis, Schaden, Crew und Beute unter dem Kampfbericht, auch für Armadas; als Bild für
   Discord kopierbar.
 - **Galaxie-Zoom:** weiter herauszoomen und schneller zoomen.
 
 ### Komfort
-- **Einstellungen im Spiel (`ALT-E`):** Reiter Allgemein, Allianz und Sync – alles per Klick, ohne Datei.
-- **NGO-Startprofil:** Verteidigungstermine, Mining-Abkommen-Tipps und Grundwerte sind beim ersten Start schon
-  eingestellt.
+- **Einstellungen im Spiel (`ALT-E`):** Reiter Allgemein, Benachrichtigungen, Allianz und Sync – alles per Klick,
+  ohne Datei.
+- **Alle Reiter raffinieren** und **Offizier-Reiter** (siehe oben).
+- **NGO-Startprofil:** Mining-Abkommen-Tipps und Grundwerte sind beim ersten Start schon eingestellt.
 - **Sync im Spiel:** den next.spocks.club-Token direkt im Panel eintragen.
 - **Update-Hinweis:** meldet im Ladebildschirm und im Panel, wenn es eine neue NGO-Version gibt (lädt nichts selbst).
 - **Fenster und Vollbild:** Größe und Position bleiben; `F11` schaltet randlos um.
 
-## Als Nächstes (Release 2)
-Auftrags-Restzeiten unter der Flottenleiste, Buff-Erinnerung, Tagesziele-Erinnerung und Kampf-Statistik. Geprüft
-werden außerdem ein Mining-Abkommen-Hinweis an der Mine, eine Freund-/Feind-Liste und eine Feierabend-Bilanz.
+## Als Nächstes (Release 3)
+Geprüft werden ein Mining-Abkommen-Hinweis an der Mine und eine Freund-/Feind-Liste.
 
 **Wichtig:** Die Einstellungsdatei nie komplett posten – im Abschnitt `[sync]` steht dein Token. Fehler bitte im
 NGO-Discord melden, am besten mit Screenshot und `community_patch.log`.
