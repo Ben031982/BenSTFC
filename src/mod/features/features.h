@@ -10,6 +10,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct ButtonAndTextOptionWidget;
@@ -313,6 +314,26 @@ extern const Feature kSessionProbe;
 // war_probe.cc (temporary read test, spielwiese only)
 extern const Feature kWarProbe;
 #endif
+
+// war_mode.cc
+extern const Feature kWarMode;
+// An alliance the game's diplomacy marks; tag and name stay empty until the game loaded its profile.
+struct WarAlliance {
+  int64_t     id = 0;
+  std::string tag;
+  std::string name;
+  // war_mode::Diplomacy.
+  int32_t status = 0;
+};
+// Whether the alliance's diplomacy came yet; the game loads it with the alliance screens.
+bool WarDiplomacyLoaded();
+std::vector<WarAlliance> WarDiplomacy();
+// From the alliance profiles the game loaded: the name of the alliance with this tag, empty when none came, and its
+// diplomacy status, none when it is not marked or unknown.
+std::string            WarAllianceName(std::string_view tag);
+std::optional<int32_t> WarDiplomacyStatus(std::string_view tag);
+// The alliance tag of the player with this name, from the player profiles the game loaded; empty when unknown.
+std::string WarPlayerAlliance(std::string_view name);
 
 // refinery_all.cc
 extern const Feature kRefineryAll;

@@ -228,6 +228,8 @@ constexpr const Feature* kFeatures[] = {
     // war_probe.cc (temporary read test, spielwiese only)
     &kWarProbe,
 #endif
+    // war_mode.cc
+    &kWarMode,
     // refinery_all.cc
     &kRefineryAll,
     // officer_tabs.cc

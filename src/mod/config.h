@@ -505,6 +505,11 @@ public:
     bool officer_tabs = true;
     // Look on GitHub for a newer NGO release and say so in the settings panel and on a loading screen.
     bool update_check = true;
+    // The NGO War Edition's war mode, off by default, and its lists: the enemy alliances by tag and the players
+    // looked for by name, each comma-separated. The lists stay while the war mode is off.
+    bool        war_mode = false;
+    std::string war_alliances;
+    std::string war_watch_players;
   } ui;
 
   struct Sync {

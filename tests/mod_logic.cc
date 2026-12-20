@@ -21,6 +21,7 @@
 #include "features/job_notifications.h"
 #include "features/ngo_settings.h"
 #include "features/officer_tabs.h"
+#include "features/war_mode.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
 #include "reload.h"
@@ -2379,6 +2380,40 @@ void OfficerTabs()
         "[ngo] officer_tabs, on by default");
 }
 
+// [ngo] war_mode: the war lists are cleaned, kept once each and written back as they read.
+void WarModeLists()
+{
+  using namespace war_mode;
+  Check(Clean(" [MAD] ", true) == "MAD" && Clean("a,b\"c\\d", false) == "abcd" && Clean("   ", false).empty()
+            && Clean("[x]", false) == "[x]",
+        "war entries drop commas, quotes and a tag's brackets");
+  Check(Clean("ÄÄÄÄÄ", true) == "ÄÄÄÄ" && Clean("ABCDEFGHIJ", true) == "ABCDEFGH",
+        "war entries are cut on a character boundary");
+  Check(ParseList("SONS, tnit,, sons ,[MAD]", true) == std::vector<std::string>{"SONS", "tnit", "MAD"}
+            && ParseList("", false).empty(),
+        "a war list keeps each entry once, ignoring case");
+  Check(JoinList(ParseList(" SONS ,TNIT", true)) == "SONS, TNIT", "a war list is written back comma-separated");
+  std::vector<std::string> list{"SONS"};
+  Check(Add(list, "sons", true) == Added::kKnown && Add(list, " ", true) == Added::kEmpty
+            && Add(list, "[TNIT]", true) == Added::kAdded && list.back() == "TNIT",
+        "adding to a war list refuses doubles and empty entries");
+  for (int i = 0; list.size() < kMaxEntries; ++i)
+    Add(list, "T" + std::to_string(i), true);
+  Check(Add(list, "FULL", true) == Added::kFull && list.size() == kMaxEntries, "a war list has a limit");
+  Check(Remove(list, 0) && list.front() == "TNIT" && !Remove(list, 99), "removing from a war list");
+  Check(std::string_view(DiplomacyText(1)) == "Feind" && std::string_view(DiplomacyText(5)) == "Vorsicht"
+            && std::string_view(DiplomacyText(42)) == "Neutral",
+        "the game's diplomacy words");
+  toml::table effective;
+  const auto  off = Config::Parse(toml::table{}, effective, false);
+  const auto  on  = Config::Parse(
+      toml::parse("[ngo]\nwar_mode = true\nwar_alliances = \"SONS, TNIT\"\nwar_watch_players = \"Lumi\""), effective,
+      false);
+  Check(!off->ui.war_mode && off->ui.war_alliances.empty() && on->ui.war_mode && on->ui.war_alliances == "SONS, TNIT"
+            && on->ui.war_watch_players == "Lumi",
+        "[ngo] war_mode, off by default, and its lists");
+}
+
 void ShortcutEditing()
 {
   using namespace mod_settings;
@@ -2728,6 +2763,7 @@ int main()
   BattleStats();
   SessionStats();
   OfficerTabs();
+  WarModeLists();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

@@ -393,6 +393,17 @@ refinery_all = true
 # community_patch_officer_presets.toml, on this PC only; nothing is sent to the server. German text.
 officer_tabs = true
 
+# The NGO War Edition's war mode, on or off; in the settings panel (ALT-E) on its "Kriegsmodus" tab. Off, the mod
+# behaves as before and the lists stay. German text.
+war_mode = false
+
+# Enemy alliances by tag, comma-separated, e.g. "SONS, TNIT, MAD". The panel adds and removes them and takes the
+# enemies of the game's alliance diplomacy.
+war_alliances = ""
+
+# Players looked for by name, comma-separated, e.g. "Lumi".
+war_watch_players = ""
+
 # Subgroup: Territory defense
 # ---------------------------
 

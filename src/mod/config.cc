@@ -182,6 +182,9 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "refinery_all"},
     {"ui", "officer_tabs"},
     {"ui", "update_check"},
+    {"ui", "war_mode"},
+    {"ui", "war_alliances"},
+    {"ui", "war_watch_players"},
 };
 
 bool NgoSetting(std::string_view section, std::string_view key)
@@ -1267,6 +1270,9 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "refinery_all", u.refinery_all);
   r.Read("ui", "officer_tabs", u.officer_tabs);
   r.Read("ui", "update_check", u.update_check);
+  r.Read("ui", "war_mode", u.war_mode);
+  r.Read("ui", "war_alliances", u.war_alliances);
+  r.Read("ui", "war_watch_players", u.war_watch_players);
 
   // [sync]
   auto sync = std::make_shared<Sync>();

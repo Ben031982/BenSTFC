@@ -2,7 +2,8 @@
 // views.
 // Its first tab switches and steps the [ngo] settings for what the mod shows, its second the Windows notifications and
 // reminders, its third edits the territory defenses and, for the admiral and a commodore, posts the alliance
-// announcement, its fourth takes the next.spocks.club sync token. Every change
+// announcement, its fourth takes the next.spocks.club sync token, its fifth is the War Edition's war mode: the
+// switch, the enemy alliances and the players looked for. Every change
 // rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
 // clicks each frame; Unity work runs on the frame tick.
 
@@ -14,6 +15,7 @@
 #include "features/overlay_host.h"
 #include "features/territory_schedule.h"
 #include "features/update_check.h"
+#include "features/war_mode.h"
 #include "file.h"
 #include "shortcuts.h"
 #include "text.h"
@@ -212,6 +214,12 @@ enum class SettingsAction : uint8_t {
   kOpenRelease,
   kGameDefenses,
   kNameGame,
+  kWarSwitch,
+  kWarAddAlliance,
+  kWarRemoveAlliance,
+  kWarFromDiplomacy,
+  kWarAddPlayer,
+  kWarRemovePlayer,
 };
 
 struct SettingsControl {
@@ -240,6 +248,9 @@ auto&    settings_announce    = *new il2cpp::GcHandle;
 auto&    settings_draft       = *new std::optional<std::string>;
 // The sync token field. What is typed there is never kept or shown again.
 auto&    settings_token       = *new il2cpp::GcHandle;
+// The war mode tab's fields for a new enemy alliance and a new player.
+auto&    settings_war_alliance = *new il2cpp::GcHandle;
+auto&    settings_war_player   = *new il2cpp::GcHandle;
 // The panel is on screen.
 bool     settings_visible     = false;
 // The settings the panel shows; a reload, also after an edit in the file, builds it again.
@@ -277,6 +288,17 @@ constexpr unity::Color kSettingsNotice{0.23f, 0.19f, 0.08f, 1};
 constexpr unity::Color kSettingsNoticeEdge{1, 0.78f, 0.34f, 1};
 constexpr unity::Color kSettingsNoticeText{1, 0.9f, 0.66f, 1};
 constexpr unity::Color kSettingsNoticeButton{0.42f, 0.33f, 0.09f, 1};
+// The war mode's red: only its tab is red, dimmed while the war mode is off.
+constexpr unity::Color kWarRed{0.70f, 0.14f, 0.10f, 1};
+constexpr unity::Color kWarDim{0.29f, 0.10f, 0.09f, 1};
+constexpr unity::Color kWarTab{0.23f, 0.08f, 0.07f, 1};
+constexpr unity::Color kWarHeader{0.36f, 0.07f, 0.05f, 1};
+constexpr unity::Color kWarHeaderOff{0.18f, 0.08f, 0.07f, 1};
+constexpr unity::Color kWarStripe{1, 0.23f, 0.18f, 1};
+constexpr unity::Color kWarText{1, 0.42f, 0.37f, 1};
+constexpr unity::Color kWarSoft{0.85f, 0.64f, 0.61f, 1};
+constexpr unity::Color kWarLight{1, 0.85f, 0.83f, 1};
+constexpr unity::Color kWarRemoveText{1, 0.70f, 0.67f, 1};
 
 // The update notice above the tabs moves everything below it down by this much.
 constexpr float kSettingsNoticeHeight = 46;
@@ -624,6 +646,80 @@ void OpenReleasePage()
 #endif
 }
 
+// A war mode list, written back as comma-separated text.
+void WriteWarList(std::string_view key, const std::vector<std::string>& list, std::string_view what)
+{ WriteSetting(key, ngo_settings::Quoted(war_mode::JoinList(list)), what); }
+
+// Adds what the field holds to the enemy alliances (`tag`) or the players looked for.
+void AddWarEntry(bool tag)
+{
+  auto*       field = (tag ? settings_war_alliance : settings_war_player).Get<unity::TMP_InputField>();
+  const auto  typed = SettingsFieldText(unity::Alive(field) ? field : nullptr);
+  const auto& ui    = Config::Get().ui;
+  auto        list  = war_mode::ParseList(tag ? ui.war_alliances : ui.war_watch_players, tag);
+  switch (war_mode::Add(list, typed, tag)) {
+  case war_mode::Added::kAdded:
+    WriteWarList(tag ? "war_alliances" : "war_watch_players", list,
+                 (tag ? "Gegner [" : "Spieler ") + list.back() + (tag ? "] hinzugefügt" : " hinzugefügt"));
+    break;
+  case war_mode::Added::kEmpty:
+    SetSettingsStatus(tag ? "Erst einen Allianz-Tag eingeben" : "Erst einen Spielernamen eingeben");
+    break;
+  case war_mode::Added::kKnown:
+    SetSettingsStatus("Steht schon in der Liste");
+    break;
+  case war_mode::Added::kFull:
+    SetSettingsStatus("Die Liste ist voll (" + std::to_string(war_mode::kMaxEntries) + ")");
+    break;
+  }
+}
+
+void RemoveWarEntry(bool tag, int32_t index)
+{
+  const auto& ui   = Config::Get().ui;
+  auto        list = war_mode::ParseList(tag ? ui.war_alliances : ui.war_watch_players, tag);
+  if (index < 0 || static_cast<size_t>(index) >= list.size())
+    return;
+  const auto name = list[static_cast<size_t>(index)];
+  war_mode::Remove(list, static_cast<size_t>(index));
+  WriteWarList(tag ? "war_alliances" : "war_watch_players", list,
+               (tag ? "[" + name + "]" : name) + " entfernt");
+}
+
+// The game's enemies, as its diplomacy marks them, into the enemy alliances.
+void WarFromDiplomacy()
+{
+  if (!WarDiplomacyLoaded()) {
+    SetSettingsStatus("Diplomatie noch nicht geladen – einmal Allianz › Diplomatie öffnen",
+                      std::chrono::seconds(10));
+    return;
+  }
+  auto    list     = war_mode::ParseList(Config::Get().ui.war_alliances, true);
+  int32_t added   = 0;
+  int32_t unnamed = 0;
+  bool    full    = false;
+  for (const auto& alliance : WarDiplomacy()) {
+    if (alliance.status != static_cast<int32_t>(war_mode::Diplomacy::kEnemy))
+      continue;
+    if (alliance.tag.empty()) {
+      ++unnamed;
+      continue;
+    }
+    const auto result = war_mode::Add(list, alliance.tag, true);
+    added += result == war_mode::Added::kAdded ? 1 : 0;
+    full |= result == war_mode::Added::kFull;
+  }
+  if (added > 0) {
+    WriteWarList("war_alliances", list,
+                 std::to_string(added) + (added == 1 ? " Feind" : " Feinde") + " aus der Diplomatie übernommen");
+    return;
+  }
+  SetSettingsStatus(full      ? "Die Liste ist voll (" + std::to_string(war_mode::kMaxEntries) + ")"
+                    : unnamed ? std::string("Allianz-Namen fehlen noch – Allianz › Diplomatie einmal öffnen")
+                              : std::string("Alle Feinde aus der Diplomatie stehen schon drin"),
+                    std::chrono::seconds(8));
+}
+
 // The command waits in the alliance input until PollAnnouncementPost sends it; ShowAnnouncementPost reports how.
 void PostAnnouncement(std::string command)
 {
@@ -727,6 +823,22 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kGameDefenses:
     WriteSetting("defenses_from_game", Config::Get().ui.defenses_from_game ? "false" : "true",
                  Config::Get().ui.defenses_from_game ? "Zeiten aus dem Spiel aus" : "Zeiten aus dem Spiel an");
+    break;
+  case SettingsAction::kWarSwitch:
+    if (Config::Get().ui.war_mode != (control.index == 1))
+      WriteSetting("war_mode", control.index == 1 ? "true" : "false",
+                   control.index == 1 ? "Kriegsmodus an" : "Kriegsmodus aus");
+    break;
+  case SettingsAction::kWarAddAlliance:
+  case SettingsAction::kWarAddPlayer:
+    AddWarEntry(control.action == SettingsAction::kWarAddAlliance);
+    break;
+  case SettingsAction::kWarRemoveAlliance:
+  case SettingsAction::kWarRemovePlayer:
+    RemoveWarEntry(control.action == SettingsAction::kWarRemoveAlliance, control.index);
+    break;
+  case SettingsAction::kWarFromDiplomacy:
+    WarFromDiplomacy();
     break;
   case SettingsAction::kNameGame: {
     // A game territory without a name gets an own defense on its day and time, whose name the player then types.
@@ -1070,6 +1182,106 @@ float BuildSync(SettingsBuilder& b)
   return y + 36;
 }
 
+// A section head in the war mode's tab.
+float WarSection(SettingsBuilder& b, float x, float y, float width, std::string_view title)
+{
+  b.Text(x, y, width, 28, title, kSettingsText, kSettingsGrey);
+  b.Box(x, y + 30, width, 1, kSettingsLine);
+  return y + kSettingsHeader;
+}
+
+// The fifth tab: the war mode's switch, the enemy alliances and the players looked for.
+float BuildWar(SettingsBuilder& b, const Config& config)
+{
+  const float x     = kSettingsPadding;
+  const float width = kSettingsWidth - 2 * kSettingsPadding;
+  const bool  on    = config.ui.war_mode;
+  float       y     = kSettingsTop;
+
+  // The red head with its hazard stripe, dimmed while the war mode is off.
+  b.Box(0, y - 8, kSettingsWidth, 36, on ? kWarHeader : kWarHeaderOff);
+  b.Text(x, y - 8, width, 36, on ? "<b>KRIEGSMODUS · KENNE DEINEN FEIND</b>" : "<b>KRIEGSMODUS</b>", kSettingsText,
+         on ? kWarLight : kWarSoft);
+  for (float stripe = 0; stripe < kSettingsWidth; stripe += 28)
+    b.Box(stripe, y + 28, 14, 5, SettingsFaded(kWarStripe, on));
+  y += 44;
+
+  b.Text(x, y, width - 140, kSettingsRow - 4, "Kriegsmodus", kSettingsText, kSettingsWhite);
+  b.Button(x + width - 112, y + 2, 56, 26, "Aus", on ? kSettingsOff : kSettingsButton,
+           on ? kSettingsGrey : kSettingsWhite, SettingsAction::kWarSwitch, 0);
+  b.Button(x + width - 56, y + 2, 56, 26, "An", on ? kWarRed : kSettingsOff, on ? kSettingsWhite : kSettingsGrey,
+           SettingsAction::kWarSwitch, 1);
+  y += kSettingsRow;
+  b.Text(x, y, width, 22,
+         on ? "An: der Kriegsmodus ist aktiv. Zielliste, Schildzeit und Kriegsbilanz folgen in den nächsten Schritten."
+            : "Aus: der Mod verhält sich wie gewohnt. Deine Listen bleiben gespeichert für den nächsten Krieg.",
+         kSettingsText * 0.8f, kSettingsGrey);
+  y += 34;
+
+  // Side by side, so the tab stays as tall as the others: the enemy alliances, typed by tag or taken from the
+  // game's diplomacy, and the players looked for, by name.
+  const float left   = width - 400;
+  const float right  = x + left + 30;
+  const float column = width - left - 30;
+  const float lists  = y;
+
+  y = WarSection(b, x, y, left, "Gegner-Allianzen");
+  auto* alliance_field  = b.Input(x, y, left - 460, 30, "", static_cast<int32_t>(war_mode::kTagLength) + 2, true);
+  settings_war_alliance = il2cpp::GcHandle::Strong(alliance_field);
+  b.Button(x + left - 450, y, 130, 30, "Hinzufügen", kWarRed, kSettingsWhite, SettingsAction::kWarAddAlliance);
+  b.Button(x + left - 310, y, 310, 30, "Aus Diplomatie übernehmen", kWarTab, kWarRemoveText,
+           SettingsAction::kWarFromDiplomacy);
+  y += 34;
+  b.Text(x, y, left, 22, "Allianz-Tag eintippen, z. B. MAD, dann Hinzufügen", kSettingsText * 0.75f, kSettingsGrey);
+  y += 28;
+  const auto alliances = war_mode::ParseList(config.ui.war_alliances, true);
+  for (size_t index = 0; index < alliances.size(); ++index) {
+    const auto& tag    = alliances[index];
+    const auto  status = WarDiplomacyStatus(tag);
+    b.Text(x, y, 90, 26, "[" + announcements::detail::NoParse(tag) + "]", kSettingsText, on ? kWarText : kWarSoft);
+    b.Text(x + 90, y, left - 390, 26, announcements::detail::NoParse(WarAllianceName(tag)), kSettingsText * 0.9f,
+           kSettingsWhite);
+    b.Text(x + left - 290, y, 180, 26,
+           status ? std::string("Diplomatie: <color=#FF8A80>") + war_mode::DiplomacyText(*status) + "</color>"
+                  : std::string("selbst eingetragen"),
+           kSettingsText * 0.75f, kSettingsGrey);
+    b.Button(x + left - 100, y + 2, 100, 24, "Entfernen", kWarDim, kWarRemoveText, SettingsAction::kWarRemoveAlliance,
+             static_cast<int32_t>(index));
+    y += 30;
+  }
+  if (alliances.empty()) {
+    b.Text(x, y, left, 26, "Noch keine Gegner eingetragen", kSettingsText, kSettingsGrey);
+    y += 30;
+  }
+  const float left_bottom = y;
+
+  y = WarSection(b, right, lists, column, "Gesuchte Spieler");
+  auto* player_field  = b.Input(right, y, column - 140, 30, "", static_cast<int32_t>(war_mode::kNameLength), true);
+  settings_war_player = il2cpp::GcHandle::Strong(player_field);
+  b.Button(right + column - 130, y, 130, 30, "Hinzufügen", kWarRed, kSettingsWhite, SettingsAction::kWarAddPlayer);
+  y += 34;
+  b.Text(right, y, column, 22, "Spielername, z. B. Lumi", kSettingsText * 0.75f, kSettingsGrey);
+  y += 28;
+  const auto players = war_mode::ParseList(config.ui.war_watch_players, false);
+  for (size_t index = 0; index < players.size(); ++index) {
+    const auto& name     = players[index];
+    const auto  alliance = WarPlayerAlliance(name);
+    b.Text(right, y, column - 190, 26, announcements::detail::NoParse(name), kSettingsText * 0.9f, kSettingsWhite);
+    if (!alliance.empty())
+      b.Text(right + column - 185, y, 80, 26, "[" + announcements::detail::NoParse(alliance) + "]",
+             kSettingsText * 0.85f, on ? kWarText : kWarSoft);
+    b.Button(right + column - 100, y + 2, 100, 24, "Entfernen", kWarDim, kWarRemoveText,
+             SettingsAction::kWarRemovePlayer, static_cast<int32_t>(index));
+    y += 30;
+  }
+  if (players.empty()) {
+    b.Text(right, y, column, 26, "Noch keine Spieler eingetragen", kSettingsText, kSettingsGrey);
+    y += 30;
+  }
+  y = std::max(y, left_bottom);
+  return y + 16;
+}
+
 void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 {
   // What is typed into the announcement stays; after a post it starts from what was posted.
@@ -1085,8 +1297,10 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   settings_controls.clear();
   settings_names.clear();
   settings_name_focus = -1;
-  settings_announce   = il2cpp::GcHandle();
-  settings_token      = il2cpp::GcHandle();
+  settings_announce     = il2cpp::GcHandle();
+  settings_token        = il2cpp::GcHandle();
+  settings_war_alliance = il2cpp::GcHandle();
+  settings_war_player   = il2cpp::GcHandle();
 
   il2cpp::GcHandle root;
   auto*            content = unity::CreateUiObject("NgoSettingsContent", panel, root);
@@ -1100,6 +1314,12 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   const auto&     config = Config::Get();
   settings_built_from    = &config;
   b.Text(kSettingsPadding, 22, 600, 34, "<b>NGO-Einstellungen</b>", 26, kSettingsWhite);
+  // While the war mode is on, every tab says so next to the title.
+  if (config.ui.war_mode) {
+    b.Box(kSettingsPadding + 290, 27, 220, 26, kWarRed);
+    b.Text(kSettingsPadding + 290, 27, 220, 26, "<b>KRIEGSMODUS AKTIV</b>", kSettingsText * 0.8f, kSettingsWhite,
+           true);
+  }
   b.Text(kSettingsPadding, 58, 800, 22, "Klick ändert sofort und speichert in deine Einstellungsdatei · ALT-E schließt",
          kSettingsText * 0.85f, kSettingsGrey);
   b.Button(kSettingsWidth - kSettingsPadding - 34, 24, 34, 34, "X", kSettingsButton, kSettingsWhite,
@@ -1116,14 +1336,23 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
              kSettingsNoticeText, SettingsAction::kOpenRelease);
     b.shift = kSettingsNoticeHeight;
   }
-  // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync.
-  const std::array<std::pair<const char*, float>, 4> tabs{{
-      {"Allgemein", 120}, {"Benachrichtigungen", 200}, {"Allianz", 120}, {"Sync", 120}}};
+  // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync, 4 war mode. The war mode's tab is always
+  // red, full while the war mode is on.
+  constexpr int32_t kWarTabIndex = 4;
+  const std::array<std::pair<const char*, float>, 5> tabs{{
+      {"Allgemein", 120}, {"Benachrichtigungen", 200}, {"Allianz", 120}, {"Sync", 120}, {"Kriegsmodus", 150}}};
   float tab_x = kSettingsPadding;
   for (int32_t tab = 0; tab < static_cast<int32_t>(tabs.size()); ++tab) {
     const auto [name, width] = tabs[static_cast<size_t>(tab)];
-    b.Button(tab_x, 92, width, 36, name, settings_tab == tab ? kSettingsButton : kSettingsTabOff,
-             settings_tab == tab ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, tab);
+    const bool chosen        = settings_tab == tab;
+    if (tab == kWarTabIndex) {
+      const bool on = config.ui.war_mode;
+      b.Button(tab_x, 92, width, 36, name, chosen ? (on ? kWarRed : kWarDim) : kWarTab,
+               chosen ? kSettingsWhite : (on ? kWarText : kWarSoft), SettingsAction::kTab, tab);
+    } else {
+      b.Button(tab_x, 92, width, 36, name, chosen ? kSettingsButton : kSettingsTabOff,
+               chosen ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, tab);
+    }
     tab_x += width + 4;
   }
   b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
@@ -1133,18 +1362,22 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   float tallest = 0;
   {
     SettingsBuilder measure{content, font, scale, b.shift, true};
-    for (int32_t tab = 0; tab < 3; ++tab)
+    for (const int32_t tab : {0, 1, 2, kWarTabIndex})
       if (tab != settings_tab)
-        tallest = std::max(tallest, tab <= 1 ? BuildSettingItems(measure, config, tab == 1)
-                                             : BuildAlliance(measure, config));
+        tallest = std::max(tallest, tab <= 1   ? BuildSettingItems(measure, config, tab == 1)
+                                    : tab == 2 ? BuildAlliance(measure, config)
+                                               : BuildWar(measure, config));
   }
-  // Measuring the alliance tab touched its fields' handles; the tab built below sets its own.
+  // Measuring the alliance and war tabs touched their fields' handles; the tab built below sets its own.
   settings_names.clear();
-  settings_announce = il2cpp::GcHandle();
+  settings_announce     = il2cpp::GcHandle();
+  settings_war_alliance = il2cpp::GcHandle();
+  settings_war_player   = il2cpp::GcHandle();
 
   float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
                  : settings_tab == 2 ? BuildAlliance(b, config)
-                                     : BuildSync(b);
+                 : settings_tab == 3 ? BuildSync(b)
+                                     : BuildWar(b, config);
   bottom = std::max(bottom, tallest) + 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
          File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
@@ -1249,8 +1482,11 @@ void SettingsPanelFrame()
   settings_name_focus = focused;
   auto*      announce = settings_announce.Get<unity::TMP_InputField>();
   auto*      token    = settings_token.Get<unity::TMP_InputField>();
+  auto*      war_tag  = settings_war_alliance.Get<unity::TMP_InputField>();
+  auto*      war_name = settings_war_player.Get<unity::TMP_InputField>();
   const bool typing   = focused >= 0 || (unity::Alive(announce) && announce->isFocused())
-                      || (unity::Alive(token) && token->isFocused());
+                      || (unity::Alive(token) && token->isFocused()) || (unity::Alive(war_tag) && war_tag->isFocused())
+                      || (unity::Alive(war_name) && war_name->isFocused());
 
   const auto now = std::chrono::steady_clock::now();
   if (settings_refresh_at.time_since_epoch().count() != 0 && now >= settings_refresh_at && !typing) {
