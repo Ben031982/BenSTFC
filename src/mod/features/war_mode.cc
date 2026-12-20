@@ -4,13 +4,18 @@
 // "Kriegsmodus" tab shows and edits the lists; war_mode.h holds the lists' logic.
 // While the war mode is on, every station scan also goes into the raid list (raid_list.h), with the system the HUD
 // names at that moment, kept in community_patch_raid_list.toml on this PC only.
+// And every fight against an enemy alliance goes into the war balance (war_balance.h): the game's battle headers say
+// who fought whom and who won, the battle reports the game loads say what changed hands. Kept in
+// community_patch_war_balance.toml on this PC only; the statistics' "Krieg" tab shows it.
 
 #include "config.h"
 #include "features/features.h"
 #include "features/raid_list.h"
+#include "features/war_balance.h"
 #include "features/war_mode.h"
 #include "file.h"
 #include "game/app.h"
+#include "game/battle.h"
 #include "game/hud.h"
 #include "game/server.h"
 #include "game/ui.h"
@@ -34,6 +39,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace
@@ -70,6 +76,20 @@ bool                       war_raid_loaded  = false;
 uint64_t                   war_raid_version = 1;
 // When the names and the 24 h were last looked at.
 std::chrono::steady_clock::time_point war_raid_checked{};
+
+// The war balance; game thread only.
+constexpr std::string_view kWarBalanceFile   = "community_patch_war_balance.toml";
+auto&                      war_balance_state = *new war_balance::State;
+bool                       war_balance_loaded  = false;
+uint64_t                   war_balance_version = 1;
+std::chrono::steady_clock::time_point war_balance_checked{};
+// Battle headers decided on; those whose enemy profile is not there yet, since when they wait.
+auto& war_balance_seen    = *new std::unordered_set<int64_t>;
+auto& war_balance_waiting = *new std::unordered_map<int64_t, std::chrono::steady_clock::time_point>;
+// Battle reports read off the server answers by battle id: what changed hands; under war_mode_mutex.
+constexpr size_t kWarReportsKept = 500;
+auto&             war_mode_reports      = *new std::map<int64_t, std::map<int64_t, int64_t>>;
+std::atomic<bool> war_mode_reports_wait = false;
 
 std::string WarModeLower(std::string_view text)
 {
@@ -155,6 +175,23 @@ void WarModeScan(std::span<const uint8_t> span)
   war_mode_scans_wait = true;
 }
 
+// A battle report, kept for the frame while the war mode is on.
+void WarModeReport(std::span<const uint8_t> span)
+{
+  war_mode_pb::JournalResponse message;
+  if (!WarModeParse(span, message) || message.id() == 0)
+    return;
+  std::map<int64_t, int64_t> moved;
+  for (const auto& [resource, amount] : message.resourcestransferred())
+    if (amount > 0)
+      moved[resource] += amount;
+  std::scoped_lock lock(war_mode_mutex);
+  war_mode_reports[message.id()] = std::move(moved);
+  while (war_mode_reports.size() > kWarReportsKept)
+    war_mode_reports.erase(war_mode_reports.begin());
+  war_mode_reports_wait = true;
+}
+
 void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsing_context,
                                         ServiceResponse* service_response, MethodInfo* method)
 {
@@ -175,6 +212,10 @@ void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsin
         break;
       case EntityGroup::Kind::StarbaseDetailedScan:
         WarModeScan(bytes->Span());
+        break;
+      case EntityGroup::Kind::BattleReport:
+        if (Config::Get().ui.war_mode)
+          WarModeReport(bytes->Span());
         break;
       default:
         break;
@@ -227,6 +268,164 @@ void WarRaidSave()
   std::filesystem::rename(temporary, path, error);
   if (error)
     spdlog::warn("[WarMode] could not replace {}: {}", kRaidListFile, error.message());
+}
+
+// --- The war balance ---
+
+void WarBalanceLoad()
+{
+  war_balance_loaded = true;
+  const auto      path = File::Path(kWarBalanceFile);
+  std::error_code error;
+  if (std::filesystem::exists(path, error))
+    try {
+      const auto name   = path.u8string();
+      war_balance_state = war_balance::FromToml(
+          toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size())));
+      spdlog::info("[WarMode] read {} fights from {}", war_balance_state.fights.size(), kWarBalanceFile);
+    } catch (const std::exception& exception) {
+      war_balance_state = {};
+      spdlog::warn("[WarMode] could not read {}: {}; starting a new war balance", kWarBalanceFile, exception.what());
+    }
+  // The war begins when the war mode is first on.
+  if (war_balance_state.started == 0)
+    war_balance_state.started = WarModeNow();
+}
+
+void WarBalanceSave()
+{
+  ++war_balance_version;
+  std::ostringstream text;
+  text << "# Kriegsbilanz der NGO War Edition, nur auf diesem PC. Die Mod schreibt diese Datei selbst; \"Neuer Krieg\" "
+          "in der Statistik leert sie.\n\n"
+       << war_balance::ToToml(war_balance_state) << '\n';
+  const auto path      = File::Path(kWarBalanceFile);
+  auto       temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    file << text.str();
+    if (!file) {
+      spdlog::warn("[WarMode] could not write {}", kWarBalanceFile);
+      return;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error)
+    spdlog::warn("[WarMode] could not replace {}: {}", kWarBalanceFile, error.message());
+}
+
+const char* WarBalanceKindText(const war_balance::Fight& fight)
+{
+  switch (fight.kind) {
+  case war_balance::Kind::kStation:
+    return fight.ours ? "station attack by us" : "station attack on us";
+  case war_balance::Kind::kMining:
+    return fight.ours ? "cargo raid by us" : "cargo raid on us";
+  default:
+    return fight.ours ? "ship fight started by us" : "ship fight started by them";
+  }
+}
+
+// What a report moved, into its fight; false when the fight is not kept.
+bool WarBalanceApply(int64_t id, const std::map<int64_t, int64_t>& moved)
+{
+  auto* fight = war_balance_state.Find(id);
+  if (!fight || !war_balance::Report(*fight, moved))
+    return false;
+  int64_t total = 0;
+  for (const auto& [resource, amount] : moved)
+    total += amount;
+  spdlog::info("[WarMode] battle report {} read for the war balance: {} against {} [{}], {} resources ({} in all) {}",
+               id, WarBalanceKindText(*fight), fight->name, fight->tag, moved.size(), total,
+               fight->won ? "taken" : "lost");
+  return true;
+}
+
+// The battle headers the game holds: each fight against an enemy alliance since the war began goes in once.
+bool WarBalanceBattles()
+{
+  auto* manager = BattleResultsManager::Instance();
+  auto* service = manager ? manager->service() : nullptr;
+  auto* list    = service ? service->Headers() : nullptr;
+  if (!list)
+    return false;
+  const auto enemies = war_mode::ParseList(Config::Get().ui.war_alliances, true);
+  const auto clock   = std::chrono::steady_clock::now();
+  bool       changed = false;
+  for (auto* header : il2cpp::Items(reinterpret_cast<il2cpp::List<BattleResultHeader*>*>(list))) {
+    if (!header)
+      continue;
+    const auto id = header->Id();
+    if (id == 0 || war_balance_seen.contains(id))
+      continue;
+    const bool our_station   = header->IsPlayerStarbase();
+    const bool their_station =
+        !our_station && (header->IsEnemyStarbase() || header->Type() == ::BattleType::Base);
+    if ((!our_station && !their_station && !header->IsPlayerVersusPlayer()) || header->IsArmadaBattle()) {
+      war_balance_seen.insert(id);
+      continue;
+    }
+    const auto time = header->StartTime().UnixSeconds().value_or(0);
+    if (time < war_balance_state.started) {
+      war_balance_seen.insert(id);
+      continue;
+    }
+    auto*             enemy = header->EnemyUserProfile();
+    war_balance::Fight fight;
+    fight.user = enemy ? il2cpp::ToUtf8(enemy->UserId()) : std::string();
+    fight.name = enemy ? il2cpp::ToUtf8(enemy->name()) : std::string();
+    fight.tag  = il2cpp::ToUtf8(header->EnemyAllianceTag());
+    {
+      std::scoped_lock lock(war_mode_mutex);
+      const auto       profile = war_mode_profiles.find(fight.user);
+      if (profile != war_mode_profiles.end()) {
+        if (fight.name.empty())
+          fight.name = profile->second.name;
+        if (fight.tag.empty())
+          if (const auto alliance = war_mode_alliances.find(profile->second.alliance);
+              alliance != war_mode_alliances.end())
+            fight.tag = alliance->second.tag;
+      }
+    }
+    // Without the enemy's profile, the alliance is not known yet: tried again for five minutes.
+    if (fight.user.empty() || (fight.tag.empty() && fight.name.empty())) {
+      const auto waiting = war_balance_waiting.try_emplace(id, clock).first;
+      if (clock - waiting->second < std::chrono::minutes(5))
+        continue;
+      war_balance_waiting.erase(waiting);
+      war_balance_seen.insert(id);
+      continue;
+    }
+    war_balance_waiting.erase(id);
+    war_balance_seen.insert(id);
+    const bool enemy_alliance = !fight.tag.empty() && std::ranges::any_of(enemies, [&](const std::string& entry) {
+      return war_mode::SameEntry(entry, fight.tag);
+    });
+    if (!enemy_alliance)
+      continue;
+    fight.id   = id;
+    fight.time = time;
+    fight.kind = our_station || their_station ? war_balance::Kind::kStation : war_balance::Kind::kPvp;
+    fight.ours = their_station || (!our_station && header->IsPlayerInitiator());
+    fight.won  = header->IsPlayerWinner();
+    std::optional<std::map<int64_t, int64_t>> report;
+    {
+      std::scoped_lock lock(war_mode_mutex);
+      if (const auto found = war_mode_reports.find(id); found != war_mode_reports.end())
+        report = found->second;
+    }
+    spdlog::info("[WarMode] fight kept in the war balance: {} against {} [{}], {}; its battle report is {}",
+                 WarBalanceKindText(fight), fight.name, fight.tag, fight.won ? "won" : "lost",
+                 report ? "here" : "not loaded yet");
+    if (war_balance::Add(war_balance_state, std::move(fight))) {
+      changed = true;
+      if (report)
+        WarBalanceApply(id, *report);
+    }
+  }
+  return changed;
 }
 
 // The system the HUD names, in the system view; empty elsewhere.
@@ -306,6 +505,26 @@ void WarModeFrame()
   }
   if (changed)
     WarRaidSave();
+
+  // The war balance: new battle headers every two seconds, reports as they come.
+  if (!war_balance_loaded)
+    WarBalanceLoad();
+  bool balance = false;
+  if (now - war_balance_checked > std::chrono::seconds(2)) {
+    war_balance_checked = now;
+    balance |= WarBalanceBattles();
+  }
+  if (war_mode_reports_wait.exchange(false)) {
+    std::map<int64_t, std::map<int64_t, int64_t>> reports;
+    {
+      std::scoped_lock lock(war_mode_mutex);
+      reports = war_mode_reports;
+    }
+    for (const auto& [id, moved] : reports)
+      balance |= WarBalanceApply(id, moved);
+  }
+  if (balance)
+    WarBalanceSave();
 }
 
 void ResetWarMode()
@@ -313,6 +532,7 @@ void ResetWarMode()
   std::scoped_lock lock(war_mode_mutex);
   war_mode_scans.clear();
   war_mode_scans_wait = false;
+  war_balance_waiting.clear();
 }
 
 bool InstallWarMode()
@@ -334,6 +554,27 @@ const raid_list::State& RaidList()
 
 uint64_t RaidListVersion()
 { return war_raid_version; }
+
+const war_balance::State& WarBalance()
+{
+  if (!war_balance_loaded)
+    WarBalanceLoad();
+  return war_balance_state;
+}
+
+uint64_t WarBalanceVersion()
+{ return war_balance_version; }
+
+void WarBalanceNewWar()
+{
+  if (!war_balance_loaded)
+    WarBalanceLoad();
+  war_balance::NewWar(war_balance_state, WarModeNow());
+  war_balance_seen.clear();
+  war_balance_waiting.clear();
+  spdlog::info("[WarMode] a new war begins: the war balance starts empty");
+  WarBalanceSave();
+}
 
 void RaidListRemove(std::string_view user)
 {

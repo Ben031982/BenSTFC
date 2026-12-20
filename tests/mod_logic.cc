@@ -22,6 +22,7 @@
 #include "features/ngo_settings.h"
 #include "features/officer_tabs.h"
 #include "features/raid_list.h"
+#include "features/war_balance.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
@@ -2808,6 +2809,74 @@ void StreamerText()
   Check(ReplaceAll("text", "", "x") == "text", "an empty name changes nothing");
 }
 
+void WarBalance()
+{
+  using namespace war_balance;
+  State state;
+  NewWar(state, 1000);
+  const auto fight = [](int64_t id, int64_t time, Kind kind, bool ours, bool won, std::string tag) {
+    Fight f;
+    f.id   = id;
+    f.time = time;
+    f.kind = kind;
+    f.ours = ours;
+    f.won  = won;
+    f.user = "user" + std::to_string(id);
+    f.name = "Name" + std::to_string(id);
+    f.tag  = std::move(tag);
+    return f;
+  };
+  Check(!Add(state, fight(1, 900, Kind::kStation, true, true, "MAD")), "a fight before the war began is not counted");
+  Check(Add(state, fight(2, 1100, Kind::kStation, true, true, "MAD")), "a station attack after the war began counts");
+  Check(!Add(state, fight(2, 1100, Kind::kStation, true, true, "MAD")), "a fight is counted once");
+  Check(Add(state, fight(3, 1200, Kind::kStation, false, false, "SONS")), "an attack on our station counts");
+  Check(Add(state, fight(4, 1300, Kind::kPvp, true, true, "MAD")), "a fight between ships counts");
+  Check(Add(state, fight(5, 1250, Kind::kPvp, false, false, "MAD")), "a fight we were attacked in counts");
+  Check(state.fights[2].id == 5, "the fights stay in time order");
+
+  Check(Report(*state.Find(2), {{kParsteel, 718'000'000'000}, {743985951, 38'000'000}}),
+        "the station attack's report is read");
+  Check(!Report(*state.Find(2), {{kParsteel, 1}}), "a report is read once");
+  Report(*state.Find(3), {{kParsteel, 8'100'000'000}});
+  Report(*state.Find(4), {{2614028847, 4'500'000}});
+  Report(*state.Find(5), {});
+  Check(state.Find(2)->loot.at(kParsteel) == 718'000'000'000 && state.Find(2)->lost.empty(),
+        "what a won fight moved is loot");
+  Check(state.Find(3)->lost.at(kParsteel) == 8'100'000'000 && state.Find(3)->loot.empty(),
+        "what a lost fight moved is lost");
+  Check(state.Find(4)->kind == Kind::kMining, "a fight between ships that moved cargo is a mining raid");
+  Check(state.Find(5)->kind == Kind::kPvp && state.Find(5)->report, "a fight between ships without cargo stays PvP");
+
+  const auto summary = Summarize(state, 3);
+  Check(summary.fights == 4 && summary.won == 2 && summary.lost == 2, "the summary counts won and lost fights");
+  Check(summary.station_ours == 1 && summary.station_theirs == 1, "the summary counts station attacks both ways");
+  Check(summary.looted_stations == 1 && summary.robbed == 1 && summary.reports == 4,
+        "the summary counts looted stations, robberies and reports");
+  Check(summary.ships.won == 1 && summary.ships.lost == 1, "the summary counts fights between ships with raids");
+  Check(summary.sides.size() == 2 && summary.sides[0].tag == "MAD" && summary.sides[0].fights == 3
+            && summary.sides[0].loot == 718'000'000'000 && summary.sides[0].last == 1300
+            && summary.sides[0].kinds[static_cast<size_t>(Kind::kMining)].won == 1
+            && summary.sides[1].lost == 8'100'000'000,
+        "the summary sums each alliance, the most fights first");
+  Check(summary.recent.size() == 3 && summary.recent[0]->id == 4 && summary.recent[2]->id == 3,
+        "the summary lists the newest fights first");
+  const auto order = ResourceOrder(summary);
+  Check(order.size() == 3 && order[0] == kParsteel && order[2] == 2614028847,
+        "the resources are ordered by how much moved");
+
+  const auto again = FromToml(ToToml(state));
+  Check(again.started == 1000 && again.fights.size() == 4 && again.fights[0].id == 2
+            && again.fights[0].loot.at(kParsteel) == 718'000'000'000 && again.fights[0].tag == "MAD"
+            && again.fights[2].kind == Kind::kPvp && again.fights[3].kind == Kind::kMining && again.fights[3].report,
+        "the war balance file reads back what it holds");
+
+  NewWar(state, 5000);
+  Check(state.started == 5000 && state.fights.empty(), "a new war starts empty");
+  for (int64_t i = 0; i < static_cast<int64_t>(kMaxFights) + 5; ++i)
+    Add(state, fight(10 + i, 5000 + i, Kind::kPvp, true, true, "MAD"));
+  Check(state.fights.size() == kMaxFights && state.fights.front().id == 15, "the oldest fights go past the limit");
+}
+
 int main()
 {
   ShipHints();
@@ -2838,6 +2907,7 @@ int main()
   OfficerTabs();
   WarModeLists();
   RaidList();
+  WarBalance();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

@@ -599,6 +599,14 @@ struct BattleResultHeader : il2cpp::Object {
   { return Get<"IsArmadaBattle", bool>(); }
   bool IsPlayerVersusPlayer()
   { return Get<"IsPlayerVersusPlayer", bool>(); }
+  bool IsPlayerInitiator()
+  { return Get<"IsPlayerInitiator", bool>(); }
+  // The enemy's alliance profile, read untyped for its tag; null when the enemy has none or it is not loaded.
+  Il2CppString* EnemyAllianceTag()
+  {
+    auto* alliance = Get<"EnemyAllianceProfile", il2cpp::Object*>();
+    return alliance ? alliance->Field<"tag_", Il2CppString*>() : nullptr;
+  }
 
   // The player's side as the journal sums it up.
   JournalFleetSummary* playerFleetSummary()

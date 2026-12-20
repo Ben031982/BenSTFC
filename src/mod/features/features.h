@@ -320,6 +320,10 @@ namespace raid_list
 {
 struct State;
 }
+namespace war_balance
+{
+struct State;
+}
 extern const Feature kWarMode;
 // An alliance the game's diplomacy marks; tag and name stay empty until the game loaded its profile.
 struct WarAlliance {
@@ -344,6 +348,11 @@ const raid_list::State& RaidList();
 uint64_t                RaidListVersion();
 void                    RaidListRemove(std::string_view user);
 void                    RaidListClear();
+// The war balance (war_balance.h) of the fights against the enemy alliances since the war began; game thread only.
+// The version changes with every change. A new war starts it empty from now.
+const war_balance::State& WarBalance();
+uint64_t                  WarBalanceVersion();
+void                      WarBalanceNewWar();
 
 // war_card.cc
 extern const Feature kWarCard;

@@ -21,12 +21,15 @@
 // of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
 // sessions are counted from the game's list on the next start.
 // A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
-// "Woche"; on Windows its "Für Discord kopieren" button puts the open tab, drawn the same way with GDI, on the
-// clipboard as an image. German text.
+// "Woche", and "Krieg" while the war mode is on (the war balance, war_balance.h, kept by war_mode.cc); on Windows
+// its "Für Discord kopieren" button puts the open tab, drawn the same way with GDI, on the clipboard as an image.
+// German text.
 
 #include "config.h"
 #include "features/features.h"
 #include "features/session_stats.h"
+#include "features/war_balance.h"
+#include "features/war_mode.h"
 #include "file.h"
 
 #include "game/battle.h"
@@ -177,6 +180,8 @@ enum class SessionStatsAction : int32_t {
   kLootRefinery,
   kLootChest,
   kLootOther,
+  kWar,
+  kNewWar,
 };
 
 // The loot card's switch: -1 for all, else the source.
@@ -187,8 +192,11 @@ enum class SessionStatsTab : int32_t {
   kSession = 0,
   kToday,
   kWeek,
+  kWar,
 };
 SessionStatsTab session_stats_tab = SessionStatsTab::kSession;
+// "Neuer Krieg" asks once: a second click until then starts the new war.
+SessionStatsClock::time_point session_stats_new_war_until{};
 struct SessionStatsControl {
   il2cpp::GcHandle   rect;
   SessionStatsAction action;
@@ -1292,6 +1300,7 @@ struct SessionStatsFaction {
 // What the open tab shows: the session, today's game day or this week's.
 struct SessionStatsShown {
   SessionStatsTab                      tab   = SessionStatsTab::kSession;
+  std::string                          star;
   int64_t                              start = 0;
   int64_t                              now   = 0;
   session_stats::Counts                counts;
@@ -1418,8 +1427,12 @@ SessionStatsShown SessionStatsGather(std::string_view star, SessionStatsTab tab)
 {
   SessionStatsShown shown;
   shown.tab   = tab;
+  shown.star  = std::string(star);
   shown.start = session_stats_start;
   shown.now   = SessionStatsNow();
+  // The war balance reads its own data while it is drawn.
+  if (tab == SessionStatsTab::kWar)
+    return shown;
   session_stats::Ledger ledger;
   {
     std::scoped_lock lock(session_stats_mutex);
@@ -1544,6 +1557,9 @@ constexpr unity::Color kSessionStatsClose{0.32f, 0.12f, 0.17f, 1};
 constexpr unity::Color kSessionStatsButton{0.14f, 0.20f, 0.28f, 1};
 constexpr unity::Color kSessionStatsTime{0.478f, 0.12f, 0.165f, 1};
 constexpr unity::Color kSessionStatsTabOn{0.16f, 0.36f, 0.58f, 1};
+constexpr unity::Color kSessionStatsWarOn{0.70f, 0.14f, 0.10f, 1};
+constexpr unity::Color kSessionStatsWarOff{0.29f, 0.10f, 0.09f, 1};
+constexpr unity::Color kSessionStatsWarRed{1, 0.23f, 0.18f, 1};
 constexpr unity::Color kSessionStatsOnline{0.09f, 0.19f, 0.30f, 1};
 constexpr unity::Color kSessionStatsUngrouped{0.25f, 0.32f, 0.40f, 1};
 constexpr unity::Color kSessionStatsRunning{0.07f, 0.19f, 0.31f, 1};
@@ -1818,6 +1834,8 @@ std::string_view SessionStatsTabName(SessionStatsTab tab)
     return "SITZUNG";
   case SessionStatsTab::kToday:
     return "HEUTE";
+  case SessionStatsTab::kWar:
+    return "KRIEG";
   default:
     return "WOCHE";
   }
@@ -1826,6 +1844,17 @@ std::string_view SessionStatsTabName(SessionStatsTab tab)
 std::string SessionStatsSessionCount(size_t count)
 { return count == 1 ? std::string("1 Sitzung") : std::format("{} Sitzungen", count); }
 
+// "9 Std", "2 Tg 5 Std" for how long the war runs.
+std::string SessionStatsWarSpan(int64_t seconds)
+{
+  seconds = std::max<int64_t>(0, seconds);
+  if (seconds < 3600)
+    return std::format("{} Min", seconds / 60);
+  if (seconds < 86400)
+    return std::format("{} Std", seconds / 3600);
+  return std::format("{} Tg {} Std", seconds / 86400, seconds % 86400 / 3600);
+}
+
 // The top bar: the title, the tabs, what the tab covers, and the buttons; the image names the tab in the title and
 // leaves the buttons out.
 void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
@@ -1833,20 +1862,33 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   constexpr float w = kSessionStatsWidth;
   b.Box(0, 0, w, 64, kSessionStatsTop);
   b.Box(0, 63, w, 1, kSessionStatsBorder);
-  float live = 600;
+  const bool war  = Config::Get().ui.war_mode;
+  float      live = war ? 730 : 600;
+  float      wide = 560;
   if (b.Drawing()) {
     b.Text(22, 12, 380, 40, std::format("STATISTIK · {}", SessionStatsTabName(shown.tab)), 27, kSessionStatsWhite);
     live = 410;
   } else {
     b.Text(22, 12, 170, 40, "STATISTIK", 27, kSessionStatsWhite);
-    constexpr std::array<std::pair<std::string_view, SessionStatsAction>, 3> kTabs{{
+    constexpr std::array<std::pair<std::string_view, SessionStatsAction>, 4> kTabs{{
         {"Sitzung", SessionStatsAction::kSession},
         {"Heute", SessionStatsAction::kToday},
         {"Woche", SessionStatsAction::kWeek},
+        {"Krieg", SessionStatsAction::kWar},
     }};
-    for (size_t i = 0; i < kTabs.size(); ++i)
-      b.Button(200 + static_cast<float>(i) * 128, 12, 120, 40, kTabs[i].first,
-               static_cast<size_t>(shown.tab) == i ? kSessionStatsTabOn : kSessionStatsButton, kTabs[i].second);
+    for (size_t i = 0; i < kTabs.size() - (war ? 0 : 1); ++i) {
+      const bool on   = static_cast<size_t>(shown.tab) == i;
+      const auto back = kTabs[i].second == SessionStatsAction::kWar ? (on ? kSessionStatsWarOn : kSessionStatsWarOff)
+                        : on                                        ? kSessionStatsTabOn
+                                                                    : kSessionStatsButton;
+      b.Button(200 + static_cast<float>(i) * 128, 12, 120, 40, kTabs[i].first, back, kTabs[i].second);
+    }
+    if (shown.tab == SessionStatsTab::kWar) {
+      const bool ask = SessionStatsClock::now() < session_stats_new_war_until;
+      b.Button(w - 22 - 48 - 12 - 280 - 12 - 190, 12, 190, 40, ask ? "Wirklich? Nochmal" : "Neuer Krieg",
+               ask ? kSessionStatsWarOn : kSessionStatsWarOff, SessionStatsAction::kNewWar);
+      wide = w - 22 - 48 - 12 - 280 - 12 - 190 - 12 - live;
+    }
   }
   std::string text;
   if (shown.tab == SessionStatsTab::kSession) {
@@ -1857,11 +1899,16 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   } else if (shown.tab == SessionStatsTab::kToday) {
     text = std::format("Spieltag {} ab {:02}:00 · {}", session_stats::DayLabel(shown.today), SessionStatsReset(),
                        SessionStatsSessionCount(shown.sum.sessions.size()));
+  } else if (shown.tab == SessionStatsTab::kWar) {
+    const auto started = WarBalance().started;
+    text = started > 0 ? std::format("seit {} {} · {}", SessionStatsDate(started).substr(0, 6),
+                                     SessionStatsClockOf(started), SessionStatsWarSpan(shown.now - started))
+                       : std::string("seit Kriegsbeginn");
   } else {
     text = std::format("{} – {} · {}", session_stats::DayLabel(shown.first),
                        session_stats::DayLabel(shown.first + 6), SessionStatsSessionCount(shown.sum.sessions.size()));
   }
-  b.Text(live, 14, 560, 36, text, 18, kSessionStatsMuted);
+  b.Text(live, 14, wide, 36, text, 18, kSessionStatsMuted);
   if (b.Drawing()) {
     b.Text(w - 22 - 360, 12, 360, 40, "NGO Community Mod", 16, kSessionStatsMuted, SessionStatsAlign::Right);
     return;
@@ -2588,11 +2635,264 @@ void SessionStatsDays(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
                   15, kSessionStatsWhite, shown.reputation_net < 0 ? kSessionStatsRed : kSessionStatsGreen);
 }
 
+// --- The war balance ---
+
+std::string SessionStatsWarWhen(int64_t time, int64_t now)
+{
+  const auto day = battle_stats::FloorDiv(SessionStatsLocal(time), 86400);
+  if (day == battle_stats::FloorDiv(SessionStatsLocal(now), 86400))
+    return SessionStatsClockOf(time);
+  return SessionStatsDate(time).substr(0, 6) + " " + SessionStatsClockOf(time);
+}
+
+std::string SessionStatsWarKind(const war_balance::Fight& fight)
+{
+  switch (fight.kind) {
+  case war_balance::Kind::kStation:
+    return fight.ours ? "Stationsangriff (wir)" : "Stationsangriff (auf uns)";
+  case war_balance::Kind::kMining:
+    return fight.ours ? "Mining-Überfall (wir)" : "Mining-Überfall (auf uns)";
+  default:
+    return fight.ours ? "PvP (wir)" : "PvP (auf uns)";
+  }
+}
+
+std::string SessionStatsWarCount(int32_t count, std::string_view one, std::string_view many)
+{ return std::format("{} {}", count, count == 1 ? one : many); }
+
+std::string SessionStatsWarLabel(int64_t id, SpecService* specs, std::string_view star)
+{
+  const auto [internal, plain] = SessionStatsResourceName(id, specs);
+  return internal.empty() ? "Rohstoff " + std::to_string(id) : session_stats::LabelOf(internal, plain, star).text;
+}
+
+// The six tiles: fights, loot, losses, the parsteel balance, station attacks both ways, fights between ships.
+void SessionStatsWarTiles(SessionStatsBuilder& b, const war_balance::Summary& summary)
+{
+  const auto looted = war_balance::Parsteel(summary.loot);
+  const auto lost   = war_balance::Parsteel(summary.lost_resources);
+  SessionStatsKpi(b, 0, "KÄMPFE GEGEN GEGNER", battle_stats::Number(summary.fights), kSessionStatsWhite,
+                  std::format("{} · {} verloren", SessionStatsWarCount(summary.won, "Sieg", "Siege"), summary.lost));
+  SessionStatsKpi(b, 1, "ERBEUTET", session_stats::Short(looted), kSessionStatsGold,
+                  std::format("Parstahl · aus {}",
+                              SessionStatsWarCount(summary.looted_stations, "Stationsangriff", "Stationsangriffen")));
+  SessionStatsKpi(b, 2, "VERLOREN", session_stats::Short(lost), kSessionStatsRed,
+                  std::format("Parstahl · {} mit Verlust", SessionStatsWarCount(summary.robbed, "Kampf", "Kämpfe")));
+  SessionStatsKpi(b, 3, "BILANZ PARSTAHL", session_stats::Signed(looted - lost),
+                  looted >= lost ? kSessionStatsGreen : kSessionStatsRed, "erbeutet minus verloren");
+  SessionStatsKpi(b, 4, "STATIONSANGRIFFE", std::format("{} : {}", summary.station_ours, summary.station_theirs),
+                  kSessionStatsBar, "von uns : auf uns");
+  SessionStatsKpi(b, 5, "PVP UND MINING", battle_stats::Number(summary.ships.won + summary.ships.lost),
+                  kSessionStatsBar,
+                  std::format("{} · {} verloren", SessionStatsWarCount(summary.ships.won, "Sieg", "Siege"),
+                              summary.ships.lost));
+}
+
+// One row per enemy alliance, the most fights first.
+void SessionStatsWarSides(SessionStatsBuilder& b, const war_balance::Summary& summary, bool enemies, float x, float y,
+                          float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "NACH GEGNER-ALLIANZ");
+  if (!card)
+    return;
+  b.Text(w - 14 - 460, 10, 460, 22, "gewonnen : verloren · Beute und Verluste in Parstahl", 12, kSessionStatsMuted,
+         SessionStatsAlign::Right, card);
+  if (summary.sides.empty()) {
+    b.Text(14, 60, w - 28, 60,
+           enemies ? "Noch keine Kämpfe gegen deine Gegner-Allianzen seit Kriegsbeginn."
+                   : "Keine Gegner-Allianzen eingetragen: im NGO-Fenster unter „Kriegsmodus“.",
+           16, kSessionStatsMuted, SessionStatsAlign::Left, card, true);
+    return;
+  }
+  constexpr std::array<std::string_view, 3> kKinds{"Stationen", "PvP", "Mining"};
+  const std::array<float, 3> centers{w - 560, w - 470, w - 380};
+  b.Text(84, 38, 200, 22, "Allianz", 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  for (size_t i = 0; i < kKinds.size(); ++i)
+    b.Text(centers[i] - 45, 38, 90, 22, kKinds[i], 12, kSessionStatsMuted, SessionStatsAlign::Center, card);
+  b.Text(w - 300, 38, 140, 22, "erbeutet", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  b.Text(w - 154, 38, 140, 22, "verloren", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  b.Box(14, 64, w - 28, 1, kSessionStatsLine, card);
+
+  constexpr float kRow  = 58;
+  const auto      fits  = static_cast<size_t>((h - 74 - 28) / kRow);
+  const auto      most  = std::max(1, summary.sides.front().fights);
+  const float     names = w - 610 - 84;
+  float           row   = 74;
+  for (size_t i = 0; i < summary.sides.size() && i < fits; ++i, row += kRow) {
+    const auto& side = summary.sides[i];
+    if (auto badge = b.Box(14, row + 6, 58, 34, kSessionStatsWarOn, card))
+      b.Text(0, 0, 58, 34, side.tag.empty() ? "?" : side.tag, side.tag.size() > 4 ? 11 : 14, kSessionStatsWhite,
+             SessionStatsAlign::Center, badge);
+    auto name = WarAllianceName(side.tag);
+    b.Text(84, row, names, 24, name.empty() ? side.tag : name, 17, kSessionStatsWhite, SessionStatsAlign::Left, card);
+    b.Text(84, row + 23, names, 18,
+           std::format("{} · zuletzt {}", SessionStatsWarCount(side.fights, "Kampf", "Kämpfe"),
+                       SessionStatsWarWhen(side.last, SessionStatsNow())),
+           12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+    b.Box(84, row + 45, names, 4, kSessionStatsBarBack, card);
+    b.Box(84, row + 45, std::max(2.0f, names * static_cast<float>(side.fights) / static_cast<float>(most)), 4,
+          kSessionStatsWarRed, card);
+    for (size_t k = 0; k < centers.size(); ++k)
+      b.Text(centers[k] - 45, row + 8, 90, 26, std::format("{} : {}", side.kinds[k].won, side.kinds[k].lost), 17,
+             kSessionStatsWhite, SessionStatsAlign::Center, card);
+    b.Text(w - 300, row + 8, 140, 26, side.loot > 0 ? session_stats::Signed(side.loot) : std::string("0"), 17,
+           side.loot > 0 ? kSessionStatsGreen : kSessionStatsMuted, SessionStatsAlign::Right, card);
+    b.Text(w - 154, row + 8, 140, 26, side.lost > 0 ? "-" + session_stats::Short(side.lost) : std::string("0"), 17,
+           side.lost > 0 ? kSessionStatsRed : kSessionStatsMuted, SessionStatsAlign::Right, card);
+  }
+  std::string foot = "Stationen = Angriffe in beide Richtungen · Mining = Schiffskampf, in dem Fracht erbeutet wurde";
+  if (summary.sides.size() > fits)
+    foot = std::format("+ {} weitere · ", summary.sides.size() - fits) + foot;
+  b.Text(14, h - 28, w - 28, 20, foot, 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+}
+
+// Loot and losses per resource, the most moved first.
+void SessionStatsWarResources(SessionStatsBuilder& b, const war_balance::Summary& summary, std::string_view star,
+                              float x, float y, float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "BEUTE UND VERLUSTE");
+  if (!card)
+    return;
+  b.Text(w - 14 - 300, 10, 300, 22, "aus den Kampfberichten", 12, kSessionStatsMuted, SessionStatsAlign::Right,
+         card);
+  const auto order = war_balance::ResourceOrder(summary);
+  if (order.empty()) {
+    b.Text(14, 60, w - 28, 80,
+           summary.reports == 0 ? "Noch kein Kampfbericht gegen einen Gegner gelesen: die Beute steht in den "
+                                  "Kampfberichten, die das Spiel lädt."
+                                : "In den gelesenen Kampfberichten wechselten keine Rohstoffe den Besitzer.",
+           16, kSessionStatsMuted, SessionStatsAlign::Left, card, true);
+    return;
+  }
+  const std::array<float, 3> edges{w - 264, w - 139, w - 14};
+  constexpr std::array<std::string_view, 3> kHeads{"erbeutet", "verloren", "Bilanz"};
+  b.Text(14, 38, 200, 22, "Rohstoff", 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  for (size_t i = 0; i < edges.size(); ++i)
+    b.Text(edges[i] - 120, 38, 120, 22, kHeads[i], 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  b.Box(14, 64, w - 28, 1, kSessionStatsLine, card);
+  auto*           specs = SessionStatsSpecs();
+  constexpr float kRow  = 32;
+  const auto      fits  = static_cast<size_t>((h - 72 - 30) / kRow);
+  float           row   = 72;
+  for (size_t i = 0; i < order.size() && i < fits; ++i, row += kRow) {
+    const auto id     = order[i];
+    const auto looted = summary.loot.contains(id) ? summary.loot.at(id) : 0;
+    const auto lost   = summary.lost_resources.contains(id) ? summary.lost_resources.at(id) : 0;
+    b.Box(14, row + 9, 10, 10, kSessionStatsBar, card);
+    b.Text(32, row, edges[0] - 120 - 40, 28, SessionStatsWarLabel(id, specs, star), 15, kSessionStatsWhite,
+           SessionStatsAlign::Left, card);
+    b.Text(edges[0] - 120, row, 120, 28, looted > 0 ? session_stats::Signed(looted) : std::string("0"), 15,
+           looted > 0 ? kSessionStatsGreen : kSessionStatsMuted, SessionStatsAlign::Right, card);
+    b.Text(edges[1] - 120, row, 120, 28, lost > 0 ? "-" + session_stats::Short(lost) : std::string("0"), 15,
+           lost > 0 ? kSessionStatsRed : kSessionStatsMuted, SessionStatsAlign::Right, card);
+    b.Text(edges[2] - 120, row, 120, 28, session_stats::Signed(looted - lost), 15,
+           looted >= lost ? kSessionStatsGreen : kSessionStatsRed, SessionStatsAlign::Right, card);
+  }
+  if (order.size() > fits)
+    b.Text(14, row + 2, w - 28, 24, std::format("und {} weitere", order.size() - fits), 13, kSessionStatsMuted,
+           SessionStatsAlign::Left, card);
+}
+
+// The newest fights.
+void SessionStatsWarRecent(SessionStatsBuilder& b, const war_balance::Summary& summary, std::string_view star,
+                           int64_t now, float x, float y, float w, float h)
+{
+  auto card = b.Card(x, y, w, h, "LETZTE KÄMPFE GEGEN GEGNER");
+  if (!card)
+    return;
+  b.Text(w - 14 - 200, 10, 200, 22, std::format("die neuesten {}", summary.recent.size()), 12, kSessionStatsMuted,
+         SessionStatsAlign::Right, card);
+  if (summary.recent.empty())
+    return;
+  const std::array<float, 4> lefts{14, 124, 330, 560};
+  constexpr std::array<std::string_view, 4> kHeads{"Zeit", "Art", "Gegner", "Ergebnis"};
+  for (size_t i = 0; i < lefts.size(); ++i)
+    b.Text(lefts[i], 38, 180, 22, kHeads[i], 12, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  b.Text(w - 14 - 240, 38, 240, 22, "Beute / Verlust", 12, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  b.Box(14, 64, w - 28, 1, kSessionStatsLine, card);
+  auto*           specs = SessionStatsSpecs();
+  constexpr float kRow  = 40;
+  float           row   = 70;
+  for (const auto* fight : summary.recent) {
+    if (row + kRow > h)
+      break;
+    b.Text(lefts[0], row, 106, 30, SessionStatsWarWhen(fight->time, now), 15, kSessionStatsWhite,
+           SessionStatsAlign::Left, card);
+    b.Text(lefts[1], row, 200, 30, SessionStatsWarKind(*fight), 15, kSessionStatsWhite, SessionStatsAlign::Left, card);
+    b.Text(lefts[2], row, 224, 30,
+           (fight->name.empty() ? std::string("Spieler") : fight->name) + " [" + fight->tag + "]", 15,
+           kSessionStatsWhite, SessionStatsAlign::Left, card);
+    b.Text(lefts[3], row, 110, 30, fight->won ? "gewonnen" : "verloren", 15,
+           fight->won ? kSessionStatsGreen : kSessionStatsRed, SessionStatsAlign::Left, card);
+    // The resource most moved, as loot or as loss.
+    std::string  moved = "kein Bericht";
+    unity::Color color = kSessionStatsMuted;
+    if (fight->report) {
+      moved           = "–";
+      const auto& map = fight->won ? fight->loot : fight->lost;
+      const auto  top = std::ranges::max_element(map, {}, [](const auto& entry) { return entry.second; });
+      if (top != map.end()) {
+        moved = (fight->won ? "+" : "-") + session_stats::Short(top->second) + " "
+                + SessionStatsWarLabel(top->first, specs, star);
+        color = fight->won ? kSessionStatsGreen : kSessionStatsRed;
+      }
+    }
+    b.Text(w - 14 - 240, row, 240, 30, moved, 15, color, SessionStatsAlign::Right, card);
+    b.Box(14, row + kRow - 2, w - 28, 1, kSessionStatsLine, card);
+    row += kRow;
+  }
+}
+
+// What the war balance counts and from where.
+void SessionStatsWarNotes(SessionStatsBuilder& b, const war_balance::Summary& summary, float x, float y, float w,
+                          float h)
+{
+  auto card = b.Card(x, y, w, h, "SO ZÄHLT DIE KRIEGSBILANZ");
+  if (!card)
+    return;
+  std::string enemies;
+  for (const auto& tag : war_mode::ParseList(Config::Get().ui.war_alliances, true))
+    enemies += (enemies.empty() ? "" : ", ") + tag;
+  const std::array<std::string, 5> notes{
+      "Gegner: " + (enemies.empty() ? std::string("keine eingetragen") : enemies),
+      "Nur Kämpfe gegen diese Allianzen seit Kriegsbeginn; alle anderen zählen in Sitzung, Heute und Woche.",
+      std::format("Beute = was der Kampfbericht als übertragen zeigt. Kampfberichte gelesen: {} von {}.",
+                  summary.reports, summary.fights),
+      "Mining = Schiffskampf, in dem Fracht den Besitzer wechselte.",
+      "Keine Anfragen an den Server: nur was das Spiel ohnehin lädt.",
+  };
+  const float step = (h - 44) / static_cast<float>(notes.size());
+  float       row  = 40;
+  for (const auto& note : notes) {
+    b.Box(14, row + step / 2 - 3, 6, 6, kSessionStatsWarRed, card);
+    b.Text(30, row, w - 44, step, note, 14, kSessionStatsWhite, SessionStatsAlign::Left, card, true);
+    row += step;
+  }
+}
+
+void SessionStatsWar(SessionStatsBuilder& b, const SessionStatsShown& shown)
+{
+  // A red and dark dashed edge under the top bar, as the war mode's tab has.
+  for (float x = 0; x < kSessionStatsWidth; x += 36)
+    b.Box(x, 64, std::min(18.0f, kSessionStatsWidth - x), 5, kSessionStatsWarRed);
+  const auto summary = war_balance::Summarize(WarBalance(), 7);
+  const bool enemies = !war_mode::ParseList(Config::Get().ui.war_alliances, true).empty();
+  SessionStatsWarTiles(b, summary);
+  SessionStatsWarSides(b, summary, enemies, SessionStatsX(0), 212, SessionStatsSpan(7), 330);
+  SessionStatsWarResources(b, summary, shown.star, SessionStatsX(7), 212, SessionStatsSpan(5), 330);
+  SessionStatsWarRecent(b, summary, shown.star, shown.now, SessionStatsX(0), 554, SessionStatsSpan(7), 368);
+  SessionStatsWarNotes(b, summary, SessionStatsX(7), 554, SessionStatsSpan(5), 368);
+}
+
 // The whole panel inside its one-unit edge, for the game and for the image alike.
 void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
   b.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
   SessionStatsTop(b, shown);
+  if (shown.tab == SessionStatsTab::kWar) {
+    SessionStatsWar(b, shown);
+    return;
+  }
   SessionStatsKpis(b, shown);
   switch (shown.tab) {
   case SessionStatsTab::kSession:
@@ -2616,6 +2916,8 @@ void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
     SessionStatsReputation(b, shown, SessionStatsX(0), 524, SessionStatsSpan(3), 398);
     SessionStatsLoot(b, shown, SessionStatsX(3), 524, SessionStatsSpan(4), 398);
     SessionStatsDays(b, shown, SessionStatsX(7), 524, SessionStatsSpan(5), 398);
+    break;
+  case SessionStatsTab::kWar:
     break;
   }
 }
@@ -2642,6 +2944,8 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
     unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(panel);
   session_stats_controls.clear();
   session_stats_built = SessionStatsClock::now();
+  if (session_stats_tab == SessionStatsTab::kWar && !Config::Get().ui.war_mode)
+    session_stats_tab = SessionStatsTab::kSession;
 
   const auto  area = space->rect();
   const float unit = std::min(area.width * 0.97f / kSessionStatsWidth, area.height * 0.95f / kSessionStatsHeight);
@@ -2949,6 +3253,19 @@ void SessionStatsProfileFrame()
                                  - static_cast<int32_t>(SessionStatsAction::kLootRaid);
           ShowSessionStats(space, text->font());
           break;
+        case SessionStatsAction::kWar:
+          session_stats_tab = SessionStatsTab::kWar;
+          ShowSessionStats(space, text->font());
+          break;
+        case SessionStatsAction::kNewWar:
+          if (SessionStatsClock::now() < session_stats_new_war_until) {
+            session_stats_new_war_until = {};
+            WarBalanceNewWar();
+          } else {
+            session_stats_new_war_until = SessionStatsClock::now() + std::chrono::seconds(5);
+          }
+          ShowSessionStats(space, text->font());
+          break;
         }
         return;
       }
@@ -2971,7 +3288,11 @@ void SessionStatsProfileFrame()
       if (auto* label = session_stats_copy_label.Get<unity::TMP_Text>(); unity::Alive(label))
         label->SetText("Für Discord kopieren");
     }
-    if (SessionStatsClock::now() - session_stats_built >= kSessionStatsRebuild)
+    const bool asked = session_stats_new_war_until != SessionStatsClock::time_point{}
+                       && SessionStatsClock::now() >= session_stats_new_war_until;
+    if (asked)
+      session_stats_new_war_until = {};
+    if (asked || SessionStatsClock::now() - session_stats_built >= kSessionStatsRebuild)
       ShowSessionStats(space, text->font());
     SessionStatsScrollFrame();
   }

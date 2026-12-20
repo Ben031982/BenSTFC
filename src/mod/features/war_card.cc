@@ -75,6 +75,28 @@ std::string WarCardClock(int64_t at)
   return buffer;
 }
 
+// "18:27" today, "06.12. 20:05" on another day.
+std::string WarCardWhen(int64_t at)
+{
+  const auto day = [](int64_t seconds) {
+    const std::time_t time = static_cast<std::time_t>(seconds);
+    std::tm           local{};
+#if _WIN32
+    localtime_s(&local, &time);
+#else
+    localtime_r(&time, &local);
+#endif
+    return local;
+  };
+  const auto then  = day(at);
+  const auto today = day(WarCardNow());
+  if (then.tm_year == today.tm_year && then.tm_yday == today.tm_yday)
+    return WarCardClock(at);
+  char buffer[16];
+  std::strftime(buffer, sizeof buffer, "%d.%m. ", &then);
+  return buffer + WarCardClock(at);
+}
+
 // A property's getter on `object`'s own class or a base; null when it has none.
 const MethodInfo* WarCardGetter(il2cpp::Object* object, const char* name)
 {
@@ -122,6 +144,26 @@ int64_t WarCardTime(il2cpp::Object* object, const char* name, std::string& kind)
   return value > 100'000'000'000 ? value / 1000 : value;
 }
 
+// The seconds a StarbaseShieldData has left by its GetRemainingTimespan(); 0 when it has no such method or none left.
+int64_t WarCardRemaining(il2cpp::Object* shield)
+{
+  for (auto* klass = shield ? shield->klass : nullptr; klass; klass = il2cpp_class_get_parent(klass)) {
+    const auto* method = il2cpp_class_get_method_from_name(klass, "GetRemainingTimespan", 0);
+    if (!method)
+      continue;
+    auto* type = il2cpp_class_from_type(method->return_type);
+    if (!type || il2cpp::ClassName(type) != "System.TimeSpan")
+      return 0;
+    auto* result = il2cpp::detail::InvokeBoxed(method, shield, nullptr);
+    if (!result)
+      return 0;
+    int64_t ticks = 0;
+    std::memcpy(&ticks, il2cpp_object_unbox(result), sizeof(ticks));
+    return ticks > 0 ? ticks / 10'000'000 : 0;
+  }
+  return 0;
+}
+
 // The peace shield in the card's own data (StarbaseData.ShieldData); none when it has none. `what` describes it for
 // the log.
 std::optional<WarCardShield> WarCardGameShield(il2cpp::Object* starbase, std::string& what)
@@ -137,8 +179,13 @@ std::optional<WarCardShield> WarCardGameShield(il2cpp::Object* starbase, std::st
   if (start_kind == "none")
     found.from = WarCardTime(shield, "TriggeredOn", start_kind);
   found.until = WarCardTime(shield, "ExpiryTime", end_kind);
-  what        = "shield data " + il2cpp::ClassName(shield->klass) + ", start " + start_kind + " "
-         + std::to_string(found.from) + ", end " + end_kind + " " + std::to_string(found.until);
+  // A StarbaseShieldData has no times, only the time left.
+  const auto left = found.until > 0 ? 0 : WarCardRemaining(shield);
+  if (left > 0)
+    found.until = WarCardNow() + left;
+  what = "shield data " + il2cpp::ClassName(shield->klass) + ", start " + start_kind + " "
+         + std::to_string(found.from) + ", end " + end_kind + " " + std::to_string(found.until) + ", time left "
+         + std::to_string(left) + " s";
   return found.until > 0 ? std::optional(found) : std::nullopt;
 }
 
@@ -268,7 +315,7 @@ WarCardText WarCardDecide(bool shielded, const std::optional<WarCardShield>& gam
   // No shield: since when, when that is known.
   text.shown  = true;
   text.fill   = false;
-  text.top    = until > 0 ? "<b>SCHILD AUS</b> seit " + WarCardClock(until) : std::string("<b>SCHILD AUS</b>");
+  text.top    = until > 0 ? "<b>SCHILD AUS</b> seit " + WarCardWhen(until) : std::string("<b>SCHILD AUS</b>");
   text.bottom = until > 0 ? "seit " + raid_list::Span(now - until) : std::string("seit wann: unbekannt");
   text.back   = kWarCardOff;
   text.color  = kWarCardRed;

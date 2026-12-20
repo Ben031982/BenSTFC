@@ -1408,7 +1408,8 @@ float BuildRaid(SettingsBuilder& b, const Config& config)
   const auto  tags    = war_mode::ParseList(config.ui.war_alliances, true);
   const auto& list    = RaidList();
   const auto  layout  = raid_list::Arrange(list, now, [&](const raid_list::Entry& entry) {
-    return !enemies || entry.tag.empty()
+    // A player whose profile has not come yet may still be an enemy; one known without an alliance is not.
+    return !enemies || entry.name.empty()
            || std::ranges::any_of(tags, [&](const std::string& tag) { return war_mode::SameEntry(tag, entry.tag); });
   });
   if (!b.measure) {
