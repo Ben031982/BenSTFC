@@ -164,6 +164,11 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
   Schild aus seit … / läuft noch …, Beute, Alter des Scans); oben ohne Schild nach Beute, darunter mit Schild und
   Countdown. Darstellung noch offen; dazu eine kurze Anzeige an der Station in der Systemansicht (nach Auswertung
   Runde 2).
+- [ ] **Schildzeit auf der Spielerkarte** (M) – *Idee Admiral 20.12.*: im Kriegsmodus statt „GESCHÜTZT“ auf der
+  Karte einer fremden Station „Schild bis 18:27 · noch 2 h 53 min“ bzw. „Schild aus seit 14:15 · seit 1 h 19 min“;
+  ohne bekannte Zeit „Schildzeit: erst scannen“. Kriegsmodus aus = Karte wie im Spiel. Schildende laut Runde 2 aus
+  dem Scan sekundengenau (gegengeprüft bei Solray). Offen (kleiner Lesetest): ob die Karte schon ohne Scan das
+  Schildende bekommt – sie zeigt „GESCHÜTZT“ ja ohne Scan.
 - [x] **Kriegsliste** – aufgegangen im Reiter „Kriegsmodus“.
 - [ ] **Basenkarte** (L): feindliche Stationen, die man gesehen hat, je System gemerkt (Allianz, Stufen, Spielernamen,
   „zuletzt gesehen“); Abzeichen über dem Systemnamen in der Galaxiekarte (⚔ 20), alte Daten verblassen; Liste für
