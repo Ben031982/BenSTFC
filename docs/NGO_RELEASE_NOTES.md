@@ -101,8 +101,5 @@ Hattest du schon den Community Mod, ersetze nur die `version.dll`; deine Einstel
 - **Update-Hinweis:** meldet im Ladebildschirm und im Panel, wenn es eine neue NGO-Version gibt (lädt nichts selbst).
 - **Fenster und Vollbild:** Größe und Position bleiben; `F11` schaltet randlos um.
 
-## Als Nächstes (Release 3)
-Geprüft werden ein Mining-Abkommen-Hinweis an der Mine und eine Freund-/Feind-Liste.
-
 **Wichtig:** Die Einstellungsdatei nie komplett posten – im Abschnitt `[sync]` steht dein Token. Fehler bitte im
 NGO-Discord melden, am besten mit Screenshot und `community_patch.log`.
