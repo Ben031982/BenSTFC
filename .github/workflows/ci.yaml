@@ -112,8 +112,9 @@ jobs:
       - name: Build and test
         shell: pwsh
         run: |
-          $tests = if ('${{ github.ref }}' -eq 'refs/heads/spielwiese') { @('test-mod') } else {
-            @('test-toolchains', 'test-codegen', 'test-deps', 'test-il2cpp', 'test-mod', 'test-sync', 'test-spud') }
+          # @() keeps a single test a list; a bare string would be splatted letter by letter.
+          $tests = @(if ('${{ github.ref }}' -eq 'refs/heads/spielwiese') { 'test-mod' } else {
+            'test-toolchains', 'test-codegen', 'test-deps', 'test-il2cpp', 'test-mod', 'test-sync', 'test-spud' })
           zig build install @tests `
             -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug `
             "-Dread-tests=${{ env.NGO_READ_TESTS }}" `
