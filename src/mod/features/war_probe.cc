@@ -30,6 +30,9 @@
 // system that node belongs to, and its players by name and alliance. At most 60 lines each per session.
 // Round 3b: each player list also with the system the HUD names, and 5 seconds later how many of its players have a
 // profile by then, by alliance tag: whether the galaxy badges can count a system's stations without scans.
+// Round 4 (20.12.), for galaxy badges at every zoom: once, the components of the galaxy view and of two star widgets
+// with their fields (which system a widget shows, how it follows its star); then, as the zoom changes, how many star
+// widgets are on and for which systems, with the main camera's position. At most 40 lines of each.
 
 #include "features/features.h"
 #include "game/app.h"
@@ -857,6 +860,175 @@ void WarProbeTexts(SectionID section)
                mesh_examples);
 }
 
+// --- The galaxy's star widgets (round 4) ---
+
+constexpr int kWarProbeGalaxyLines = 40;
+int           war_probe_galaxy_lines   = 0;
+int           war_probe_widget_dumps   = 0;
+bool          war_probe_galaxy_dumped  = false;
+auto&         war_probe_galaxy_shown   = *new std::string;
+WarProbeClock::time_point war_probe_galaxy_at{};
+
+// A simple field's value as text, empty for other types.
+std::string WarProbeSimple(const Il2CppType* type, const char* data)
+{
+  if (!type || type->byref)
+    return {};
+  auto*      klass = il2cpp_class_from_type(type);
+  const auto kind  = type->type;
+  if (kind == IL2CPP_TYPE_STRING) {
+    Il2CppString* text = nullptr;
+    std::memcpy(&text, data, sizeof(text));
+    return text ? "\"" + il2cpp::ToUtf8(text) + "\"" : "null";
+  }
+  if (kind == IL2CPP_TYPE_BOOLEAN)
+    return *reinterpret_cast<const bool*>(data) ? "yes" : "no";
+  if (kind == IL2CPP_TYPE_R4)
+    return std::format("{:g}", *reinterpret_cast<const float*>(data));
+  if (kind == IL2CPP_TYPE_R8)
+    return std::format("{:g}", *reinterpret_cast<const double*>(data));
+  const auto name = klass ? il2cpp::ClassName(klass) : std::string();
+  if (kind == IL2CPP_TYPE_VALUETYPE && (name == "UnityEngine.Vector3" || name == "UnityEngine.Vector2")) {
+    float xyz[3]{};
+    std::memcpy(xyz, data, name.back() == '3' ? 12 : 8);
+    return std::format("({:g} {:g}{})", xyz[0], xyz[1], name.back() == '3' ? std::format(" {:g}", xyz[2]) : "");
+  }
+  const bool number = (kind >= IL2CPP_TYPE_I1 && kind <= IL2CPP_TYPE_U8)
+                      || (kind == IL2CPP_TYPE_VALUETYPE && klass && il2cpp_class_is_enum(klass));
+  if (!number)
+    return {};
+  uint32_t   alignment = 0;
+  const auto size      = klass ? il2cpp_class_value_size(klass, &alignment) : 0;
+  if (size <= 0 || size > 8)
+    return "?";
+  int64_t value = 0;
+  std::memcpy(&value, data, static_cast<size_t>(size));
+  if (size < 8 && (value >> (size * 8 - 1)) & 1)
+    value |= ~((int64_t{1} << (size * 8)) - 1);
+  return std::to_string(value);
+}
+
+// An object's instance fields: simple values, references by class (and name for Unity objects); references whose
+// class sounds like data followed `depth` levels.
+std::string WarProbeFieldsOf(il2cpp::Object* object, int depth)
+{
+  if (!object)
+    return "null";
+  const auto class_name = il2cpp::ClassName(object->klass);
+  std::string text      = class_name + " {";
+  bool        first     = true;
+  for (auto* klass = object->klass; klass; klass = il2cpp_class_get_parent(klass)) {
+    const auto name = il2cpp::ClassName(klass);
+    if (name.starts_with("UnityEngine.") || name == "System.Object")
+      break;
+    void* iter = nullptr;
+    while (auto* field = il2cpp_class_get_fields(klass, &iter)) {
+      if (!field->type || (field->type->attrs & FIELD_ATTRIBUTE_STATIC))
+        continue;
+      const auto* data  = reinterpret_cast<const char*>(object) + field->offset;
+      auto        value = WarProbeSimple(field->type, data);
+      if (value.empty()) {
+        auto* type_class = il2cpp_class_from_type(field->type);
+        if (type_class && !il2cpp_class_is_valuetype(type_class)) {
+          il2cpp::Object* reference = nullptr;
+          std::memcpy(&reference, data, sizeof(reference));
+          const auto kind = reference ? il2cpp::ClassName(reference->klass) : std::string();
+          if (!reference) {
+            value = "null";
+          } else if (auto* component = reference->As<unity::Component>(); component && unity::Alive(reference)) {
+            auto* owner = component->gameObject();
+            value       = std::format("({} on '{}')", kind, owner ? owner->Name() : std::string("?"));
+          } else if (auto* game_object = reference->As<unity::GameObject>(); game_object && unity::Alive(reference)) {
+            value = std::format("(GameObject '{}')", game_object->Name());
+          } else if (depth > 0
+                     && (kind.find("Data") != std::string::npos || kind.find("Context") != std::string::npos
+                         || kind.find("Node") != std::string::npos || kind.find("System") != std::string::npos
+                         || kind.find("Star") != std::string::npos)
+                     && !kind.starts_with("System.")) {
+            value = WarProbeFieldsOf(reference, depth - 1);
+          } else {
+            value = "(" + kind + ")";
+          }
+        } else {
+          value = "(" + (type_class ? il2cpp::ClassName(type_class) : std::string("?")) + ")";
+        }
+      }
+      text += std::format("{}{}={}", first ? "" : ", ", field->name, value);
+      first = false;
+      if (text.size() > 5000)
+        return text + " ...}";
+    }
+  }
+  return text + "}";
+}
+
+// The components on `object` itself, each with its fields.
+void WarProbeComponents(unity::GameObject* object, const std::string& what)
+{
+  auto* components = object ? object->GetComponentsInChildren<unity::Component>(true) : nullptr;
+  if (!components)
+    return;
+  auto* own = object->transform();
+  for (auto* component : il2cpp::Items(components)) {
+    if (!component || component->transform() != own)
+      continue;
+    spdlog::info("[WarProbe] {}: {}", what, WarProbeFieldsOf(component, 2));
+  }
+}
+
+// The galaxy view's star widgets: their components once, then which systems have one as the zoom changes.
+void WarProbeGalaxy(WarProbeClock::time_point now)
+{
+  if (war_probe_galaxy_lines >= kWarProbeGalaxyLines || now - war_probe_galaxy_at < std::chrono::seconds(2))
+    return;
+  war_probe_galaxy_at = now;
+  auto* galaxy = unity::GameObject::Find("NavigationOverlay_Canvas/GalaxyView");
+  auto* root   = galaxy ? galaxy->transform() : nullptr;
+  if (!root)
+    return;
+  if (!war_probe_galaxy_dumped) {
+    war_probe_galaxy_dumped = true;
+    WarProbeComponents(galaxy, "galaxy view component");
+    if (auto* parent = root->parent())
+      WarProbeComponents(parent->gameObject(), "galaxy canvas component");
+  }
+  int32_t     on = 0;
+  std::string names;
+  int32_t     listed = 0;
+  for (auto* widget : root->Children()) {
+    auto* object = widget ? widget->gameObject() : nullptr;
+    if (!object || !object->activeSelf() || !object->NameIs("StarWidgetV2(Clone)"))
+      continue;
+    ++on;
+    auto* label_at = widget->Find("NameAndResources/SystemLabel");
+    auto* owner    = label_at ? label_at->gameObject() : nullptr;
+    auto* label    = owner ? owner->GetComponent<unity::TextMeshProUGUI>() : nullptr;
+    const bool shown = label && label->enabled();
+    if (label && shown && war_probe_widget_dumps < 2) {
+      ++war_probe_widget_dumps;
+      const auto what = std::format("star widget '{}' component", label->text());
+      WarProbeComponents(object, what);
+      if (auto* label_object = label->gameObject())
+        if (auto* parent = label_object->transform()->parent())
+          WarProbeComponents(parent->gameObject(), what + " NameAndResources");
+    }
+    if (label && listed < 40) {
+      ++listed;
+      names += std::format("{}{}{}", names.empty() ? "" : ", ", label->text(), shown ? "" : " (hidden)");
+    }
+  }
+  const auto shown = std::format("{} star widgets on: {}", on, names);
+  if (shown == war_probe_galaxy_shown)
+    return;
+  war_probe_galaxy_shown = shown;
+  ++war_probe_galaxy_lines;
+  auto*      main      = WarProbeCamera::Main();
+  auto*      transform = main ? static_cast<WarProbeTransform*>(main->transform()) : nullptr;
+  const auto position  = transform ? transform->Position() : unity::Vector3{};
+  spdlog::info("[WarProbe] galaxy, main camera at {:.1f} {:.1f} {:.1f}: {}", position.x, position.y, position.z,
+               shown);
+}
+
 void WarProbeFrame()
 {
   const auto now = WarProbeClock::now();
@@ -877,6 +1049,8 @@ void WarProbeFrame()
     war_probe_counted = now;
   }
   const auto section = Hub::CurrentSection();
+  if (section == SectionID::Navigation_Galaxy)
+    WarProbeGalaxy(now);
   if (section != SectionID::Navigation_Galaxy && section != SectionID::Navigation_System)
     return;
   auto& shots = war_probe_shots[static_cast<int32_t>(section)];

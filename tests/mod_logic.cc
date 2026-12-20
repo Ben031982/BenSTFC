@@ -2866,6 +2866,65 @@ void WarSystems()
         "the stations file reads back what it holds");
 }
 
+// A protobuf message for the player list tests: varints and length-delimited fields.
+std::string WarListVarint(uint64_t value)
+{
+  std::string bytes;
+  for (; value > 0x7F; value >>= 7)
+    bytes += static_cast<char>((value & 0x7F) | 0x80);
+  return bytes + static_cast<char>(value);
+}
+
+std::string WarListField(uint32_t number, const std::string& bytes)
+{ return WarListVarint(number << 3 | 2) + WarListVarint(bytes.size()) + bytes; }
+
+std::string WarListNode(uint64_t id, const std::vector<std::string>& users)
+{
+  std::string places;
+  for (const auto& user : users)
+    places += WarListField(1, user);
+  return WarListField(1, WarListVarint(1 << 3) + WarListVarint(id) + WarListField(2, places));
+}
+
+void WarSystemLists()
+{
+  using namespace war_systems;
+  const auto message = WarListNode(1939601784, {"a", "None", "b"}) + WarListNode(7, {"None"})
+                       + WarListNode(313765345, {"c"});
+  const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(message.data()), message.size());
+  const auto                     nodes = ContainerNodes(bytes);
+  Check(nodes.size() == 2 && nodes[0].id == 1939601784 && nodes[0].users == std::vector<std::string>{"a", "b"}
+            && nodes[1].id == 313765345 && nodes[1].users.size() == 1,
+        "a player list gives each node with its players, empty places and empty nodes left out");
+  Check(ContainerNodes(bytes.first(bytes.size() - 2)).size() == 1, "a cut player list gives what it can read");
+
+  std::map<std::string, std::pair<std::string, std::string>> profiles{{"a", {"Anna", "MAD"}}, {"b", {"Bert", "MAD"}}};
+  const auto who = [&](const std::string& user) -> std::optional<std::pair<std::string, std::string>> {
+    const auto found = profiles.find(user);
+    return found == profiles.end() ? std::nullopt : std::optional(found->second);
+  };
+  Lists lists;
+  lists.waiting.push_back({nodes, 1000, {}});
+  Check(Settle(lists, "", 1001, who).empty() && Settle(lists, "Littledove", 1002, who).empty()
+            && lists.waiting[0].system.empty(),
+        "a player list waits a few seconds for the HUD's system");
+  Check(Settle(lists, "Littledove", 1003, who).empty() && lists.waiting[0].system == "Littledove",
+        "a player list takes the system the HUD names after a few seconds, then waits for the profiles");
+  profiles["c"] = {"Carl", "SONS"};
+  const auto seen = Settle(lists, "", 1004, who);
+  Check(seen.size() == 3 && seen[0].system == "Littledove" && seen[0].name == "Anna" && seen[2].tag == "SONS"
+            && seen[2].seen == 1004 && lists.waiting.empty() && lists.nodes.at(313765345) == "Littledove",
+        "with every profile there, a player list's players are stations of its system");
+
+  lists.waiting.push_back({{{313765345, {"d"}}}, 2000, {}});
+  const auto known = Settle(lists, "Eeli", 2000 + kGiveUpSeconds, who);
+  Check(known.size() == 1 && known[0].system == "Littledove" && known[0].name.empty(),
+        "a node found before keeps its system; a missing profile stops waiting after a while");
+  lists.waiting.push_back({{{55, {"e"}}}, 3000, {}});
+  Check(Settle(lists, "", 3000 + kGiveUpSeconds, who).empty() && lists.waiting.empty(),
+        "a player list without a system goes after a while");
+}
+
 void WarBalance()
 {
   using namespace war_balance;
@@ -2997,6 +3056,7 @@ int main()
   RaidSystemNames();
   WarBalance();
   WarSystems();
+  WarSystemLists();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();

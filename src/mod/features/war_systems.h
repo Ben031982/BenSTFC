@@ -5,6 +5,10 @@
 // the enemy alliances each system holds ("⚔ 3 MAD"), faded after 24 hours. A player's station is in one system: a
 // newer sighting elsewhere moves it. The logic without the game, so it can be tested; war_mode.cc keeps the list and
 // war_galaxy.cc draws the badges.
+// Besides scans, the server's player lists (PlayerContainer) count: entering a system, the game receives every
+// station node there with the players whose station it holds, and their profiles a moment later. A list goes to the
+// system the HUD names a few seconds after it came (the lists come while the view changes), or to the system its
+// node was found in before.
 
 #include <toml++/toml.h>
 
@@ -12,6 +16,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -155,5 +163,145 @@ inline State FromToml(const toml::table& table)
       See(state, std::move(station));
     }
   return state;
+}
+// --- The server's player lists ---
+
+inline bool ReadVarint(std::span<const uint8_t> data, size_t& at, uint64_t& value)
+{
+  value = 0;
+  for (int shift = 0; shift < 64 && at < data.size(); shift += 7) {
+    const auto byte = data[at++];
+    value |= static_cast<uint64_t>(byte & 0x7F) << shift;
+    if (!(byte & 0x80))
+      return true;
+  }
+  return false;
+}
+
+// A message's top-level fields: numbers (wire type 0) and byte strings (wire type 2); stops at what it cannot read.
+struct RawField {
+  uint32_t                 number = 0;
+  uint32_t                 wire   = 0;
+  uint64_t                 value  = 0;
+  std::span<const uint8_t> bytes;
+};
+
+inline std::vector<RawField> RawFields(std::span<const uint8_t> data)
+{
+  std::vector<RawField> fields;
+  size_t                at = 0;
+  while (at < data.size()) {
+    uint64_t tag = 0;
+    if (!ReadVarint(data, at, tag))
+      break;
+    RawField field{static_cast<uint32_t>(tag >> 3), static_cast<uint32_t>(tag & 7), 0, {}};
+    if (field.wire == 0) {
+      if (!ReadVarint(data, at, field.value))
+        break;
+    } else if (field.wire == 2) {
+      uint64_t size = 0;
+      if (!ReadVarint(data, at, size) || size > data.size() - at)
+        break;
+      field.bytes = data.subspan(at, static_cast<size_t>(size));
+      at += static_cast<size_t>(size);
+    } else if (field.wire == 1 && data.size() - at >= 8) {
+      at += 8;
+    } else if (field.wire == 5 && data.size() - at >= 4) {
+      at += 4;
+    } else {
+      break;
+    }
+    fields.push_back(field);
+  }
+  return fields;
+}
+
+// One station node of a player list: its id and the players whose station it holds ("None" places left out).
+struct Node {
+  uint64_t                 id = 0;
+  std::vector<std::string> users;
+};
+
+// The nodes of a PlayerContainer message: field 1 per node, with its id (1) and players (2, a user id in field 1).
+inline std::vector<Node> ContainerNodes(std::span<const uint8_t> data)
+{
+  std::vector<Node> nodes;
+  for (const auto& entry : RawFields(data)) {
+    if (entry.number != 1 || entry.wire != 2)
+      continue;
+    Node node;
+    for (const auto& field : RawFields(entry.bytes)) {
+      if (field.number == 1 && field.wire == 0)
+        node.id = field.value;
+      if (field.number == 2 && field.wire == 2)
+        for (const auto& part : RawFields(field.bytes))
+          if (part.number == 1 && part.wire == 2) {
+            std::string user(reinterpret_cast<const char*>(part.bytes.data()), part.bytes.size());
+            if (!user.empty() && user != "None")
+              node.users.push_back(std::move(user));
+          }
+    }
+    if (node.id != 0 && !node.users.empty())
+      nodes.push_back(std::move(node));
+  }
+  return nodes;
+}
+
+inline constexpr int64_t kSettleSeconds = 3;
+inline constexpr int64_t kGiveUpSeconds = 20;
+
+// Player lists waiting for their system and their players' profiles.
+struct Arrival {
+  std::vector<Node> nodes;
+  int64_t           at = 0;
+  std::string       system;
+};
+
+struct Lists {
+  std::vector<Arrival>            waiting;
+  std::map<uint64_t, std::string> nodes; // the system each node was found in
+};
+
+// The lists whose system is known and whose players have profiles (or that waited long enough), as stations seen
+// now. A list takes the system its nodes were found in before, else the one the HUD names `kSettleSeconds` after it
+// came; without one in `kGiveUpSeconds` it goes. `who(user)` gives a player's name and tag once the profile is there.
+template <typename Who>
+std::vector<Station> Settle(Lists& lists, std::string_view hud, int64_t now, const Who& who)
+{
+  std::vector<Station> seen;
+  std::erase_if(lists.waiting, [&](Arrival& arrival) {
+    if (arrival.system.empty()) {
+      for (const auto& node : arrival.nodes)
+        if (const auto known = lists.nodes.find(node.id); known != lists.nodes.end()) {
+          arrival.system = known->second;
+          break;
+        }
+      if (arrival.system.empty() && now - arrival.at >= kSettleSeconds && !hud.empty())
+        arrival.system = std::string(hud);
+    }
+    const bool late = now - arrival.at >= kGiveUpSeconds;
+    if (arrival.system.empty())
+      return late;
+    std::vector<Station> stations;
+    bool                 complete = true;
+    for (const auto& node : arrival.nodes)
+      for (const auto& user : node.users) {
+        Station station{arrival.system, user, {}, {}, now};
+        if (const std::optional<std::pair<std::string, std::string>> profile = who(user)) {
+          station.name = profile->first;
+          station.tag  = profile->second;
+        } else {
+          complete = false;
+        }
+        stations.push_back(std::move(station));
+      }
+    if (!complete && !late)
+      return false;
+    for (const auto& node : arrival.nodes)
+      lists.nodes.emplace(node.id, arrival.system);
+    std::ranges::move(stations, std::back_inserter(seen));
+    return true;
+  });
+  return seen;
 }
 } // namespace war_systems

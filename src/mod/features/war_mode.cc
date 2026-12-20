@@ -8,7 +8,7 @@
 // who fought whom and who won, the battle reports the game loads say what changed hands. Kept in
 // community_patch_war_balance.toml on this PC only; the statistics' "Krieg" tab shows it.
 // The scanned stations are also kept per system for 7 days (war_systems.h, community_patch_war_systems.toml) for the
-// galaxy map's badges.
+// galaxy map's badges, from scans and from the player lists the game receives when entering a system.
 
 #include "config.h"
 #include "features/battle_stats.h"
@@ -35,7 +35,9 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -102,6 +104,11 @@ auto& war_balance_waiting = *new std::unordered_map<int64_t, std::chrono::steady
 constexpr size_t kWarReportsKept = 500;
 auto&             war_mode_reports      = *new std::map<int64_t, std::map<int64_t, int64_t>>;
 std::atomic<bool> war_mode_reports_wait = false;
+// Player lists off the server answers, under war_mode_mutex; then waiting for their system, game thread only.
+auto&             war_mode_lists_new  = *new std::vector<war_systems::Arrival>;
+std::atomic<bool> war_mode_lists_wait = false;
+auto&             war_mode_lists      = *new war_systems::Lists;
+std::chrono::steady_clock::time_point war_mode_lists_checked{};
 
 std::string WarModeLower(std::string_view text)
 {
@@ -204,6 +211,18 @@ void WarModeScan(std::span<const uint8_t> span)
 }
 
 // A battle report, kept for the frame while the war mode is on.
+// A player list: every station node of the system being entered, with the players whose station it holds.
+void WarModeLists(std::span<const uint8_t> span)
+{
+  auto nodes = war_systems::ContainerNodes(span);
+  if (nodes.empty())
+    return;
+  std::scoped_lock lock(war_mode_mutex);
+  if (war_mode_lists_new.size() < 50)
+    war_mode_lists_new.push_back({std::move(nodes), WarModeNow(), {}});
+  war_mode_lists_wait = true;
+}
+
 void WarModeReport(std::span<const uint8_t> span)
 {
   war_mode_pb::JournalResponse message;
@@ -244,6 +263,10 @@ void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsin
       case EntityGroup::Kind::BattleReport:
         if (Config::Get().ui.war_mode)
           WarModeReport(bytes->Span());
+        break;
+      case EntityGroup::Kind::PlayerContainer:
+        if (Config::Get().ui.war_mode)
+          WarModeLists(bytes->Span());
         break;
       default:
         break;
@@ -591,8 +614,36 @@ void WarModeFrame()
     war_mode_scans.clear();
     changed = true;
   }
-  // Once a minute: names whose profile came later, and scans past 24 h.
+  // Once a second: the player lists whose system and profiles are there, as stations of that system.
   const auto now = std::chrono::steady_clock::now();
+  if (now - war_mode_lists_checked >= std::chrono::seconds(1)
+      && (war_mode_lists_wait.exchange(false) || !war_mode_lists.waiting.empty())) {
+    war_mode_lists_checked = now;
+    const auto                        hud = raid_list::SystemName(WarModeSystemName());
+    std::vector<war_systems::Station> seen;
+    {
+      std::scoped_lock lock(war_mode_mutex);
+      std::ranges::move(war_mode_lists_new, std::back_inserter(war_mode_lists.waiting));
+      war_mode_lists_new.clear();
+      seen = war_systems::Settle(war_mode_lists, hud, WarModeNow(), [](const std::string& user) {
+        raid_list::Entry entry;
+        entry.user = user;
+        return WarModeName(entry) ? std::optional(std::pair(entry.name, entry.tag)) : std::nullopt;
+      });
+    }
+    std::map<std::string, std::map<std::string, int32_t>> counts;
+    for (auto& station : seen) {
+      ++counts[station.system][station.tag.empty() ? "-" : station.tag];
+      systems |= war_systems::See(war_systems_state, std::move(station));
+    }
+    for (const auto& [system, tags] : counts) {
+      std::string line;
+      for (const auto& [tag, count] : tags)
+        line += std::format("{}{} {}", line.empty() ? "" : ", ", count, tag);
+      spdlog::info("[WarMode] stations in '{}' from the player lists: {}", system, line);
+    }
+  }
+  // Once a minute: names whose profile came later, and scans past 24 h.
   if (now - war_raid_checked > std::chrono::minutes(1)) {
     war_raid_checked = now;
     changed |= raid_list::Expire(war_raid, WarModeNow());
