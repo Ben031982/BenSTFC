@@ -2841,6 +2841,9 @@ void WarSystems()
         "a station without system or player is not kept");
   See(state, station("Beta Penthe", "b", "MAD", now - 10));
   Check(state.stations.size() == 6, "a player's station moves to the system it was seen in last");
+  Check(!Merge(state, station("Eeli", "b", "MAD", now - 500)) && Merge(state, station("Gamma", "x", "MAD", now - 500)),
+        "a raid list scan is taken unless the player was seen later");
+  std::erase_if(state.stations, [](const Station& old) { return old.user == "x"; });
 
   const auto badges = Badges(state, [](const std::string& tag) { return tag == "MAD" || tag == "SONS"; });
   Check(badges.size() == 3, "only systems with enemy stations get a badge");

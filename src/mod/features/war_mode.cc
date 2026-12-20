@@ -86,6 +86,7 @@ std::chrono::steady_clock::time_point war_raid_checked{};
 constexpr std::string_view kWarSystemsFile    = "community_patch_war_systems.toml";
 auto&                      war_systems_state  = *new war_systems::State;
 bool                       war_systems_loaded = false;
+bool                       war_systems_merged = false;
 uint64_t                   war_systems_version = 1;
 
 // The war balance; game thread only.
@@ -343,6 +344,27 @@ void WarSystemsSave()
     spdlog::warn("[WarMode] could not replace {}: {}", kWarSystemsFile, error.message());
 }
 
+// The raid list's scans into the stations per system, once: scans from before the list existed count too.
+void WarSystemsMerge()
+{
+  if (war_systems_merged)
+    return;
+  war_systems_merged = true;
+  if (!war_raid_loaded)
+    WarRaidLoad();
+  if (!war_systems_loaded)
+    WarSystemsLoad();
+  int32_t taken = 0;
+  for (const auto& entry : war_raid.entries)
+    if (war_systems::Merge(war_systems_state, {entry.system, entry.user, entry.name, entry.tag, entry.scanned}))
+      ++taken;
+  war_systems::Expire(war_systems_state, WarModeNow());
+  if (taken == 0)
+    return;
+  spdlog::info("[WarMode] {} scans of the raid list taken into the stations per system", taken);
+  WarSystemsSave();
+}
+
 // --- The war balance ---
 
 void WarBalanceLoad()
@@ -551,8 +573,7 @@ void WarModeFrame()
   }
   if (!war_raid_loaded)
     WarRaidLoad();
-  if (!war_systems_loaded)
-    WarSystemsLoad();
+  WarSystemsMerge();
   bool changed = false;
   bool systems = false;
   if (war_mode_scans_wait.exchange(false)) {
@@ -658,10 +679,12 @@ uint64_t WarBalanceVersion()
 
 const war_systems::State& WarSystems()
 {
-  if (!war_systems_loaded)
-    WarSystemsLoad();
+  WarSystemsMerge();
   return war_systems_state;
 }
+
+std::string WarModeCurrentSystem()
+{ return raid_list::SystemName(WarModeSystemName()); }
 
 uint64_t WarSystemsVersion()
 { return war_systems_version; }

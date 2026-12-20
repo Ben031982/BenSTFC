@@ -28,6 +28,8 @@
 // (kind 242) are kept by id with their name; each station that arrives (kind 241) is logged with its owner (name,
 // level, alliance tag), the system it is in by name and its node; each player list (kind 244) with its node, the
 // system that node belongs to, and its players by name and alliance. At most 60 lines each per session.
+// Round 3b: each player list also with the system the HUD names, and 5 seconds later how many of its players have a
+// profile by then, by alliance tag: whether the galaxy badges can count a system's stations without scans.
 
 #include "features/features.h"
 #include "game/app.h"
@@ -49,6 +51,7 @@
 #include <ctime>
 #include <format>
 #include <map>
+#include <mutex>
 #include <set>
 #include <span>
 #include <string>
@@ -389,6 +392,55 @@ struct WarProbeSystem {
 };
 auto& war_probe_systems = *new std::map<int64_t, WarProbeSystem>;
 
+// The HUD's system name, kept by the frame for the server answers, which may come on another thread.
+auto& war_probe_hud_mutex = *new std::mutex;
+auto& war_probe_hud       = *new std::string;
+WarProbeClock::time_point war_probe_hud_at{};
+
+std::string WarProbeHud()
+{
+  std::scoped_lock lock(war_probe_hud_mutex);
+  return war_probe_hud;
+}
+
+// Player lists waiting 5 seconds for their profiles; with the server answers only.
+struct WarProbePending {
+  uint64_t                  node = 0;
+  std::string               hud;
+  std::vector<std::string>  players;
+  WarProbeClock::time_point at;
+};
+auto& war_probe_pending = *new std::vector<WarProbePending>;
+
+// The player lists whose 5 seconds are over: their players by alliance, as far as the profiles came.
+void WarProbePendingCheck()
+{
+  const auto now = WarProbeClock::now();
+  std::erase_if(war_probe_pending, [&](const WarProbePending& pending) {
+    if (now - pending.at < std::chrono::seconds(5))
+      return false;
+    std::map<std::string, int> tags;
+    int                        missing = 0;
+    for (const auto& user : pending.players) {
+      const auto found = war_probe_players.find(user);
+      if (found == war_probe_players.end()) {
+        ++missing;
+        continue;
+      }
+      const auto tag = war_probe_alliances.find(found->second.alliance);
+      ++tags[tag != war_probe_alliances.end() ? tag->second : found->second.alliance != 0 ? "?" : "-"];
+    }
+    std::string line;
+    for (const auto& [tag, count] : tags)
+      line += std::format("{}{} {}", line.empty() ? "" : ", ", count, tag);
+    spdlog::info("[WarProbe] 5 s later, node {} (HUD then '{}', now '{}'): {} players, by alliance: {}; {} without "
+                 "a profile",
+                 pending.node, pending.hud, WarProbeHud(), pending.players.size(), line.empty() ? "none" : line,
+                 missing);
+    return true;
+  });
+}
+
 struct WarProbeField {
   uint32_t                 number = 0;
   uint32_t                 wire   = 0;
@@ -528,8 +580,11 @@ void WarProbeContainers(std::span<const uint8_t> span)
     std::string who;
     for (const auto& player : players)
       who += (who.empty() ? "" : ", ") + WarProbeWho(player);
-    spdlog::info("[WarProbe] players at node {} (system {}): {} of {} places: {}", node, WarProbeSystemOf(node),
-                 players.size(), players.size() + empty, who);
+    const auto hud = WarProbeHud();
+    spdlog::info("[WarProbe] players at node {} (system {}, HUD '{}'): {} of {} places: {}", node,
+                 WarProbeSystemOf(node), hud, players.size(), players.size() + empty, who);
+    if (war_probe_pending.size() < 40)
+      war_probe_pending.push_back({node, hud, std::move(players), WarProbeClock::now()});
   }
 }
 
@@ -551,6 +606,7 @@ void WarProbeGroup(EntityGroup* entity_group)
   const auto number = static_cast<int32_t>(entity_group->Type());
   const auto span   = bytes->Span();
   ++war_probe_counts[number];
+  WarProbePendingCheck();
   if (war_probe_kinds_seen.insert(number).second)
     spdlog::info("[WarProbe] first server data of kind {} ({} bytes, section {})", number, span.size(),
                  static_cast<int32_t>(Hub::CurrentSection()));
@@ -804,6 +860,12 @@ void WarProbeTexts(SectionID section)
 void WarProbeFrame()
 {
   const auto now = WarProbeClock::now();
+  if (now - war_probe_hud_at >= std::chrono::seconds(1)) {
+    war_probe_hud_at = now;
+    auto             hud = WarModeCurrentSystem();
+    std::scoped_lock lock(war_probe_hud_mutex);
+    war_probe_hud = std::move(hud);
+  }
   if (now - war_probe_counted >= kWarProbeCountPeriod) {
     if (war_probe_counted != WarProbeClock::time_point{} && !war_probe_counts.empty()) {
       std::string line;

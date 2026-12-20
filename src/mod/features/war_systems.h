@@ -59,6 +59,15 @@ inline bool See(State& state, Station station)
   return true;
 }
 
+// A sighting from elsewhere (the raid list's scans), kept unless the player was seen as late or later.
+inline bool Merge(State& state, Station station)
+{
+  const auto known = std::ranges::find(state.stations, station.user, &Station::user);
+  if (known != state.stations.end() && known->seen >= station.seen)
+    return false;
+  return See(state, std::move(station));
+}
+
 // Sightings older than 7 days go; true when some went.
 inline bool Expire(State& state, int64_t now)
 {

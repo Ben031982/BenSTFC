@@ -365,6 +365,8 @@ void WarBalanceCargo(int64_t battle, const std::vector<std::pair<int64_t, int64_
 // every change.
 const war_systems::State& WarSystems();
 uint64_t                  WarSystemsVersion();
+// The system the HUD names, without its number; empty outside the system view.
+std::string WarModeCurrentSystem();
 
 // war_galaxy.cc
 extern const Feature kWarGalaxy;
