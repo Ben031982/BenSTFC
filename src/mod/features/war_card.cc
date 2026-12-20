@@ -1,10 +1,10 @@
 // The NGO War Edition's shield time on the card of a player's station (the game's PreScanTargetWidget), while the war
 // mode is on. Where the game only says "GESCHÜTZT", the card says until when and how long still; on a station without
-// a shield, a strip above the buttons says since when it is off. The time comes from the card's own data (the
-// station's StarbaseData.ShieldData, of whatever class and time type it turns out to have) or else from the raid list's
-// scan, found by the owner's user id (StarbaseData.UserData.UserId); with
-// neither, "erst scannen". Each card's first showing logs what its own data holds, to see whether the game knows the
-// shield without a scan. Reads only; nothing is sent to the server.
+// a shield, a strip above the buttons says "SCHILD AUS", and since when when that is known. The time comes from the
+// card's own data (the station's StarbaseData.ShieldData, of whatever class and time type it turns out to have) or
+// else from the raid list's scan, found by the owner's user id (StarbaseData.UserData.UserId); with neither, "erst
+// scannen". Each card's first showing logs what its own data holds, to see whether the game knows the shield without
+// a scan. Reads only; nothing is sent to the server.
 
 #include "config.h"
 #include "features/features.h"
@@ -265,14 +265,13 @@ WarCardText WarCardDecide(bool shielded, const std::optional<WarCardShield>& gam
     }
     return text;
   }
-  if (until > 0 && until <= now) {
-    text.shown  = true;
-    text.fill   = false;
-    text.top    = "<b>SCHILD AUS</b> seit " + WarCardClock(until);
-    text.bottom = "seit " + raid_list::Span(now - until);
-    text.back   = kWarCardOff;
-    text.color  = kWarCardRed;
-  }
+  // No shield: since when, when that is known.
+  text.shown  = true;
+  text.fill   = false;
+  text.top    = until > 0 ? "<b>SCHILD AUS</b> seit " + WarCardClock(until) : std::string("<b>SCHILD AUS</b>");
+  text.bottom = until > 0 ? "seit " + raid_list::Span(now - until) : std::string("seit wann: unbekannt");
+  text.back   = kWarCardOff;
+  text.color  = kWarCardRed;
   return text;
 }
 
