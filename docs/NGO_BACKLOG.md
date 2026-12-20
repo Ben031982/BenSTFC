@@ -149,6 +149,17 @@ Release 2.0 veröffentlicht 20.12.2026 als `v1.1.11.2-ngo.1`. Für 2.5 besproche
 Allianzen – PvP der Kampfschiffe, Mining-Überfälle, Stationsangriffe, Gebiete und gestohlene TCs. Nur Anzeige aus dem,
 was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Discord-Bild `NGO/ngo-war-edition-2.5.png`.
 
+Reihenfolge der offenen Punkte (festgelegt 20.12.):
+1. **Schildzeit auf der Spielerkarte** – zuerst kleiner Lesetest, ob die Karte das Schildende ohne Scan bekommt.
+2. **Zielliste / Beute-Rangliste** – nutzt dieselben Scan- und Schilddaten; Darstellung per Mockup entscheiden.
+3. **Feind im System** – baut auf den Spielerlisten beim Betreten eines Systems auf (Schritt 4).
+4. **Spieler-Suche** – dieselbe Erkennung wie 3, nur für die gesuchten Namen.
+5. **Basenkarte: Liste für Discord** – klein, Abschluss der Basenkarte.
+6. **Kriegsbilanz: Gebiete und TCs** und 7. **Angriffsziele** – zusammen, beide brauchen die Gebietsdaten
+   (Lesetest dazu).
+8. **Gegner-Steckbrief** (Extra), wenn Zeit bleibt.
+9. Vor dem Release: Diagnosezeilen `[WarGalaxy]` kürzen, Lesetest-Schalter in der CI prüfen, Gesamttest, Release.
+
 - [ ] **Lesetest Krieg** (S) – *gebaut 20.12. (freigegeben), nur Spielwiese*: `war_probe.cc`, Präfix `[WarProbe]`. Rohe
   Serverdaten der Arten Diplomatie, Station, System, Spieler-/Allianzprofil, Gebiete, Kampfberichte; Toasts (Angriff,
   Stationskampf, Diplomatie, Übernahme); Texte in Galaxie- und Systemansicht mit Bildschirmposition.
@@ -157,7 +168,7 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
   mit der Anzeige). Runde 2 (gepusht 20.12., `435b9d4`): Scan und Kampfbericht vollständig, Systemnamen beim Zoomen.
   Runde 3 (Schritt 4, 20.12.): ob beim Betreten eines Systems dessen Stationen ohne Scan ankommen (Station mit
   Besitzer und System, Spielerliste je Knoten), höchstens 60 Zeilen je Art.
-- [ ] **Kriegsmodus an/aus** (M) – *entschieden 20.12.*: eigener Reiter „Kriegsmodus“ in den NGO-Einstellungen
+- [x] **Kriegsmodus an/aus** (M) – *entschieden 20.12., im Spiel getestet 20.12. (auch „Aus Diplomatie übernehmen“)*: eigener Reiter „Kriegsmodus“ in den NGO-Einstellungen
   (ALT-E). Schalter, Standard aus; aus = verhält sich wie 2.0, die Listen bleiben gespeichert. Gegner-Allianzen (Tag)
   und gesuchte Spieler (Name) per Eingabefeld hinzufügen/entfernen, gespeichert in der `.toml` (`war_alliances`,
   `war_watch_players`) – gleiches Prinzip wie das Sync-Token-Feld. Knopf „Aus Diplomatie übernehmen“ (Feind-Markierungen
