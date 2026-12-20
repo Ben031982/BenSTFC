@@ -33,6 +33,9 @@
 // Round 4 (20.12.), for galaxy badges at every zoom: once, the components of the galaxy view and of two star widgets
 // with their fields (which system a widget shows, how it follows its star); then, as the zoom changes, how many star
 // widgets are on and for which systems, with the main camera's position. At most 40 lines of each.
+// Round 4b: the data a star widget holds for its system (its context and cached name), and at each zoom change for a
+// few shown systems where their star lies: the widget's screen point cast from the main camera onto the planes z=0
+// and y=0. The plane on which a system keeps its place at every zoom is the galaxy's.
 
 #include "features/features.h"
 #include "game/app.h"
@@ -696,6 +699,8 @@ struct WarProbeCamera : unity::Component {
   { return Class::Get<"allCameras", il2cpp::Array<WarProbeCamera*>*>(); }
   unity::Vector3 ToScreen(unity::Vector3 position)
   { return Call<"WorldToScreenPoint", unity::Vector3(unity::Vector3)>(position); }
+  unity::Vector3 ToWorld(unity::Vector3 position)
+  { return Call<"ScreenToWorldPoint", unity::Vector3(unity::Vector3)>(position); }
   bool Orthographic()
   { return Get<"orthographic", bool>(); }
   float OrthographicSize()
@@ -976,6 +981,73 @@ void WarProbeComponents(unity::GameObject* object, const std::string& what)
   }
 }
 
+int war_probe_context_dumps = 0;
+
+// A field's object, found by name up the class chain; null when there is none.
+il2cpp::Object* WarProbeFieldObject(il2cpp::Object* object, const char* name)
+{
+  for (auto* klass = object ? object->klass : nullptr; klass; klass = il2cpp_class_get_parent(klass))
+    if (auto* field = il2cpp_class_get_field_from_name(klass, name)) {
+      il2cpp::Object* value = nullptr;
+      std::memcpy(&value, reinterpret_cast<const char*>(object) + field->offset, sizeof(value));
+      return value;
+    }
+  return nullptr;
+}
+
+// What a star widget holds for its system: its context and cached name.
+void WarProbeWidgetData(unity::GameObject* object, const std::string& label)
+{
+  auto* components = object->GetComponentsInChildren<unity::Component>(true);
+  if (!components)
+    return;
+  for (auto* component : il2cpp::Items(components)) {
+    if (!component || component->transform() != object->transform()
+        || il2cpp::ClassName(component->klass) != "Digit.Prime.Navigation.NavigationStarEntityWidget")
+      continue;
+    for (const char* name : {"m_context", "m_untypedContext", "_territoryContext"})
+      spdlog::info("[WarProbe] star widget '{}' {}: {}", label, name,
+                   WarProbeFieldsOf(WarProbeFieldObject(component, name), 3));
+    auto* cached = reinterpret_cast<Il2CppString*>(WarProbeFieldObject(component, "_cachedStarName"));
+    spdlog::info("[WarProbe] star widget '{}' _cachedStarName: {}", label,
+                 cached ? "\"" + il2cpp::ToUtf8(cached) + "\"" : std::string("null"));
+  }
+}
+
+WarProbeCamera* WarProbeNamedCamera(std::string_view name)
+{
+  auto* cameras = WarProbeCamera::All();
+  if (!cameras)
+    return nullptr;
+  for (auto* camera : il2cpp::Items(cameras))
+    if (camera && WarProbeName(camera) == name)
+      return camera;
+  return nullptr;
+}
+
+// Where a shown star widget's star lies: its screen point, cast from the main camera onto z=0 and y=0.
+std::string WarProbeStarPlace(unity::Transform* widget)
+{
+  auto* main = WarProbeCamera::Main();
+  auto* ui   = WarProbeNamedCamera("UICamera");
+  if (!main || !ui)
+    return "no camera";
+  const auto screen = ui->ToScreen(static_cast<WarProbeTransform*>(widget)->Position());
+  const auto near   = main->ToWorld({screen.x, screen.y, 10});
+  const auto far    = main->ToWorld({screen.x, screen.y, 1000});
+  const unity::Vector3 direction{far.x - near.x, far.y - near.y, far.z - near.z};
+  std::string text = std::format("screen {:.0f} {:.0f}", screen.x, screen.y);
+  if (std::fabs(direction.z) > 1e-4F) {
+    const auto t = -near.z / direction.z;
+    text += std::format(", on z=0 at {:.1f} {:.1f}", near.x + t * direction.x, near.y + t * direction.y);
+  }
+  if (std::fabs(direction.y) > 1e-4F) {
+    const auto t = -near.y / direction.y;
+    text += std::format(", on y=0 at {:.1f} {:.1f}", near.x + t * direction.x, near.z + t * direction.z);
+  }
+  return text;
+}
+
 // The galaxy view's star widgets: their components once, then which systems have one as the zoom changes.
 void WarProbeGalaxy(WarProbeClock::time_point now)
 {
@@ -1012,6 +1084,10 @@ void WarProbeGalaxy(WarProbeClock::time_point now)
         if (auto* parent = label_object->transform()->parent())
           WarProbeComponents(parent->gameObject(), what + " NameAndResources");
     }
+    if (label && shown && war_probe_context_dumps < 3) {
+      ++war_probe_context_dumps;
+      WarProbeWidgetData(object, label->text());
+    }
     if (label && listed < 40) {
       ++listed;
       names += std::format("{}{}{}", names.empty() ? "" : ", ", label->text(), shown ? "" : " (hidden)");
@@ -1025,8 +1101,29 @@ void WarProbeGalaxy(WarProbeClock::time_point now)
   auto*      main      = WarProbeCamera::Main();
   auto*      transform = main ? static_cast<WarProbeTransform*>(main->transform()) : nullptr;
   const auto position  = transform ? transform->Position() : unity::Vector3{};
-  spdlog::info("[WarProbe] galaxy, main camera at {:.1f} {:.1f} {:.1f}: {}", position.x, position.y, position.z,
-               shown);
+  const auto angles = transform ? transform->Get<"eulerAngles", unity::Vector3>() : unity::Vector3{};
+  spdlog::info("[WarProbe] galaxy, main camera at {:.1f} {:.1f} {:.1f}, turned {:.1f} {:.1f} {:.1f}, field of view "
+               "{:.1f}: {}",
+               position.x, position.y, position.z, angles.x, angles.y, angles.z,
+               main ? main->FieldOfView() : 0.0F, shown);
+  // Where a few shown systems' stars lie: always Littledove, Iaswo and Rua when shown, else the first shown ones.
+  int32_t placed = 0;
+  for (auto* widget : root->Children()) {
+    auto* object = widget ? widget->gameObject() : nullptr;
+    if (!object || !object->activeSelf() || !object->NameIs("StarWidgetV2(Clone)"))
+      continue;
+    auto* label_at = widget->Find("NameAndResources/SystemLabel");
+    auto* owner    = label_at ? label_at->gameObject() : nullptr;
+    auto* label    = owner ? owner->GetComponent<unity::TextMeshProUGUI>() : nullptr;
+    if (!label || !label->enabled())
+      continue;
+    const auto name   = label->text();
+    const bool wanted = name.starts_with("Littledove") || name.starts_with("Iaswo") || name.starts_with("Rua");
+    if (!wanted && placed >= 3)
+      continue;
+    ++placed;
+    spdlog::info("[WarProbe]   star '{}': {}", name, WarProbeStarPlace(widget));
+  }
 }
 
 void WarProbeFrame()
