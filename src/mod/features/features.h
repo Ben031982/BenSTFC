@@ -316,6 +316,10 @@ extern const Feature kWarProbe;
 #endif
 
 // war_mode.cc
+namespace raid_list
+{
+struct State;
+}
 extern const Feature kWarMode;
 // An alliance the game's diplomacy marks; tag and name stay empty until the game loaded its profile.
 struct WarAlliance {
@@ -334,6 +338,15 @@ std::string            WarAllianceName(std::string_view tag);
 std::optional<int32_t> WarDiplomacyStatus(std::string_view tag);
 // The alliance tag of the player with this name, from the player profiles the game loaded; empty when unknown.
 std::string WarPlayerAlliance(std::string_view name);
+// The raid list (raid_list.h) of the scans made while the war mode is on; game thread only. The version changes
+// with every change, for the panel to show it again.
+const raid_list::State& RaidList();
+uint64_t                RaidListVersion();
+void                    RaidListRemove(std::string_view user);
+void                    RaidListClear();
+
+// war_card.cc
+extern const Feature kWarCard;
 
 // refinery_all.cc
 extern const Feature kRefineryAll;

@@ -510,6 +510,8 @@ public:
     bool        war_mode = false;
     std::string war_alliances;
     std::string war_watch_players;
+    // The raid list shows only stations of the enemy alliances.
+    bool war_raid_enemies_only = true;
   } ui;
 
   struct Sync {

@@ -404,6 +404,10 @@ war_alliances = ""
 # Players looked for by name, comma-separated, e.g. "Lumi".
 war_watch_players = ""
 
+# The raid list (its "Raidliste" tab shows while war mode is on) shows only stations of the enemy alliances. The
+# scans are kept in community_patch_raid_list.toml, on this PC only. German text.
+war_raid_enemies_only = true
+
 # Subgroup: Territory defense
 # ---------------------------
 

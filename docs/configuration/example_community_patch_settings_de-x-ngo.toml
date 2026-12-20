@@ -172,6 +172,10 @@ war_alliances = ""
 # Gesuchte Spieler nach Name, mit Komma getrennt, z. B. "Lumi".
 war_watch_players = ""
 
+# Raidliste (Reiter "Raidliste", nur bei Kriegsmodus an): nur Stationen der Gegner-Allianzen zeigen. Die Scans selbst
+# liegen in community_patch_raid_list.toml, nur auf diesem PC.
+war_raid_enemies_only = true
+
 # --- Mod-Updates ---
 
 # Beim Spielstart und alle 6 Stunden auf GitHub nach einer neueren NGO-Version schauen und im Panel (ALT-E)

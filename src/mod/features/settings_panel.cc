@@ -3,7 +3,8 @@
 // Its first tab switches and steps the [ngo] settings for what the mod shows, its second the Windows notifications and
 // reminders, its third edits the territory defenses and, for the admiral and a commodore, posts the alliance
 // announcement, its fourth takes the next.spocks.club sync token, its fifth is the War Edition's war mode: the
-// switch, the enemy alliances and the players looked for. Every change
+// switch, the enemy alliances and the players looked for. While the war mode is on, a sixth tab shows the raid list
+// of the stations scanned. Every change
 // rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
 // clicks each frame; Unity work runs on the frame tick.
 
@@ -14,6 +15,7 @@
 #include "features/ngo_settings.h"
 #include "features/overlay_host.h"
 #include "features/territory_schedule.h"
+#include "features/raid_list.h"
 #include "features/update_check.h"
 #include "features/war_mode.h"
 #include "file.h"
@@ -220,6 +222,9 @@ enum class SettingsAction : uint8_t {
   kWarFromDiplomacy,
   kWarAddPlayer,
   kWarRemovePlayer,
+  kRaidEnemiesOnly,
+  kRaidRemove,
+  kRaidClear,
 };
 
 struct SettingsControl {
@@ -251,6 +256,12 @@ auto&    settings_token       = *new il2cpp::GcHandle;
 // The war mode tab's fields for a new enemy alliance and a new player.
 auto&    settings_war_alliance = *new il2cpp::GcHandle;
 auto&    settings_war_player   = *new il2cpp::GcHandle;
+// The raid list tab: the players its rows remove, the list and minute it was built from, and until when a second
+// click on "Liste leeren" clears it.
+auto&                                 settings_raid_users   = *new std::vector<std::string>;
+uint64_t                              settings_raid_version = 0;
+int64_t                               settings_raid_minute  = 0;
+std::chrono::steady_clock::time_point settings_raid_clear_until{};
 // The panel is on screen.
 bool     settings_visible     = false;
 // The settings the panel shows; a reload, also after an edit in the file, builds it again.
@@ -299,6 +310,10 @@ constexpr unity::Color kWarText{1, 0.42f, 0.37f, 1};
 constexpr unity::Color kWarSoft{0.85f, 0.64f, 0.61f, 1};
 constexpr unity::Color kWarLight{1, 0.85f, 0.83f, 1};
 constexpr unity::Color kWarRemoveText{1, 0.70f, 0.67f, 1};
+constexpr unity::Color kWarGold{1, 0.84f, 0.29f, 1};
+constexpr unity::Color kWarGoldOld{0.66f, 0.57f, 0.31f, 1};
+constexpr unity::Color kWarBlue{0.50f, 0.71f, 1, 1};
+constexpr unity::Color kWarOld{0.49f, 0.54f, 0.59f, 1};
 
 // The update notice above the tabs moves everything below it down by this much.
 constexpr float kSettingsNoticeHeight = 46;
@@ -840,6 +855,28 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kWarFromDiplomacy:
     WarFromDiplomacy();
     break;
+  case SettingsAction::kRaidEnemiesOnly:
+    if (Config::Get().ui.war_raid_enemies_only != (control.index == 1))
+      WriteSetting("war_raid_enemies_only", control.index == 1 ? "true" : "false",
+                   control.index == 1 ? "Raidliste: nur Gegner-Allianzen" : "Raidliste: alle Scans");
+    break;
+  case SettingsAction::kRaidRemove:
+    if (control.index >= 0 && static_cast<size_t>(control.index) < settings_raid_users.size()) {
+      RaidListRemove(settings_raid_users[static_cast<size_t>(control.index)]);
+      SetSettingsStatus("Aus der Raidliste entfernt");
+    }
+    break;
+  case SettingsAction::kRaidClear:
+    if (std::chrono::steady_clock::now() < settings_raid_clear_until) {
+      settings_raid_clear_until = {};
+      RaidListClear();
+      SetSettingsStatus("Raidliste geleert");
+    } else {
+      settings_raid_clear_until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      SetSettingsStatus("Zum Leeren nochmal klicken");
+      settings_rebuild = true;
+    }
+    break;
   case SettingsAction::kNameGame: {
     // A game territory without a name gets an own defense on its day and time, whose name the player then types.
     const auto entries = DefenseEntries();
@@ -1190,21 +1227,25 @@ float WarSection(SettingsBuilder& b, float x, float y, float width, std::string_
   return y + kSettingsHeader;
 }
 
+// The red head of the war tabs with its hazard stripe, dimmed while the war mode is off; the y below it.
+float WarHead(SettingsBuilder& b, std::string_view title, bool on)
+{
+  const float y = kSettingsTop;
+  b.Box(0, y - 8, kSettingsWidth, 36, on ? kWarHeader : kWarHeaderOff);
+  b.Text(kSettingsPadding, y - 8, kSettingsWidth - 2 * kSettingsPadding, 36, "<b>" + std::string(title) + "</b>",
+         kSettingsText, on ? kWarLight : kWarSoft);
+  for (float stripe = 0; stripe < kSettingsWidth; stripe += 28)
+    b.Box(stripe, y + 28, 14, 5, SettingsFaded(kWarStripe, on));
+  return y + 44;
+}
+
 // The fifth tab: the war mode's switch, the enemy alliances and the players looked for.
 float BuildWar(SettingsBuilder& b, const Config& config)
 {
   const float x     = kSettingsPadding;
   const float width = kSettingsWidth - 2 * kSettingsPadding;
   const bool  on    = config.ui.war_mode;
-  float       y     = kSettingsTop;
-
-  // The red head with its hazard stripe, dimmed while the war mode is off.
-  b.Box(0, y - 8, kSettingsWidth, 36, on ? kWarHeader : kWarHeaderOff);
-  b.Text(x, y - 8, width, 36, on ? "<b>KRIEGSMODUS · KENNE DEINEN FEIND</b>" : "<b>KRIEGSMODUS</b>", kSettingsText,
-         on ? kWarLight : kWarSoft);
-  for (float stripe = 0; stripe < kSettingsWidth; stripe += 28)
-    b.Box(stripe, y + 28, 14, 5, SettingsFaded(kWarStripe, on));
-  y += 44;
+  float       y     = WarHead(b, on ? "KRIEGSMODUS · KENNE DEINEN FEIND" : "KRIEGSMODUS", on);
 
   b.Text(x, y, width - 140, kSettingsRow - 4, "Kriegsmodus", kSettingsText, kSettingsWhite);
   b.Button(x + width - 112, y + 2, 56, 26, "Aus", on ? kSettingsOff : kSettingsButton,
@@ -1282,6 +1323,170 @@ float BuildWar(SettingsBuilder& b, const Config& config)
   return y + 16;
 }
 
+// "18:27", or "21.12. 18:27" when it is not today.
+std::string RaidClock(int64_t at, int64_t now)
+{
+  const auto local = [](int64_t seconds) {
+    const std::time_t time = static_cast<std::time_t>(seconds);
+    std::tm           tm{};
+#if _WIN32
+    localtime_s(&tm, &time);
+#else
+    localtime_r(&time, &tm);
+#endif
+    return tm;
+  };
+  const auto then  = local(at);
+  const auto today = local(now);
+  char       buffer[32];
+  std::strftime(buffer, sizeof buffer, then.tm_yday == today.tm_yday && then.tm_year == today.tm_year ? "%H:%M"
+                                                                                                    : "%d.%m. %H:%M",
+                &then);
+  return buffer;
+}
+
+// One row of the raid list, at y; `index` is the row's place in settings_raid_users.
+void RaidRow(SettingsBuilder& b, float y, const raid_list::Entry& entry, int64_t now, int32_t index)
+{
+  using announcements::detail::NoParse;
+  const float x    = kSettingsPadding;
+  const bool  old  = now - entry.scanned >= raid_list::kOldSeconds;
+  const float size = kSettingsText * 0.85f;
+  b.Text(x, y, 176, 26,
+         entry.name.empty() ? std::string("<color=#8FA3B8>Spieler unbekannt</color>")
+                            : NoParse(entry.name) + " <size=75%><color=#8FA3B8>" + std::to_string(entry.level)
+                                  + "</color></size>",
+         size, kSettingsWhite);
+  if (!entry.tag.empty())
+    b.Text(x + 178, y, 70, 26, "[" + NoParse(entry.tag) + "]", size, kWarText);
+  b.Text(x + 248, y, 126, 26, entry.system.empty() ? std::string("–") : NoParse(entry.system), size * 0.92f,
+         kSettingsGrey);
+  std::string shield;
+  if (entry.Shielded(now))
+    shield = "bis " + RaidClock(entry.shield_until, now) + " · noch " + raid_list::Span(entry.shield_until - now);
+  else if (entry.shield_until > 0)
+    shield = "aus seit " + RaidClock(entry.shield_until, now) + " · " + raid_list::Span(now - entry.shield_until);
+  else
+    shield = "aus";
+  b.Text(x + 376, y, 196, 26, shield, size * 0.92f, entry.Shielded(now) ? kWarBlue : kWarText);
+  const auto amount = [&](float at, int64_t value, bool main) {
+    b.Text(at, y, 92, 26, "<align=right>" + raid_list::Amount(value) + "</align>", size,
+           main ? (old ? kWarGoldOld : kWarGold) : (old ? kWarOld : kSettingsWhite));
+  };
+  amount(x + 572, entry.parsteel, true);
+  amount(x + 668, entry.tritanium, false);
+  amount(x + 764, entry.dilithium, false);
+  b.Text(x + 870, y, 92, 26, "vor " + raid_list::Span(now - entry.scanned) + (old ? " · alt" : ""),
+         kSettingsText * 0.7f, old ? kWarOld : kSettingsGrey);
+  b.Button(x + 958, y + 3, 26, 22, "x", kWarDim, kWarRemoveText, SettingsAction::kRaidRemove, index);
+}
+
+// The column heads of the raid list.
+void RaidColumns(SettingsBuilder& b, float y)
+{
+  const float x    = kSettingsPadding;
+  const float size = kSettingsText * 0.7f;
+  b.Text(x, y, 176, 20, "Spieler", size, kSettingsGrey);
+  b.Text(x + 178, y, 70, 20, "Allianz", size, kSettingsGrey);
+  b.Text(x + 248, y, 126, 20, "System", size, kSettingsGrey);
+  b.Text(x + 376, y, 196, 20, "Schild", size, kSettingsGrey);
+  b.Text(x + 572, y, 92, 20, "<align=right>Parstahl</align>", size, kSettingsGrey);
+  b.Text(x + 668, y, 92, 20, "<align=right>Tritanium</align>", size, kSettingsGrey);
+  b.Text(x + 764, y, 92, 20, "<align=right>Dilithium</align>", size, kSettingsGrey);
+  b.Text(x + 870, y, 92, 20, "Scan", size, kSettingsGrey);
+}
+
+// The sixth tab, while the war mode is on: the stations scanned, without a shield by loot, with one by its end.
+float BuildRaid(SettingsBuilder& b, const Config& config)
+{
+  const float x     = kSettingsPadding;
+  const float width = kSettingsWidth - 2 * kSettingsPadding;
+  const auto  now   = std::chrono::duration_cast<std::chrono::seconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  const bool  enemies = config.ui.war_raid_enemies_only;
+  const auto  tags    = war_mode::ParseList(config.ui.war_alliances, true);
+  const auto& list    = RaidList();
+  const auto  layout  = raid_list::Arrange(list, now, [&](const raid_list::Entry& entry) {
+    return !enemies || entry.tag.empty()
+           || std::ranges::any_of(tags, [&](const std::string& tag) { return war_mode::SameEntry(tag, entry.tag); });
+  });
+  if (!b.measure) {
+    settings_raid_users.clear();
+    settings_raid_version = RaidListVersion();
+    settings_raid_minute  = now / 60;
+  }
+  float y = WarHead(b, "RAIDLISTE · AUS DEINEN SCANS", true);
+
+  const auto count = list.entries.size();
+  b.Text(x, y, width - 430, 26,
+         (enemies && layout.total != count ? std::to_string(layout.total) + " von " : std::string())
+             + std::to_string(count) + (count == 1 ? " Station" : " Stationen")
+             + " gescannt · ein neuer Scan ersetzt den alten · nach 24 Std fällt ein Eintrag raus",
+         kSettingsText * 0.75f, kSettingsGrey);
+  b.Text(x + width - 420, y, 180, 26, "<align=right>Nur Gegner-Allianzen</align>", kSettingsText * 0.75f,
+         kSettingsGrey);
+  b.Button(x + width - 232, y, 50, 24, "Aus", enemies ? kSettingsOff : kSettingsButton,
+           enemies ? kSettingsGrey : kSettingsWhite, SettingsAction::kRaidEnemiesOnly, 0);
+  b.Button(x + width - 182, y, 50, 24, "An", enemies ? kWarRed : kSettingsOff, enemies ? kSettingsWhite : kSettingsGrey,
+           SettingsAction::kRaidEnemiesOnly, 1);
+  const bool clearing = std::chrono::steady_clock::now() < settings_raid_clear_until;
+  b.Button(x + width - 120, y, 120, 24, clearing ? "Wirklich leeren" : "Liste leeren", clearing ? kWarRed : kWarDim,
+           kWarRemoveText, SettingsAction::kRaidClear, 0, 0, count > 0);
+  y += 34;
+
+  const auto section = [&](std::string_view title, std::string_view note, unity::Color color) {
+    b.Text(x, y, 400, 26, title, kSettingsText, color);
+    b.Text(x + 400, y, width - 400, 26, "<align=right>" + std::string(note) + "</align>", kSettingsText * 0.7f,
+           kSettingsGrey);
+    b.Box(x, y + 28, width, 1, kSettingsLine);
+    y += 32;
+    RaidColumns(b, y);
+    y += 22;
+  };
+  const auto rows = [&](const std::vector<const raid_list::Entry*>& entries) {
+    for (const auto* entry : entries) {
+      RaidRow(b, y, *entry, now, static_cast<int32_t>(settings_raid_users.size()));
+      if (!b.measure)
+        settings_raid_users.push_back(entry->user);
+      y += 28;
+    }
+  };
+
+  section("Schild aus · nach Beute", "Beute = was der Scan als erbeutbar zeigt (Schutz schon abgezogen)", kWarText);
+  rows(layout.down);
+  if (layout.down.empty()) {
+    b.Text(x, y, width, 26, count == 0 ? "Noch keine Scans. Scanne eine Station, solange der Kriegsmodus an ist."
+                                       : "Keine Station ohne Schild",
+           kSettingsText * 0.85f, kSettingsGrey);
+    y += 28;
+  }
+  if (layout.more_down > 0) {
+    b.Text(x, y, width, 24,
+           "<b>+ " + std::to_string(layout.more_down) + " weitere ohne Schild</b> · die Liste zeigt höchstens "
+               + std::to_string(raid_list::kShownDown) + ", die nächste rückt nach",
+           kSettingsText * 0.75f, kSettingsGrey);
+    y += 26;
+  }
+  y += 8;
+
+  section("Schild an · nach Schildende", "der Countdown läuft, auch wenn der Scan alt ist", kSettingsWhite);
+  rows(layout.up);
+  if (layout.up.empty()) {
+    b.Text(x, y, width, 26, "Keine Station mit Schild", kSettingsText * 0.85f, kSettingsGrey);
+    y += 28;
+  }
+  if (layout.more_up > 0) {
+    b.Text(x, y, width, 24,
+           "<b>+ " + std::to_string(layout.more_up) + " weitere mit Schild</b> · nächster frei um "
+               + RaidClock(layout.next_free, now) + " · die Liste zeigt höchstens "
+               + std::to_string(raid_list::kShownUp),
+           kSettingsText * 0.75f, kSettingsGrey);
+    y += 26;
+  }
+  return y + 12;
+}
+
 void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 {
   // What is typed into the announcement stays; after a post it starts from what was posted.
@@ -1313,6 +1518,10 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   SettingsBuilder b{content, font, scale};
   const auto&     config = Config::Get();
   settings_built_from    = &config;
+  // The raid list's tab is there only while the war mode is on.
+  constexpr int32_t kRaidTabIndex = 5;
+  if (settings_tab == kRaidTabIndex && !config.ui.war_mode)
+    settings_tab = 4;
   b.Text(kSettingsPadding, 22, 600, 34, "<b>NGO-Einstellungen</b>", 26, kSettingsWhite);
   // While the war mode is on, every tab says so next to the title.
   if (config.ui.war_mode) {
@@ -1339,13 +1548,18 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync, 4 war mode. The war mode's tab is always
   // red, full while the war mode is on.
   constexpr int32_t kWarTabIndex = 4;
-  const std::array<std::pair<const char*, float>, 5> tabs{{
-      {"Allgemein", 120}, {"Benachrichtigungen", 200}, {"Allianz", 120}, {"Sync", 120}, {"Kriegsmodus", 150}}};
-  float tab_x = kSettingsPadding;
-  for (int32_t tab = 0; tab < static_cast<int32_t>(tabs.size()); ++tab) {
+  const std::array<std::pair<const char*, float>, 6> tabs{{{"Allgemein", 120},
+                                                           {"Benachrichtigungen", 200},
+                                                           {"Allianz", 120},
+                                                           {"Sync", 120},
+                                                           {"Kriegsmodus", 150},
+                                                           {"Raidliste", 130}}};
+  const int32_t tab_count = config.ui.war_mode ? 6 : 5;
+  float         tab_x     = kSettingsPadding;
+  for (int32_t tab = 0; tab < tab_count; ++tab) {
     const auto [name, width] = tabs[static_cast<size_t>(tab)];
     const bool chosen        = settings_tab == tab;
-    if (tab == kWarTabIndex) {
+    if (tab >= kWarTabIndex) {
       const bool on = config.ui.war_mode;
       b.Button(tab_x, 92, width, 36, name, chosen ? (on ? kWarRed : kWarDim) : kWarTab,
                chosen ? kSettingsWhite : (on ? kWarText : kWarSoft), SettingsAction::kTab, tab);
@@ -1362,11 +1576,12 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   float tallest = 0;
   {
     SettingsBuilder measure{content, font, scale, b.shift, true};
-    for (const int32_t tab : {0, 1, 2, kWarTabIndex})
-      if (tab != settings_tab)
-        tallest = std::max(tallest, tab <= 1   ? BuildSettingItems(measure, config, tab == 1)
-                                    : tab == 2 ? BuildAlliance(measure, config)
-                                               : BuildWar(measure, config));
+    for (const int32_t tab : {0, 1, 2, kWarTabIndex, kRaidTabIndex})
+      if (tab != settings_tab && (tab != kRaidTabIndex || config.ui.war_mode))
+        tallest = std::max(tallest, tab <= 1              ? BuildSettingItems(measure, config, tab == 1)
+                                    : tab == 2            ? BuildAlliance(measure, config)
+                                    : tab == kWarTabIndex ? BuildWar(measure, config)
+                                                          : BuildRaid(measure, config));
   }
   // Measuring the alliance and war tabs touched their fields' handles; the tab built below sets its own.
   settings_names.clear();
@@ -1377,7 +1592,8 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
                  : settings_tab == 2 ? BuildAlliance(b, config)
                  : settings_tab == 3 ? BuildSync(b)
-                                     : BuildWar(b, config);
+                 : settings_tab == 4 ? BuildWar(b, config)
+                                     : BuildRaid(b, config);
   bottom = std::max(bottom, tallest) + 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
          File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
@@ -1521,6 +1737,14 @@ void SettingsPanelFrame()
   // A click may have reloaded the settings, so `config` is not read past this point.
   if (&Config::Get() != settings_built_from)
     settings_rebuild = true;
+  // The raid list shows new scans at once and its countdowns by the minute.
+  if (settings_tab == 5 && !settings_rebuild) {
+    const auto minute = std::chrono::duration_cast<std::chrono::minutes>(
+                            std::chrono::system_clock::now().time_since_epoch())
+                            .count();
+    if (RaidListVersion() != settings_raid_version || minute != settings_raid_minute)
+      settings_rebuild = true;
+  }
   if (settings_rebuild && !typing) {
     settings_rebuild = false;
     if (auto* font = settings_font.Get<il2cpp::Object>(); unity::Alive(font))

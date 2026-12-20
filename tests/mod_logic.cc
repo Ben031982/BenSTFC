@@ -21,6 +21,7 @@
 #include "features/job_notifications.h"
 #include "features/ngo_settings.h"
 #include "features/officer_tabs.h"
+#include "features/raid_list.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
@@ -2414,6 +2415,78 @@ void WarModeLists()
         "[ngo] war_mode, off by default, and its lists");
 }
 
+// The War Edition's raid list: one scan per player, sorted and cut to its limits, kept 24 h, read back as written.
+void RaidList()
+{
+  using namespace raid_list;
+  const int64_t now = 1'000'000;
+  State         state;
+  for (int i = 0; i < 12; ++i) {
+    Entry entry;
+    entry.user     = "down" + std::to_string(i);
+    entry.scanned  = now - 60;
+    entry.parsteel = 1000 * (i + 1);
+    Upsert(state, entry);
+  }
+  for (int i = 0; i < 7; ++i) {
+    Entry entry;
+    entry.user         = "up" + std::to_string(i);
+    entry.scanned      = now - 60;
+    entry.shield_from  = now - 3600;
+    entry.shield_until = now + 600 * (7 - i);
+    Upsert(state, entry);
+  }
+  const auto layout = Arrange(state, now, nullptr);
+  Check(layout.down.size() == kShownDown && layout.more_down == 4 && layout.down.front()->user == "down11"
+            && layout.down.back()->user == "down4",
+        "the raid list shows the most loot first, at most 8 without a shield");
+  Check(layout.up.size() == kShownUp && layout.more_up == 2 && layout.up.front()->user == "up6"
+            && layout.next_free == now + 600 * 6 && layout.total == 19,
+        "the raid list shows the soonest shield end first, at most 5, and when the next hidden one is free");
+  const auto only = Arrange(state, now, [](const Entry& entry) { return entry.user.starts_with("up"); });
+  Check(only.down.empty() && only.total == 7, "the raid list's filter");
+
+  Entry named;
+  named.user   = "down0";
+  named.name   = "Loadstone";
+  named.system = "Vulcan";
+  Upsert(state, named);
+  Entry rescan;
+  rescan.user     = "down0";
+  rescan.scanned  = now;
+  rescan.parsteel = 5;
+  Upsert(state, rescan);
+  const auto* kept = state.Find("down0");
+  Check(state.entries.size() == 19 && kept && kept->name == "Loadstone" && kept->system == "Vulcan"
+            && kept->parsteel == 5,
+        "a new scan replaces the old one and keeps the name and system");
+  Check(Remove(state, "down1") && !state.Find("down1") && !Remove(state, "nobody"), "removing from the raid list");
+  for (auto& entry : state.entries)
+    if (entry.user == "down2")
+      entry.scanned = now - kKeepSeconds - 1;
+  Check(Expire(state, now) && state.entries.size() == 17 && !Expire(state, now), "scans go after 24 h");
+
+  std::ostringstream text;
+  text << ToToml(state);
+  const auto back = FromToml(toml::parse(text.str()));
+  Check(back.entries.size() == state.entries.size() && back.Find("down0")->system == "Vulcan"
+            && back.Find("up3")->shield_until == state.Find("up3")->shield_until,
+        "the raid list file reads back as written");
+
+  Check(Amount(950) == "950" && Amount(12'500) == "12,5 Tsd." && Amount(3'000'000) == "3 Mio."
+            && Amount(125'600'000'000) == "126 Mrd." && Amount(12'560'000'000) == "12,6 Mrd."
+            && Amount(717'000'000'000'000) == "717 Bio.",
+        "raid list amounts the German way");
+  Check(Span(30) == "1 Min" && Span(12 * 60) == "12 Min" && Span(79 * 60) == "1 Std 19 Min"
+            && Span(51 * 3600) == "2 Tg 3 Std",
+        "raid list spans");
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.war_raid_enemies_only
+            && !Config::Parse(toml::parse("[ngo]\nwar_raid_enemies_only = false"), effective, false)
+                    ->ui.war_raid_enemies_only,
+        "[ngo] war_raid_enemies_only, on by default");
+}
+
 void ShortcutEditing()
 {
   using namespace mod_settings;
@@ -2764,6 +2837,7 @@ int main()
   SessionStats();
   OfficerTabs();
   WarModeLists();
+  RaidList();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();
