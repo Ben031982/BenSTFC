@@ -173,11 +173,13 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
   dem Scan sekundengenau (gegengeprüft bei Solray). Offen (kleiner Lesetest): ob die Karte schon ohne Scan das
   Schildende bekommt – sie zeigt „GESCHÜTZT“ ja ohne Scan.
 - [x] **Kriegsliste** – aufgegangen im Reiter „Kriegsmodus“.
-- [ ] **Basenkarte** (L) – *Schritt 4 gebaut 20.12., Mockup `NGO/mockup_galaxie_abzeichen.png` freigegeben*: jede
-  gescannte Station 7 Tage je System gemerkt (`community_patch_war_systems.toml`); in der Galaxiekarte roter Wimpel
-  mit gekreuzten Schwertern neben dem Systemnamen (jeder Zoom) und darunter „3 MAD · 1 SONS“, nach 24 h verblasst mit
-  „vor 2 Tg“. Test im Spiel steht aus (Lage des Wimpels neben Event-Bannern, Log `[WarGalaxy]`). Offen: Liste für
-  Discord kopierbar; Stationen ohne Scan, falls Runde 3 sie zeigt.
+- [ ] **Basenkarte** (L) – *Schritt 4 gebaut 20.12., Banner (Variante C, Fadenkreuz mit Schwertern) freigegeben
+  20.12.*: jede gesehene Station 7 Tage je System gemerkt (`community_patch_war_systems.toml`), gescannt oder aus
+  der Spielerliste beim Betreten des Systems (Littledove: 82 MAD). In der Galaxiekarte ein Banner auf eigener Ebene
+  über dem Stern, bei jedem Zoom und beim Verschieben; außerhalb des Bildes klein mit Pfeil am Rand. Zahl nur der
+  stärksten Allianz („82 MAD“), nach 24 h verblasst mit „vor 2 Tg“. Sternpositionen gelernt, sobald der Name auf der
+  Karte stand, in derselben Datei. Bild: `assets/war_banner_target.png` (`tools/draw_war_banner.py`). Test im Spiel
+  steht aus (Log `[WarGalaxy]`: Banner neben Stern-Symbol). Offen: Liste für Discord kopierbar.
 - [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) hervorgehoben bzw. gemeldet.
 - [ ] **Feind im System** (M): Hinweis im HUD oder per Windows-Meldung; Warnung an der Flottenleiste beim Mining-Schiff.
 - [ ] **Kriegsbilanz** (M): Reiter in der Statistik, nur markierte Allianzen: PvP, Mining-Überfälle, Stationsangriffe,

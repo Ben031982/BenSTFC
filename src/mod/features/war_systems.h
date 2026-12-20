@@ -9,10 +9,13 @@
 // station node there with the players whose station it holds, and their profiles a moment later. A list goes to the
 // system the HUD names a few seconds after it came (the lists come while the view changes), or to the system its
 // node was found in before.
+// The galaxy map's banners hang over a system's star wherever the view is: where each star lies on the map (the
+// game's plane y=0) is learnt from the game's star widgets and kept in the same file, without expiry.
 
 #include <toml++/toml.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -30,6 +33,8 @@ namespace war_systems
 inline constexpr int64_t kKeepSeconds  = 7 * 86400;
 inline constexpr int64_t kFreshSeconds = 86400;
 inline constexpr size_t  kMaxStations  = 1000;
+inline constexpr size_t  kMaxPlaces    = 3000;
+inline constexpr float   kPlaceMoved   = 1.0F;
 
 struct Station {
   std::string system;
@@ -39,8 +44,16 @@ struct Station {
   int64_t     seen = 0;
 };
 
+// Where a system's star lies on the galaxy map: the game's world plane y=0.
+struct Place {
+  std::string system;
+  float       x = 0;
+  float       z = 0;
+};
+
 struct State {
   std::vector<Station> stations;
+  std::vector<Place>   places;
 };
 
 inline char SystemLower(char c)
@@ -81,6 +94,34 @@ inline bool Expire(State& state, int64_t now)
 {
   return std::erase_if(state.stations, [&](const Station& station) { return now - station.seen > kKeepSeconds; })
          > 0;
+}
+
+inline const Place* FindPlace(const State& state, std::string_view system)
+{
+  const auto found = std::ranges::find_if(state.places, [&](const Place& place) {
+    return SameSystem(place.system, system);
+  });
+  return found == state.places.end() ? nullptr : &*found;
+}
+
+// A system's star seen at x, z; true when it is new or lies more than a unit from where it was.
+inline bool SetPlace(State& state, Place place)
+{
+  if (place.system.empty())
+    return false;
+  const auto found = std::ranges::find_if(state.places, [&](const Place& old) {
+    return SameSystem(old.system, place.system);
+  });
+  if (found != state.places.end()) {
+    if (std::abs(found->x - place.x) <= kPlaceMoved && std::abs(found->z - place.z) <= kPlaceMoved)
+      return false;
+    *found = std::move(place);
+    return true;
+  }
+  if (state.places.size() >= kMaxPlaces)
+    state.places.erase(state.places.begin());
+  state.places.push_back(std::move(place));
+  return true;
 }
 
 // What a system's badge shows: the enemy stations by alliance, the most first, and when the newest was seen.
@@ -133,6 +174,19 @@ inline std::string BadgeText(const Badge& badge, int64_t now)
   return text;
 }
 
+// The banner's count: the strongest enemy alliance only ("82 MAD"), with the age once older than 24 hours.
+inline std::string BannerText(const Badge& badge, int64_t now)
+{
+  if (badge.tags.empty())
+    return {};
+  auto text = std::format("{} {}", badge.tags.front().second, badge.tags.front().first);
+  if (!badge.Fresh(now)) {
+    const auto age = now - badge.newest;
+    text += age >= 2 * 86400 ? std::format(" · vor {} Tg", age / 86400) : std::format(" · vor {} Std", age / 3600);
+  }
+  return text;
+}
+
 inline toml::table ToToml(const State& state)
 {
   toml::array stations;
@@ -142,7 +196,12 @@ inline toml::table ToToml(const State& state)
                                    {"name", station.name},
                                    {"tag", station.tag},
                                    {"seen", station.seen}});
-  return toml::table{{"station", std::move(stations)}};
+  toml::array places;
+  for (const auto& place : state.places)
+    places.push_back(toml::table{{"system", place.system},
+                                 {"x", static_cast<double>(place.x)},
+                                 {"z", static_cast<double>(place.z)}});
+  return toml::table{{"station", std::move(stations)}, {"place", std::move(places)}};
 }
 
 inline State FromToml(const toml::table& table)
@@ -161,6 +220,15 @@ inline State FromToml(const toml::table& table)
       station.tag    = t["tag"].value_or(std::string());
       station.seen   = t["seen"].value_or(int64_t{0});
       See(state, std::move(station));
+    }
+  if (const auto* places = table["place"].as_array())
+    for (const auto& node : *places) {
+      const auto* entry = node.as_table();
+      if (!entry)
+        continue;
+      const auto& t = *entry;
+      SetPlace(state, {t["system"].value_or(std::string()), static_cast<float>(t["x"].value_or(0.0)),
+                       static_cast<float>(t["z"].value_or(0.0))});
     }
   return state;
 }

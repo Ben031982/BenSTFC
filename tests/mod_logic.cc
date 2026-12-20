@@ -2864,6 +2864,25 @@ void WarSystems()
   const auto again = FromToml(ToToml(state));
   Check(again.stations.size() == 5 && again.stations[0].system == "Littledove" && again.stations[0].tag == "MAD",
         "the stations file reads back what it holds");
+
+  Badge strong;
+  strong.tags   = {{"MAD", 82}, {"FDM", 1}};
+  strong.newest = now - 60;
+  Check(BannerText(strong, now) == "82 MAD" && BannerText(Badge{}, now).empty(),
+        "the banner counts the strongest enemy alliance only");
+  strong.newest = now - 30 * 3600;
+  Check(BannerText(strong, now) == "82 MAD · vor 30 Std", "an old banner says how old");
+
+  Check(SetPlace(state, {"Littledove", -305.0F, -1412.0F}) && SetPlace(state, {"Rua", -197.0F, -1306.0F}),
+        "a star's place is kept by its system");
+  Check(!SetPlace(state, {"littledove", -305.4F, -1411.6F}) && !SetPlace(state, {"", 1.0F, 2.0F}),
+        "the same place again, or one without a system, changes nothing");
+  Check(SetPlace(state, {"Littledove", -300.0F, -1412.0F}) && FindPlace(state, "LITTLEDOVE")->x == -300.0F,
+        "a star seen elsewhere moves its place");
+  Check(FindPlace(state, "Eeli") == nullptr, "a system never seen has no place");
+  const auto placed = FromToml(ToToml(state));
+  Check(placed.places.size() == 2 && placed.places[1].system == "Rua" && placed.places[1].z == -1306.0F,
+        "the stations file reads back the places");
 }
 
 // A protobuf message for the player list tests: varints and length-delimited fields.

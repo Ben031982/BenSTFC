@@ -187,6 +187,9 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
         .{ "embedded_loading_image.h", "g_embeddedLoadingImage", bg_image },
         // The NGO War Edition's loading image, shown instead while the war mode is on.
         .{ "embedded_war_image.h", "g_embeddedWarImage", b.path("assets/loadingscreen_war.png") },
+        // The war mode's galaxy banner and its arrow at the screen's edge (tools/draw_war_banner.py draws them).
+        .{ "embedded_war_target_image.h", "g_embeddedWarTargetImage", b.path("assets/war_banner_target.png") },
+        .{ "embedded_war_arrow_image.h", "g_embeddedWarArrowImage", b.path("assets/war_banner_arrow.png") },
         .{ "embedded_logo_image.h", "g_embeddedLogoImage", b.path("assets/stfc-mod-logo.png") },
         .{ "embedded_cc_logo_image.h", "g_embeddedCCLogoImage", b.path("assets/official-cc-logo.png") },
         // Not an image: the settings file a new NGO player starts from, written when there is none yet.

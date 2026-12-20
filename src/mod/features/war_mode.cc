@@ -740,6 +740,20 @@ std::string WarModeCurrentSystem()
 uint64_t WarSystemsVersion()
 { return war_systems_version; }
 
+void WarSystemsPlaces(const std::vector<war_systems::Place>& places)
+{
+  WarSystemsMerge();
+  int32_t changed = 0;
+  for (const auto& place : places)
+    if (war_systems::SetPlace(war_systems_state, place))
+      ++changed;
+  if (changed == 0)
+    return;
+  spdlog::info("[WarMode] {} star places learnt from the galaxy map, {} known", changed,
+               war_systems_state.places.size());
+  WarSystemsSave();
+}
+
 void WarBalanceNewWar()
 {
   if (!war_balance_loaded)

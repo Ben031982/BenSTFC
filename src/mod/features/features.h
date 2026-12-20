@@ -327,6 +327,7 @@ struct State;
 }
 namespace war_systems
 {
+struct Place;
 struct State;
 }
 extern const Feature kWarMode;
@@ -365,6 +366,8 @@ void WarBalanceCargo(int64_t battle, const std::vector<std::pair<int64_t, int64_
 // every change.
 const war_systems::State& WarSystems();
 uint64_t                  WarSystemsVersion();
+// Where the galaxy map shows these systems' stars; saved with the stations when one is new or moved.
+void WarSystemsPlaces(const std::vector<war_systems::Place>& places);
 // The system the HUD names, without its number; empty outside the system view.
 std::string WarModeCurrentSystem();
 

@@ -164,11 +164,14 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   many battle reports were read. "Neuer Krieg" starts it again from today's game day after a second click; "Für
   Discord kopieren" copies it as the other tabs. No extra requests. German text. Installed with the session
   statistics.
-- Mark the enemy's systems on the galaxy map while war mode is on: every scanned player station is kept by its system
-  for 7 days in `community_patch_war_systems.toml`, on this PC only (a newer sighting elsewhere moves it). A system
-  with stations of the enemy alliances gets a red pennant with crossed swords beside its name, visible at every
-  zoom, and under the name how many of which alliance ("3 MAD · 1 SONS"), shown with the name; after 24 hours both
-  are faded and say how old. No extra requests. German text. Always installed.
+- Mark the enemy's systems on the galaxy map while war mode is on: every player station seen while war mode is on
+  (scanned, or in the player list the game receives on entering a system) is kept by its system for 7 days in
+  `community_patch_war_systems.toml`, on this PC only (a newer sighting elsewhere moves it). A system with stations of
+  the enemy alliances gets a banner over its star: a red target reticle with crossed swords and, under it, the
+  strongest enemy alliance's stations ("82 MAD"); after 24 hours it is faded and says how old. The banner stays at
+  every zoom and moves with the map; a star off the screen gets a small banner with an arrow at the screen's edge.
+  Where each star lies is learnt once its name was seen on the map, and kept in the same file. No extra requests.
+  German text. Always installed.
 - Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy, system and station views. Its first tab switches and steps the `[ngo]` settings for what the mod shows (including `battle_stats` and `officer_tabs`), and on Windows opens the settings file in Notepad for the texts; its second, "Benachrichtigungen", switches the Windows notifications and the reminders with their lead times; its third edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its fourth tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
 - Start a new NGO player from the alliance's settings: when there is no settings file yet, the mod writes `docs/configuration/example_community_patch_settings_de-x-ngo.toml`, built in, before it first reads the settings. That is the German example with an `[ngo]` block on top: the current territory defenses, the mining-agreement tips and the recommended defaults, which each player then changes in game (ALT-E). An existing file is never touched.
 - Hear of a newer NGO release: with `[ngo] update_check`, on by default, the mod asks GitHub at game start and every 6 hours for the fork's latest release and whether it has commits the running build lacks. A newer one shows in the settings panel (ALT-E), with a button that opens its download page, and on the first loading screen and among the tips. Nothing of the player's is sent and nothing is downloaded; local builds never check. German text.
