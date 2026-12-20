@@ -1,7 +1,8 @@
 // The NGO War Edition's shield time on the card of a player's station (the game's PreScanTargetWidget), while the war
 // mode is on. Where the game only says "GESCHÜTZT", the card says until when and how long still; on a station without
 // a shield, a strip above the buttons says since when it is off. The time comes from the card's own data (the
-// station's peace shield, BattleTargetData.TargetStarbaseData.PeaceShield) or else from the raid list's scan; with
+// station's StarbaseData.ShieldData, of whatever class and time type it turns out to have) or else from the raid list's
+// scan, found by the owner's user id (StarbaseData.UserData.UserId); with
 // neither, "erst scannen". Each card's first showing logs what its own data holds, to see whether the game knows the
 // shield without a scan. Reads only; nothing is sent to the server.
 
@@ -21,6 +22,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <ctime>
 #include <optional>
 #include <set>
@@ -73,17 +75,83 @@ std::string WarCardClock(int64_t at)
   return buffer;
 }
 
-int64_t WarCardSeconds(il2cpp::Object* timestamp)
-{ return timestamp ? timestamp->Get<"Seconds", int64_t>() : 0; }
-
-// The peace shield in the card's own data (a StarbaseInfo message); none when it has none.
-std::optional<WarCardShield> WarCardGameShield(il2cpp::Object* starbase)
+// A property's getter on `object`'s own class or a base; null when it has none.
+const MethodInfo* WarCardGetter(il2cpp::Object* object, const char* name)
 {
-  auto* shield = starbase->Get<"PeaceShield", il2cpp::Object*>();
-  if (!shield)
+  for (auto* klass = object ? object->klass : nullptr; klass; klass = il2cpp_class_get_parent(klass))
+    if (const auto* property = il2cpp_class_get_property_from_name(klass, name))
+      if (const auto* getter = il2cpp_property_get_get_method(const_cast<PropertyInfo*>(property)))
+        return getter;
+  return nullptr;
+}
+
+// A property that holds an object; null when there is no such property or it holds a value.
+il2cpp::Object* WarCardObject(il2cpp::Object* object, const char* name)
+{
+  const auto* getter = WarCardGetter(object, name);
+  auto*       klass  = getter ? il2cpp_class_from_type(getter->return_type) : nullptr;
+  if (!klass || il2cpp_class_is_valuetype(klass))
+    return nullptr;
+  return static_cast<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(getter, object, nullptr));
+}
+
+// Unix seconds from a time property: a protobuf Timestamp, a DateTime, or a number of seconds, milliseconds or ticks.
+// `kind` gets the property's type, for the log; 0 when there is none.
+int64_t WarCardTime(il2cpp::Object* object, const char* name, std::string& kind)
+{
+  const auto* getter = WarCardGetter(object, name);
+  auto*       klass  = getter ? il2cpp_class_from_type(getter->return_type) : nullptr;
+  kind               = klass ? il2cpp::ClassName(klass) : std::string("none");
+  if (!klass)
+    return 0;
+  auto* result = il2cpp::detail::InvokeBoxed(getter, object, nullptr);
+  if (!result)
+    return 0;
+  if (!il2cpp_class_is_valuetype(klass))
+    return kind == "Google.Protobuf.WellKnownTypes.Timestamp"
+               ? static_cast<il2cpp::Object*>(result)->Get<"Seconds", int64_t>()
+               : 0;
+  const auto type = getter->return_type->type;
+  if (type != IL2CPP_TYPE_I8 && type != IL2CPP_TYPE_U8 && kind != "System.DateTime")
+    return 0;
+  int64_t value = 0;
+  std::memcpy(&value, il2cpp_object_unbox(result), sizeof(value));
+  // A DateTime keeps its kind in the top two bits; its ticks count from the year 1.
+  if (kind == "System.DateTime" || value > 100'000'000'000'000'000)
+    return ((value & 0x3FFF'FFFF'FFFF'FFFF) - 621'355'968'000'000'000) / 10'000'000;
+  return value > 100'000'000'000 ? value / 1000 : value;
+}
+
+// The peace shield in the card's own data (StarbaseData.ShieldData); none when it has none. `what` describes it for
+// the log.
+std::optional<WarCardShield> WarCardGameShield(il2cpp::Object* starbase, std::string& what)
+{
+  auto* shield = WarCardObject(starbase, "ShieldData");
+  if (!shield) {
+    what = "no shield data";
     return std::nullopt;
-  return WarCardShield{WarCardSeconds(shield->Get<"TriggeredOn", il2cpp::Object*>()),
-                       WarCardSeconds(shield->Get<"ExpiryTime", il2cpp::Object*>())};
+  }
+  std::string   start_kind, end_kind;
+  WarCardShield found;
+  found.from = WarCardTime(shield, "ShieldStart", start_kind);
+  if (start_kind == "none")
+    found.from = WarCardTime(shield, "TriggeredOn", start_kind);
+  found.until = WarCardTime(shield, "ExpiryTime", end_kind);
+  what        = "shield data " + il2cpp::ClassName(shield->klass) + ", start " + start_kind + " "
+         + std::to_string(found.from) + ", end " + end_kind + " " + std::to_string(found.until);
+  return found.until > 0 ? std::optional(found) : std::nullopt;
+}
+
+// The station owner's user id: StarbaseData.UserData, else the target's user.
+std::string WarCardUser(il2cpp::Object* starbase, BattleTargetData* target)
+{
+  for (auto* profile : {WarCardObject(starbase, "UserData"), WarCardObject(target, "TargetUser")}) {
+    const auto* getter = WarCardGetter(profile, "UserId");
+    if (getter && getter->return_type->type == IL2CPP_TYPE_STRING)
+      if (auto* id = il2cpp::detail::InvokeBoxed(getter, profile, nullptr))
+        return il2cpp::ToUtf8(reinterpret_cast<Il2CppString*>(id));
+  }
+  return {};
 }
 
 unity::Transform* WarCardTransform(il2cpp::Object* object)
@@ -237,14 +305,16 @@ void WarCardFrame()
     WarCardHide();
     return;
   }
-  const auto user = il2cpp::ToUtf8(starbase->Get<"UserId", Il2CppString*>());
-  const auto game = WarCardGameShield(starbase);
-  const auto* scan = RaidList().Find(user);
-  if (!user.empty() && war_card_logged.insert(user).second)
+  const auto  user = WarCardUser(starbase, target);
+  std::string what;
+  const auto  game = WarCardGameShield(starbase, what);
+  const auto* scan = user.empty() ? nullptr : RaidList().Find(user);
+  if (war_card_logged.insert(user).second)
     spdlog::info("[WarCard] card of {}: its own data has {}; the raid list has {}",
-                 scan && !scan->name.empty() ? scan->name : "user " + user,
-                 game ? "the shield " + std::to_string(game->from) + " to " + std::to_string(game->until)
-                      : std::string("no shield"),
+                 scan && !scan->name.empty() ? scan->name
+                 : user.empty()              ? std::string("an unknown user")
+                                             : "user " + user,
+                 what,
                  scan ? "a scan with the shield " + std::to_string(scan->shield_from) + " to "
                             + std::to_string(scan->shield_until)
                       : std::string("no scan"));
