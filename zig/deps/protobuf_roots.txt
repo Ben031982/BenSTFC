@@ -44,6 +44,7 @@ Digit.PrimeServer.Models.ResearchTreesState
 Digit.PrimeServer.Models.ResourcesDeltaResponse
 Digit.PrimeServer.Models.ResourcesResponse
 Digit.PrimeServer.Models.ServiceResponse
+Digit.PrimeServer.Models.StarbaseDetailedScanResponse
 Digit.PrimeServer.Models.StarbaseModulesResponse
 Digit.PrimeServer.Models.TerritoriesStaticDataResponse
 Digit.PrimeServer.Models.TerritoryTakeoverResponse
