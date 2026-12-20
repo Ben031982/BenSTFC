@@ -80,10 +80,7 @@ void LogSeparator()
 
 void LogBanner()
 {
-  if constexpr (VERSION_PATCH && sizeof(VERSION_COMMIT_HASH) > 1)
-    spdlog::info("Initializing STFC Community Mod ({} [{}])", VER_PRODUCT_VERSION_STR, VERSION_COMMIT_HASH);
-  else
-    spdlog::info("Initializing STFC Community Mod ({})", VER_PRODUCT_VERSION_STR);
+  spdlog::info("Initializing STFC Community Mod ({})", ModVersion());
   spdlog::info("");
   spdlog::info("{}", File::Profile().empty() ? "Using standard names" : "Using custom names");
   spdlog::info("  Log: {}", File::Log());
@@ -144,6 +141,7 @@ constexpr const Feature* kFeatures[] = {
     // update_check.cc
     &kUpdateCheck,
     &kChatTitles,
+    &kPrivateMessageAudio,
     // confirmations.cc
     &kForbiddenTechConfirm,
     &kRevealConfirm,
@@ -159,9 +157,10 @@ constexpr const Feature* kFeatures[] = {
     &kQueueSwitch,
     &kAbilityButtons,
     &kOccupiedNodeInspection,
-    &kRepairSpeedups,
     // fleet_labels.cc
     &kFleetLabels,
+    // opc_indicators.cc
+    &kOpcIndicators,
     // forbidden_tech_ship_name.cc
     &kForbiddenTechShipName,
     // game_config.cc
@@ -171,6 +170,7 @@ constexpr const Feature* kFeatures[] = {
     &kHavenHistory,
     // hotkeys.cc
     &kHotkeys,
+    &kKeyboardConfirm,
     // instant_warp.cc
     &kInstantWarp,
     // loading_screens.cc
@@ -194,15 +194,40 @@ constexpr const Feature* kFeatures[] = {
     &kTechSearch,
     // settings.cc
     &kModSettings,
+    &kShortcutsEntry,
     // shop.cc
     &kGiftsAutoOpen,
     &kShopLimits,
     &kSkipRevealSequence,
     &kArtifactExchange,
+    // streamer.cc
+    &kStreamerMode,
     // toasts.cc
     &kToasts,
     // job_notifications.cc
     &kJobNotifications,
+    // game_defenses.cc
+    &kGameDefenses,
+    // session_stats.cc
+    &kSessionStats,
+#ifdef NGO_READ_TESTS
+    // battle_stats_probe.cc (temporary read test, spielwiese only)
+    &kBattleStatsProbe,
+#endif
+    // daily_reminders.cc
+    &kDailyReminders,
+#ifdef NGO_READ_TESTS
+    // daily_probe.cc (temporary read test, spielwiese only)
+    &kDailyProbe,
+#endif
+#ifdef NGO_READ_TESTS
+    // session_probe.cc (temporary read test, spielwiese only)
+    &kSessionProbe,
+#endif
+    // refinery_all.cc
+    &kRefineryAll,
+    // officer_tabs.cc
+    &kOfficerTabs,
     // ui_scale.cc
     &kUiScale,
 // window.cc
@@ -411,6 +436,13 @@ int il2cpp_init_Hook(auto original, const char* domain_name)
   return result;
 }
 } // namespace
+
+std::string ModVersion()
+{
+  if constexpr (VERSION_PATCH && sizeof(VERSION_COMMIT_HASH) > 1)
+    return VER_PRODUCT_VERSION_STR " [" VERSION_COMMIT_HASH "]";
+  return VER_PRODUCT_VERSION_STR;
+}
 
 bool ModReloading()
 { return reload_gate.suspended; }

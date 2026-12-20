@@ -22,6 +22,9 @@ pub const Options = struct {
     strip: bool,
     moddbg: bool,
     use_original_bg: bool,
+    /// NGO: build the temporary read tests (features/*_probe.cc and the code under NGO_READ_TESTS). CI turns it on
+    /// for the spielwiese branch only, so a release built from dev never carries them.
+    read_tests: bool,
     /// A custom loading screen, relative to the working directory; empty for the built-in one.
     bg_image: []const u8,
     /// Fixture optimization; null keeps assertions and diagnostics in Debug.
@@ -44,6 +47,7 @@ pub const Options = struct {
                 "use_original_bg",
                 "Use the original game loading background",
             ) orelse false,
+            .read_tests = b.option(bool, "read-tests", "Build the NGO read tests (spielwiese only)") orelse false,
             .bg_image = b.option([]const u8, "bg_image", "Custom loading screen image") orelse "",
             .test_optimize = b.option(
                 OptimizeMode,
@@ -295,7 +299,7 @@ pub const Lib = struct {
     include_dirs: []const Build.LazyPath = &.{},
     /// Preprocessor defines consumers must match, such as SPDLOG_COMPILED_LIB.
     defines: []const [2][]const u8 = &.{},
-    /// Import library folders the library's headers ask the linker for, such as GameAssembly.lib.
+    /// Import library folders the library's headers ask the linker for.
     lib_dirs: []const Build.LazyPath = &.{},
 
     /// Compile against this library's headers without linking it. Static libraries use this so they never wait

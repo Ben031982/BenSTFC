@@ -267,7 +267,7 @@ void DefensePanelFrame()
 {
   const auto& graphics = Config::Get().graphics;
   const auto  text     = graphics.defense_timer
-                             ? defense_schedule::DefensePanelText(graphics.loader_defenses, std::time(nullptr))
+                             ? defense_schedule::DefensePanelText(ActiveDefenses(), std::time(nullptr))
                              : std::nullopt;
   auto*       parent   = text ? DefenseDrawerParent() : nullptr;
   auto*       label    = defense_label.Get<unity::TMP_Text>();
@@ -315,8 +315,9 @@ void DefenseRemindersFrame()
   const auto&     config = Config::Get();
   if (config.ui.defense_reminders.empty() || !throttle.Due())
     return;
-  const auto now = std::time(nullptr);
-  for (const auto& [start, defense] : defense_schedule::Upcoming(config.graphics.loader_defenses, now)) {
+  const auto now      = std::time(nullptr);
+  const auto defenses = ActiveDefenses();
+  for (const auto& [start, defense] : defense_schedule::Upcoming(defenses, now)) {
     const auto remaining = static_cast<int64_t>(start - now);
     const auto key       = defense->system + "@" + std::to_string(start);
     auto& sent = defense_reminders_sent.try_emplace(key, std::numeric_limits<int32_t>::max()).first->second;

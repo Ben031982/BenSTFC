@@ -43,6 +43,9 @@ alert_armada_created = "none"
 # Optional notification sound; none disables the alert. Requires Toast Banner Hooks.
 alert_defeat = "none"
 
+# Optional sound for a new private message from an unmuted sender. Requires Chat Patches.
+alert_private_message = "none"
+
 # Optional notification sound; none disables the alert. Requires Toast Banner Hooks.
 alert_victory = "none"
 
@@ -126,6 +129,9 @@ queue_enabled = true
 
 # If you prefer to use Scopely's hotkeys set this to true
 use_scopely_hotkeys = false
+# Show the game's Settings > Modify Shortcuts entry while the mod's shortcuts are in use.
+# It always shows when use_scopely_hotkeys is true or hotkeys_enabled is false.
+show_modify_shortcuts = false
 
 # Subgroup: Options
 # -----------------
@@ -133,8 +139,7 @@ use_scopely_hotkeys = false
 # Enable experimental features
 enable_experimental = false
 
-# The repair shortcut also claims free repair speedups and spends speedups down to the free time. Off by default in the
-# NGO mod.
+# After starting a repair and asking for help, further presses of the repair shortcut open the speedups, spend them down to the free time, and take the free repair. Off by default in the NGO mod.
 repair_speedups = false
 
 # Save changes made in the in-game Mod settings to the configuration file. When disabled, those changes apply only for the current session.
@@ -319,11 +324,21 @@ fleet_bar_compact = false
 # How large fleet_bar is drawn, from 0.5 to 2.5: 1.5 makes text and panel half as large again
 fleet_bar_scale = 1.0
 
+# While mining, a dot before the cargo percent: green, amber or red against the ship's protected cargo
+fleet_bar_protected_cargo = true
+
+# The dot turns amber from this share of the protected cargo, 0.5 to 2 (0.9 is 90 %)
+fleet_bar_protected_yellow = 0.9
+
+# The dot turns red from this share of the protected cargo, 0.5 to 2 (1.0: the protected cargo is exceeded)
+fleet_bar_protected_red = 1.0
+
 # Subgroup: Notifications
 # -----------------------
 
 # Windows notifications when one of your ships 1 to 8 changes state (comma separated): repair (repair done), arrived
-# (warp or impulse ended), cargo_full (cargo hold full while mining), mining_done, destroyed. Also when a job
+# (warp or impulse ended), cargo_full (cargo hold full while mining), mining_done, destroyed, protected_cargo (the
+# protected cargo dot turns amber or red while mining). Also when a job
 # finishes: building (a station building), research, ship_built (a ship construction). Blank means none. Also while
 # fleet_bar is hidden or off. German text.
 fleet_notifications = ""
@@ -355,6 +370,29 @@ announcement_max_days = 7
 # repaired during the battle), hull afterwards, bridge crew and loot. It is drawn at fleet_bar_scale. German text.
 battle_summary = true
 
+# Statistics: a "Statistik" button in the own profile's title bar opens a large panel with the tabs Sitzung
+# (session), Heute (today) and Woche (week): battles by enemy group, loot, reputation, chests, time played, own
+# ships lost and event places, from what the game receives anyway, without asking the server. A day book per game
+# day is kept in community_patch_session_history.toml (14 days); on Windows the open tab can be copied as an image
+# for Discord. German text.
+session_stats = true
+
+# The local hour the statistics' game day starts at, 0 to 23; a week starts on Monday at that hour.
+battle_stats_reset_hour = 5
+
+# A button next to the refinery's bulk refine button that refines every refinery tab in turn: per tab one purchase of
+# the selected bundles that are ready, as the tab's own button would send, waiting for the game's answer before the
+# next. A second click stops it. The faction shop gets a button right of its claim button that opens each faction in
+# turn and claims the selected bundles that are ready there, the same way. The game's display of what was given is
+# closed by the button after 2 s ("FERTIG"). A tab or faction the game reports ready but does not refine (an error
+# message or no answer) is left out until the next game start. German text.
+refinery_all = true
+
+# Own tabs on the officer presets screen: "Alle" and up to 15 own tabs left of the list, a tag at each preset to
+# put it into a tab, and "Reiter bearbeiten" to add, rename, move and delete tabs. Kept per preset slot in
+# community_patch_officer_presets.toml, on this PC only; nothing is sent to the server. German text.
+officer_tabs = true
+
 # Subgroup: Territory defense
 # ---------------------------
 
@@ -378,6 +416,25 @@ defense_timer_scale = 1.5
 # Minutes before each of loader_defenses to send a Windows notification (comma separated, e.g. "30, 10").
 # Only the closest reminder is sent when the game starts late. Windows only; the text is German.
 defense_reminders = ""
+
+# Also take the alliance's zone territories, their names and takeover times from the game, read once an hour, at
+# once when this is switched on, and every minute until the first read works and every territory has its name. An
+# entry of loader_defenses on the same weekday and time is not listed twice and names a territory only where the game
+# has no name for it; the other entries stay as they are.
+defenses_from_game = true
+
+# Minutes before your station's peace shield ends to send a Windows notification (comma separated; empty for none).
+# Follows notify_only_in_background. Windows only; the text is German.
+shield_reminders = "30, 5"
+
+# Minutes before the daily reset to send a Windows notification while a reached daily goals chest is not claimed:
+# 30, 60, 120 or 180; 0 for none. At most one a day; it counts the waiting chests once the daily goals screen has
+# shown their points. Follows notify_only_in_background. Windows only; the text is German.
+chest_reminder = 60
+
+# Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
+# The daily "7-Tage-Serie" streak gets none. Follows notify_only_in_background. Windows only; the text is German.
+buff_reminder = 10
 
 # Subgroup: Loading screen
 # ------------------------
@@ -447,6 +504,8 @@ bufffixhooks = true
 # Enable the Can build filter in ship construction.
 canbuildfilterhooks = true
 cargoformathooks = true
+# Enable the hooks for own-fleet OPC highlighting and mining estimates.
+opcindicatorhooks = true
 chatpatches = true
 
 # Enable chat player-title visibility hooks.
@@ -475,6 +534,8 @@ havenhistoryhooks = true
 
 # Enable Haven zoom hooks.
 havenzoomhooks = true
+
+# Enable shortcut hooks and prevent keyboard confirmation of popups while typing.
 hotkeyhooks = true
 
 # Show cargo totals immediately instead of counting up
@@ -513,6 +574,9 @@ revealconfirmhooks = true
 
 # Enable searching store offers by name.
 storesearchhooks = true
+
+# Enable streamer mode's hooks.
+streamermodehooks = true
 syncpatches = true
 
 # Enable searching Forbidden Tech and Chaos Tech by name.
@@ -665,7 +729,7 @@ toggle_borderless = "F11"
 # Hide or show the mod's overlays: the fleet list of [ngo] fleet_bar and the banner of [ngo] announcements
 toggle_fleet_bar = "ALT-T"
 
-# Open or close the NGO settings panel in the galaxy and system views: it changes the [ngo] settings in this file
+# Open or close the NGO settings panel in the galaxy, system and station views: it changes the [ngo] settings in this file
 toggle_settings = "ALT-E"
 
 # Show or hide shortcut hints
@@ -688,6 +752,9 @@ action_secondary = "TAB|MOUSE4"
 
 # V or Mouse2
 action_view = "V|MOUSE2"
+
+# Cycle an occupied node, its ship and its cargo. Omit to follow action_view, or use NONE to unbind.
+# cycle_mining_preview = "V|MOUSE2"
 
 # Requires Kir'Shara artifact
 toggle_queue = "CTRL-Q"
@@ -955,6 +1022,11 @@ instant_warp_auto_jump = ""
 # Comma-separated ship hull names to always regular warp; use "*" for all ships or leave blank for none
 instant_warp_auto_warp = ""
 
+# Jump instead of warping when the warp would take at least this many seconds; 0 turns this off
+#   The jump is paid for without asking. Ships in the three lists above follow their list instead, and
+#   auto_confirm_instant_warp answers for shorter warps and when the ship cannot jump or you cannot pay for it.
+instant_warp_jump_after = 0
+
 # Subgroup: Banners
 # -----------------
 
@@ -981,6 +1053,9 @@ disable_veil_chat = false
 
 # Show player title rows in chat messages.
 show_player_title = true
+
+# Hide the system name and level in the HUD, most of the player ID (Copy still copies all of it) and the names of bookmarks shared in chat, which keep their first letter, and keep alliance side chat from opening on login. Labels change the next time the game draws them. Starting the game with -streamer turns this on whatever the setting says.
+streamer_mode = false
 
 # Subgroup: Chest Purchases
 # -------------------------
@@ -1069,7 +1144,8 @@ forbidden_tech_ship_name = true
 # Format abbreviated cargo values using Cargo Significant Decimals
 format_cargo_values = true
 
-# Show below-decks officers on scans, battle reports and the ship screen, plus Forbidden Tech and Chaos Tech for both sides in battle reports.
+# Show player ships' below-decks officers on scans, battle reports and the ship screen, where clicking them opens Assign Officers,
+# plus Forbidden Tech and Chaos Tech for both sides in battle reports.
 lower_decks = true
 
 # List new avatars, frames and player titles first on the avatar selection screen.
@@ -1114,6 +1190,19 @@ show_hostile_cargo = true
 # Set to true to always show the rewards for selected ships/stations
 show_player_cargo = true
 
+# Start inspecting other players' occupied mining nodes when player cargo opens automatically.
+# Turn this off to start the inspection only with the mining preview shortcut.
+mining_preview_auto_open = true
+
+# Start with cargo, then show ship strength, then the mining card. False swaps the first two views.
+mining_preview_cargo_first = true
+
+# Highlight your deployed ships when their cargo exceeds the protected capacity.
+highlight_opc_fleets = true
+
+# Show when your mining ship will exceed protected capacity or finish the node safely.
+fleet_hud_opc_eta = true
+
 # Set to true to always show the rewards for selected ships/stations
 show_station_cargo = true
 
@@ -1146,6 +1235,9 @@ buffs = false
 
 # Do you want to sync building data?
 buildings = false
+
+# Sync the live events the game lists, your own progress in them, their texts and the contents of their reward chests. Requires mod 1.1.11 or newer.
+events = false
 
 # Sync fleet deployment data.
 fleets = false

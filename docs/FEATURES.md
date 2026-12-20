@@ -23,13 +23,14 @@ Features depend on the game client. A client update can break a hook until the m
 | Haven | Extend camera range while keeping road surfaces above the ground. `graphics.haven_zoom = 0.0` uses the native range. |
 | Fleet labels | Choose native, expanded, compact, or zoom-threshold detail separately for player and non-player fleets. |
 | Window and cursor | Resize the game window freely on Windows and control whether the game replaces the system cursor. |
+| Mod version | In **Settings → General**, copy the version with **Copy**. The mod logo beside it opens a popup about the mod, with links to Discord and GitHub, the Discord helpers and the contributors. |
 | Transition time | Cut the blur fade when you change between system, galaxy and station to `transition_time` seconds, from 0.02 to 1.0; 0 keeps the game's fade. Installed with `transitionscreenhooks`. |
 | Borderless full screen | Press F11 on Windows to switch between the window and borderless full screen on its monitor; F11 again gives the window back as it was. With `[ngo] remember_window`, the game starts borderless again. `borderless_fullscreen` in `[graphics]`, on by default; the key is `toggle_borderless`. |
 | Window memory | Reopen the game window on Windows where you left it, with the same size and maximized state. `remember_window` in `[ngo]`; on by default, windowed mode only. |
 | Save changes to TOML | In **Settings → Mod Settings**, turn this on to save future edits to the active profile. The switch is off by default and saves its own position. Earlier temporary changes last for the session. Editing the timer key in TOML takes precedence on reload. |
 | Mirror space timer | Show the earliest remaining ship countdown in the viewed Mirror system, below Help All, Engage and Claim. Switch **Mirror Space timer** on in **Settings → Mod Settings**, or set `mirror_space_timer = true` in `[graphics]`. The timer is off by default. In-game changes last for the session unless **Save changes to TOML** is on. |
 | Anomaly timer | Show the remaining time in a Galactic Anomaly system. Disabled by default. |
-| Fleet bar | List the ships 1 to 8 with status, remaining repair, warp or mining time, and cargo while mining, at the side of the system and galaxy views; idle ships stand out. A click on a line selects the ship like its number key, a second click flies the camera to it, and the line under the mouse lights up. `fleet_bar`, `fleet_bar_side`, `fleet_bar_compact` and `fleet_bar_scale` in `[ngo]`; on by default. ALT-T hides and shows it. German text. |
+| Fleet bar | List the ships 1 to 8 with status, remaining repair, warp, mining or auto hunt time, and cargo while mining ("<1%" below a whole percent) with a marker against the protected cargo (green, amber from 90 %, red from 100 % of it by default; both limits and the marker itself are settings), at the side of the system and galaxy views; idle ships stand out. A click on a line selects the ship like its number key, a second click flies the camera to it, and the line under the mouse lights up. On the left it starts below the game's job column when that reaches down to it, at any resolution and scale, or goes right of it when there is no room below. `fleet_bar`, `fleet_bar_side`, `fleet_bar_compact` and `fleet_bar_scale` in `[ngo]`; on by default. ALT-T hides and shows it. German text. |
 | Defense timer | Show the next territory defense from `loader_defenses` with its countdown, below the HUD timers. `defense_timer` in `[ngo]`; on by default, empty until defenses are set; `defense_timer_scale` sets its size. German text. |
 
 `fr_scale` scales system-view backdrop renderables.
@@ -59,6 +60,7 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 | Instant warp | Show the confirmation, use regular warp, or jump automatically. Ship-name filters can override the choice. |
 | Target previews | Show cargo by target type, toggle cargo view, and close viewers with Escape. Locate and recall can remain enabled while previews are open. |
 | Cargo numbers | Choose decimal places for abbreviated totals. Supported Windows clients can skip the count-up animation. |
+| Mining protection | Highlight your deployed ships when their cargo exceeds protected capacity. The mining HUD shows an estimate, `SAFE` when the remaining node fits, or `OPC` after exceeding protection. Configure highlighting and estimates separately under `[ui]`. |
 | Ship assignment | Select adjacent ships with arrow keys, double-click to assign, and pin named ships while preserving sort order. Shift+click a ship tile to pin or unpin it; only the `pinned_ships` line of the settings file changes. |
 | Officer sorting | Restore **Below Deck Ability** in roster and assignment screens. |
 | Ship power | Show out-of-dock power while a ship is docked. |
@@ -72,8 +74,66 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 - Limit Daily Goals **Claim All** to selected Federation, Klingon, or Romulan goals. Its toggle can start enabled each session.
   `ui.daily_bulk_claim_factions` lists the factions; blank means all three, and `none` by itself excludes all of them. Other dailies stay eligible.
 - Show the alliance leadership's announcements: "!NGO <text>" in alliance chat from the admiral or a commodore becomes a banner below the chat preview and stands out in chat, until "!NGO-ENDE" or `[ngo] announcement_max_days`. `[ngo] announcements`, on by default; ALT-T hides the banner until the next one. The announcement is also the first loading screen's tip and joins the loading tips. Installed with `chatpatches`.
-- Sum up an opened battle report in a panel next to it: result, rounds, hits, crits, damage dealt and taken (with the hull repaired during the battle), hull afterwards, bridge crew and loot; an armada for all players together. On Windows, a button copies it to the clipboard as an image, to paste into Discord. `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed.
-- Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy and system views. Its first tab switches and steps the `[ngo]` settings, and on Windows opens the settings file in Notepad for the texts; its second edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its third tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
+- Sum up an opened battle report in a panel next to it: result, rounds, hits, crits, damage dealt and taken (with the hull repaired during the battle), hull afterwards, own ships lost, bridge crew and loot; an armada for all players together, with every player's ship the battle log reports destroyed. On Windows, a button copies it to the clipboard as an image, to paste into Discord. `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed.
+- Statistics of the session, today and this week: `[ngo] session_stats`, on by default. Battles from the battle report
+  headers the game keeps (the newest 300), counted once each by id, split by enemy group from the enemy hull's internal
+  name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other hostiles), players, raids,
+  and armadas and the own station, with own ships destroyed; loot gained and spent and the three factions' reputation
+  from the full resource lists the server sends anyway (the first list is the start), Sigma resources apart; what came
+  in is put to its source, as the server does not say: with opened chests to "Kisten"; when Warchest keys go out (the
+  war room's chest), or, without a fleet's cargo, when daily points come in (a daily goal; the game keeps a claimed goal
+  in its list until the screen closes) or within 10 s of an event's reward counter going up (the daily goals' chest row
+  too), to "Events"; when raw resources go out and refined ones of them come in, or a raw material goes out, or up to 15
+  s after the game's bulk claim in a refinery tab or the faction shop (also by the mod's buttons) without a fleet's
+  cargo, to "Raffinerie"; only parsteel, tritanium and dilithium (Sigma ones too) with nothing spent to "Raids" when an
+  own raid started up to 30 min before with a fleet's cargo in the answer, up to 90 s before without (the server often
+  leaves the raider out of the answer, and another fleet's battle would win; parsteel mined while raiding counts as raid
+  loot too); other cargo of an own fleet (the fleets whose ships changed) to the kind of that fleet's last battle
+  ("PvP", "PvE"); else to the battle that started last up to 90 s before; the rest to "Sonstiges". Other loot never goes
+  to a raid, as a raid on a station brings nothing else. Clear cases go at once, the others after 45 s ("N Lieferungen
+  werden zugeordnet"). Switches on the loot card show one source, the day book keeps the sources too (older days only
+  under "Alle"), and the log tells where each list went and why; chests opened; the running leaderboards in which the
+  player or the alliance has a place, with place and points and the change since first seen (milestone events are left
+  out), with the event's picture once the game's event screen showed it (a 256×256 copy, kept as PNG in
+  `community_patch_event_pictures` while the event runs, so it is there after a restart). A day book keeps per game day
+  (from `[ngo] battle_stats_reset_hour` local time, 5 by default; a week from Monday) the battles, losses, resources,
+  chests, time played, sessions and battles and reputation per hour in `community_patch_session_history.toml`, 14 days;
+  battles fought between sessions are counted from the game's list on the next start, and the days of the earlier battle
+  statistics (`community_patch_battle_stats.toml`) are taken over once, by kind only. Nothing is asked from the server.
+  A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and "Woche"
+  (the leaderboards scroll with the mouse wheel); on Windows "Für Discord kopieren" puts the open tab on the clipboard
+  as an image. Generic symbols stand in for the groups and factions, and resource and event names come from internal
+  names. Test build.
+- Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
+  raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
+  tab, the purchase the tab's own button would send for the selected bundles that are ready, and waits for the
+  game's answer before the next: its display of what was refined, which the run leaves up for 2 s and then closes
+  with the display's own "FERTIG" button, as a click would. Where that does not close it, the run waits for the
+  player to close it and logs why. A second click or leaving the refinery stops it. A tab that still reports as many
+  ready bundles after the display showed, that shows no display and keeps its count for 8 s, or after whose purchase
+  the game closes the refinery without a display (its error message, tab 18 on 03.12.), is left out for the rest of
+  the session and not counted as refined; each game start tries it once more. Where the refinery shows again within
+  10 s, the run goes on with the next tab. The territory capture tab comes last, as the game at times closes the
+  refinery after its purchase. The faction run does the same per faction. The button sits left of
+  whichever of the game's header controls show, measured on screen, with a shorter text or none where the room is
+  short. The faction shop, which shows one faction at a time, gets a
+  button "Alle Fraktionen einfordern" right of its claim button: it opens each faction tab in turn through the
+  game's own tab bar and claims there the selected bundles that are ready, the same way, then opens the faction it
+  started from again. The game's display of what was claimed is closed the same way. Outside a run the display is
+  left alone. German text.
+- Sort the officer presets into own tabs: `[ngo] officer_tabs`, on by default, puts a column left of the officer
+  presets list with "Alle" and the own tabs (at most 15), each with its count, then "+ Reiter" and "Reiter
+  bearbeiten". A new file starts with PvE, PvP, Armada and Spezialcrews. Each preset gets a small tag on its row's top
+  edge, above the name, naming its tab or "ohne"; a click opens a list to put it into a tab or take it out ("Aus
+  Reiter nehmen"). Two arrows left of the tag move a preset up or down: it changes places with its neighbour in the
+  chosen tab, the presets other tabs show in between keep theirs, and the list stays where it is scrolled. The own
+  order applies in every tab. The column follows the list when the window or the UI scale changes and is narrower where there
+  is little room. "Reiter bearbeiten" opens a window to rename tabs (click the name), move them up or down, delete
+  them (after a confirmation; its presets stay under "Alle") and add one. The game's
+  list stays as it is: the scroller shows a copy with the chosen tab's rows, also after the game builds the list
+  again. Kept per preset slot in `community_patch_officer_presets.toml`, on this PC only; nothing goes to the
+  server. Test build; the presets' own order is a later stage. German text. Always installed.
+- Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy, system and station views. Its first tab switches and steps the `[ngo]` settings for what the mod shows (including `battle_stats` and `officer_tabs`), and on Windows opens the settings file in Notepad for the texts; its second, "Benachrichtigungen", switches the Windows notifications and the reminders with their lead times; its third edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its fourth tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
 - Start a new NGO player from the alliance's settings: when there is no settings file yet, the mod writes `docs/configuration/example_community_patch_settings_de-x-ngo.toml`, built in, before it first reads the settings. That is the German example with an `[ngo]` block on top: the current territory defenses, the mining-agreement tips and the recommended defaults, which each player then changes in game (ALT-E). An existing file is never touched.
 - Hear of a newer NGO release: with `[ngo] update_check`, on by default, the mod asks GitHub at game start and every 6 hours for the fork's latest release and whether it has commits the running build lacks. A newer one shows in the settings panel (ALT-E), with a button that opens its download page, and on the first loading screen and among the tips. Nothing of the player's is sent and nothing is downloaded; local builds never check. German text.
 - Highlight chat messages that contain one of the words in `[ngo] chat_highlight_words`, in `chat_highlight_color`, in full-screen chat, side chat and the chat preview. Installed with `chatpatches`.
@@ -93,9 +153,19 @@ Other options show the newest Haven help-history entries first, limit ads to the
 - Hide selected banner types or use the experimental global banner switch.
 - Send desktop notifications for selected banners on Windows.
 - Send Windows reminders before territory defenses, at the minutes listed in `[ngo] defense_reminders`.
-- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
+- With `[ngo] defenses_from_game`, on by default, the defense timer, reminders and loading tip also take the alliance's zone territories and their takeover times from the game, with the territory's name as the game's zones screens show it; an own defense on the same weekday and time names a territory the game has no name for and is not listed twice.
+- Send a Windows notification before the station's peace shield ends, at the minutes listed in `[ngo] shield_reminders` (30 and 5 by default).
+- Send a Windows notification before the daily reset while a reached daily goals chest is not claimed
+  (`[ngo] chest_reminder`, 60 minutes before by default; 30, 60, 120 or 180, 0 for none), at most once a day. The
+  reset time comes from the game. Once the daily goals screen has shown the chests' points, the notification says
+  how many are waiting.
+- Send a Windows notification before a buff the game shows by name ends (`[ngo] buff_reminder`, 10 minutes before by
+  default; 5, 10, 15 or 30, 0 for none), with its value filled in as the game shows it ("+75 %"). The daily
+  "7-Tage-Serie" streak and the buffs without a name of their own get none. Both follow `notify_only_in_background`.
+- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, nears or goes beyond its protected cargo while mining, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.
 - Play optional victory, defeat, and Armada sounds on Windows and macOS.
+- Play an optional sound for new private messages from unmuted senders. Set `[audio].alert_private_message` to a cue such as `ping`.
 - Suppress named audio events, or use `All` to block named events that start or resume audio.
 - Log audio event names to help build a suppression list.
 
@@ -127,6 +197,7 @@ Each target has its own options and access token.
 | Store orders | Sync the results of refining store purchases (`refining_materials` and `refining_ship_parts`), one record per order, including each order of a bulk purchase: the bundle, what was paid and what each chest granted. Up to 300 recent orders per session; orders not yet delivered when a new session starts are dropped. A request that got no answer is retried, so a record can arrive more than once. It carries no order id: a repeat is identical, and `bid` and `at` together recognise it. An order is only recorded when the store's bundles were received in the same session. Off unless a target sets `store_orders`. |
 | Alliance | Sync the player's own alliance league and level (two numbers; no alliance id, name or members). Off unless a target sets `alliance`. |
 | Territories | Territories your own alliance holds or is taking over: the systems they cover, tier, weekly takeover windows and the last takeover window the game reported. Nothing about other alliances, and no scores. A territory your alliance no longer holds is reported as lost, and so is every territory when you leave or change alliance (a profile that lists no alliance at login removes nothing). Read from the responses of the Territory Capture screens, so it fills in as the game sends them. Off unless a target sets `territories`. |
+| Events | The live events the game lists (schedule, category, Events-screen folder, unlock cost, milestone or rank rewards) and your own progress in each: score, registration, claimable and claimed milestones, and your own rank in ranked events. For alliance and server events the score is the group's total. No other players' ranks. Progress is sent at most once a minute. Also each event's texts (name, label, description, scoring tables and folder name) and the contents of the reward chests the events name. The texts are what the game itself has loaded, in the client's language. Off unless a target sets `events`. |
 | Profile | Your own level, XP, Power and Haven unlock. Other players' records are never sent. Off unless a target sets `profile`. |
 | Mission requirements | Acceptance requirements of the mission specs the client receives (login, active missions, and systems you enter). Off unless a target sets `mission_requirements`. |
 

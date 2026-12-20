@@ -1,7 +1,8 @@
 #pragma once
 
-// The officer roster and officer assignment screens, and the sort options their lists offer.
+// The officer roster, officer assignment and officer presets screens, and the sort options their lists offer.
 
+#include "inventory.h"
 #include "ui.h"
 
 #include <il2cpp/il2cpp.h>
@@ -56,4 +57,39 @@ struct OfficerSortGenerators : il2cpp::Object {
   { return Field<"_rosterOptions", il2cpp::List<ProcessingOption*>*>(); }
   il2cpp::List<ProcessingOption*>* assignmentOptions()
   { return Field<"_assignmentOptions", il2cpp::List<ProcessingOption*>*>(); }
+};
+
+// One row of the officer presets screen: a preset slot, or the row to unlock more slots (slot -1).
+struct OfficerPresetItemContext : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.OfficerPresets", "OfficerPresetItemContext">;
+
+  int64_t SlotId()
+  { return Field<"SlotId", int64_t>(); }
+};
+
+struct OfficerPresetsViewContext : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.OfficerPresets", "OfficerPresetsViewContext">;
+
+  // Every row in the game's order (read test 05.12.: 34 slots, then the row to unlock more).
+  il2cpp::List<OfficerPresetItemContext*>* PresetsItemsContext()
+  { return Field<"PresetsItemsContext", il2cpp::List<OfficerPresetItemContext*>*>(); }
+};
+
+// A row's card; the scroller binds it to a row as the list scrolls.
+struct OfficerPresetItemWidget : Widget<OfficerPresetItemContext> {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.OfficerPresets", "OfficerPresetItemWidget">;
+
+  // The pencil right of the preset's name.
+  unity::Component* editButton()
+  { return Field<"_editButton", unity::Component*>(); }
+};
+
+// The officer presets screen (Offizier-Voreinstellungen).
+struct OfficerPresetsViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.OfficerPresets", "OfficerPresetsViewController">;
+
+  OfficerPresetsViewContext* Context()
+  { return Field<"m_context", OfficerPresetsViewContext*>(); }
+  SmartScrollerBase* smartScroller()
+  { return Field<"_smartScroller", SmartScrollerBase*>(); }
 };

@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -33,6 +34,7 @@ struct SyncConfig {
   bool        battlelogs           = false;
   bool        buffs                = false;
   bool        buildings            = false;
+  bool        events               = false;
   bool        fleets               = false;
   bool        haven                = false;
   bool        inventory            = false;
@@ -62,6 +64,7 @@ constexpr auto SyncOptions = std::to_array<SyncConfig::Option>({
     {"battlelogs", &SyncConfig::battlelogs},
     {"buffs", &SyncConfig::buffs},
     {"buildings", &SyncConfig::buildings},
+    {"events", &SyncConfig::events},
     {"fleets", &SyncConfig::fleets},
     {"haven", &SyncConfig::haven},
     {"inventory", &SyncConfig::inventory},
@@ -119,6 +122,8 @@ struct FleetNotifications {
   bool cargo_full  = false;
   bool mining_done = false;
   bool destroyed   = false;
+  // While mining, the cargo went beyond the protected cargo.
+  bool protected_cargo = false;
   // A station building, a research or a ship construction finished.
   bool building   = false;
   bool research   = false;
@@ -126,7 +131,7 @@ struct FleetNotifications {
 
   // One of the ship changes the fleet bar watches.
   bool AnyShip() const
-  { return repaired || arrived || cargo_full || mining_done || destroyed; }
+  { return repaired || arrived || cargo_full || mining_done || destroyed || protected_cargo; }
   bool Any() const
   { return AnyShip() || building || research || ship_built; }
 };
@@ -170,6 +175,13 @@ struct LoaderDefense {
 };
 
 // Ship names from a comma list, each split by ShipNameWords, or every ship for "*".
+// The banner types [ui] disabled_banner_types and notify_banner_types can name, each with its ToastState.
+struct BannerType {
+  std::string_view name;
+  int              state;
+};
+std::vector<BannerType> BannerTypes();
+
 struct ShipFilter {
   std::vector<std::vector<std::string>> names;
   bool                                  all = false;
@@ -183,8 +195,17 @@ public:
   // Re-reads the settings file and makes it current, rebinding shortcuts. A file that does not parse keeps the
   // current settings. [patches] decides which hooks are installed, so its changes wait for a restart. Game thread.
   static bool Reload();
+  // In-game Mod Settings. SetSaveSettings always writes [control] save_settings. SetValue changes [section] key:
+  // with save_settings it is written to the settings file, and otherwise it lasts until the file's own value for
+  // that key changes. The settings are then read again; `apply` sets the value directly when the file cannot be read.
+  // Both fail, changing nothing, when the file cannot take the edit. Game thread.
   static bool SetSaveSettings(bool enabled);
-  static bool SetMirrorSpaceTimer(bool enabled);
+  static bool SetValue(std::string_view section, std::string_view key, const toml::node& value,
+                       const std::function<void(Config&)>& apply);
+  // A text setting as it was written, with in-game edits; empty when it is not set. Game thread.
+  static std::string SettingText(std::string_view section, std::string_view key);
+  // SetValue for an on/off setting whose live value is `live`.
+  static bool SetBoolean(std::string_view section, std::string_view key, bool& live, bool enabled);
   // The frame tick's check: reloads once the settings file has changed and then stayed unchanged for a second.
   static void ReloadIfChanged();
   // Reloads at once after the mod itself wrote the settings file, which the frame tick's check then takes as
@@ -204,6 +225,7 @@ public:
     bool audioeventhooks            = true;
     bool bufffixhooks               = true;
     bool cargoformathooks           = true;
+    bool opcindicatorhooks          = true;
     bool chatpatches                = true;
     bool chattitledisplayhooks      = true;
     bool cosmeticsorthooks          = true;
@@ -211,6 +233,7 @@ public:
     bool doubleclickassignshiphooks = true;
     bool exocompsearchhooks         = true;
     bool storesearchhooks           = true;
+    bool streamermodehooks          = true;
     bool canbuildfilterhooks        = true;
     bool techsearchhooks            = true;
     bool forbiddentechconfirmhooks  = true;
@@ -258,9 +281,10 @@ public:
     bool hotkeys_enabled                 = true;
     bool hotkeys_extended                = true;
     bool use_scopely_hotkeys             = false;
+    bool show_modify_shortcuts           = false;
     bool macos_navigation_mouse          = false;
     // Milliseconds within which pressing a ship's number again flies the camera to it.
-    int  select_timer        = 500;
+    int select_timer = 500;
     // The repair shortcut also takes a repair's free speedup and spends speedups down to the free time. NGO: off by
     // default, unlike upstream, so a repair only spends a player's speedups once they ask for it.
     bool repair_speedups     = false;
@@ -343,6 +367,7 @@ public:
     NotificationSound        alert_armada_created     = NotificationSound::kNone;
     NotificationSound        alert_armada_battle_won  = NotificationSound::kNone;
     NotificationSound        alert_armada_battle_lost = NotificationSound::kNone;
+    NotificationSound        alert_private_message    = NotificationSound::kNone;
   } audio;
 
   struct Ui {
@@ -358,6 +383,9 @@ public:
     bool disable_galaxy_chat       = false;
     bool disable_veil_chat         = false;
     bool show_player_title         = true;
+    // Hides the system name, the player id and the names of bookmarks shared in chat, and keeps side chat from opening
+    // on login. -streamer on the command line turns it on.
+    bool streamer_mode = false;
 
     // Side chat: its initial width in canvas units (0 keeps the game's), and opening it once per login.
     float default_chat_width = 0.0f;
@@ -367,7 +395,9 @@ public:
     std::vector<std::string> daily_bulk_claim_factions{"federation", "klingon", "romulan"};
     bool                     daily_bulk_claim_toggle_default_on = false;
 
-    InstantWarpConfirmation               auto_confirm_instant_warp = InstantWarpConfirmation::kNone;
+    InstantWarpConfirmation auto_confirm_instant_warp = InstantWarpConfirmation::kNone;
+    // Seconds of warp from which a ship jumps instead; zero never does.
+    int                                   instant_warp_jump_after = 0;
     ShipFilter                            instant_warp_auto_jump;
     ShipFilter                            instant_warp_auto_warp;
     ShipFilter                            instant_warp_always_ask;
@@ -392,9 +422,9 @@ public:
     // Lists the avatars, frames and player titles that show the game's "new" marker first on the selection screen.
     bool new_cosmetics_first = false;
     // Restores the Below Deck Ability officer sort option.
-    bool officer_sort              = true;
-    // Shows each ship's below decks seats under its bridge officers on the scan screen, battle reports and the ship
-    // screen, and each side's forbidden and chaos tech on battle reports.
+    bool officer_sort = true;
+    // Shows each player ship's below decks seats under its bridge officers on the scan screen, battle reports and the
+    // ship screen, and each side's forbidden and chaos tech on battle reports.
     bool lower_decks               = true;
     bool arrow_keys_to_select_ship = true;
     bool auto_confirm_ft_upgrade   = false;
@@ -407,12 +437,16 @@ public:
     bool extend_donation_slider    = true;
     int  extend_donation_max       = 80;
 
-    bool show_cargo_default    = true;
-    bool show_player_cargo     = true;
-    bool show_station_cargo    = true;
-    bool show_hostile_cargo    = true;
-    bool show_armada_cargo     = true;
-    bool instant_cargo_counter = true;
+    bool show_cargo_default         = true;
+    bool show_player_cargo          = true;
+    bool show_station_cargo         = true;
+    bool show_hostile_cargo         = true;
+    bool show_armada_cargo          = true;
+    bool mining_preview_auto_open   = true;
+    bool mining_preview_cargo_first = true;
+    bool highlight_opc_fleets       = true;
+    bool fleet_hud_opc_eta          = true;
+    bool instant_cargo_counter      = true;
     // Decimal places in abbreviated cargo values such as 1.25M.
     int cargo_significant_decimals = 2;
 
@@ -429,12 +463,27 @@ public:
     std::vector<int> notify_banner_types;
     // Minutes before each of [graphics] loader_defenses to send a Windows notification.
     std::vector<int32_t> defense_reminders;
+    // Countdown, reminders and the loading tip also take the alliance's zone territories and their takeovers from
+    // the game; [graphics] loader_defenses on the same day and time give them their names.
+    bool defenses_from_game = true;
+    // Minutes before the station's peace shield ends to send a Windows notification; empty for none.
+    std::vector<int32_t> shield_reminders{30, 5};
+    // Minutes before the daily reset to send a Windows notification while a reached daily chest is not claimed: 30,
+    // 60, 120 or 180; 0 for none.
+    int32_t chest_reminder = 60;
+    // Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
+    int32_t buff_reminder = 10;
     // The ships 1 to 8 with status and remaining time at the side of the system and galaxy views.
     bool         fleet_bar         = true;
     FleetBarSide fleet_bar_side    = FleetBarSide::kLeft;
     bool         fleet_bar_compact = false;
     // How large the fleet bar is drawn, 0.5 to 2.5.
     float        fleet_bar_scale   = 1.0f;
+    // While mining, a marker of the cargo against the protected cargo: amber from fleet_bar_protected_yellow, red
+    // from fleet_bar_protected_red, each a share of the protected cargo from 0.5 to 2 (0.9 is 90 %).
+    bool  fleet_bar_protected_cargo  = true;
+    float fleet_bar_protected_yellow = 0.9f;
+    float fleet_bar_protected_red    = 1.0f;
     FleetNotifications fleet_notifications;
     // notify_banner_types and fleet_notifications stay quiet while the game window is in front.
     bool notify_only_in_background = true;
@@ -446,6 +495,14 @@ public:
     int32_t announcement_max_days = 7;
     // A summary of an opened battle report next to it.
     bool battle_summary = true;
+    // The statistics' game day starts at this local hour, a week on Monday at that hour.
+    int32_t battle_stats_reset_hour = 5;
+    // The statistics of the current session, today and this week (battles, loot, reputation, events), with a day
+    // book in its own file, behind a button in the own profile.
+    bool session_stats = true;
+    // A button in the refinery that refines every tab's selected, ready bundles in turn.
+    bool refinery_all = true;
+    bool officer_tabs = true;
     // Look on GitHub for a newer NGO release and say so in the settings panel and on a loading screen.
     bool update_check = true;
   } ui;

@@ -14,6 +14,12 @@
 // Digit.Prime.HUD.ToastJobsObserver: shows the game's banners for started and finished jobs. Only hooked.
 using ToastJobsObserver = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "ToastJobsObserver">;
 
+// Digit.Prime.HUD.JobQueuePanelViewController: the column of running jobs (research, buildings, ships, leases) at the
+// left of the system and galaxy views. It grows with the jobs, and with the game's own UI scale.
+struct JobQueuePanelViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "JobQueuePanelViewController">;
+};
+
 // The Q-Trials, field training, outposts and missions buttons.
 struct MissionsHudViewController : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "MissionsHudViewController">;
@@ -26,7 +32,7 @@ struct MissionsHudViewController : il2cpp::Object {
 struct FactionInformation : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "FactionInformation">;
 
-  // TextLocalizer components, one per system name label.
+  // TextLocalizer components, one per system name label. SetSystemNameContext(context, parameters) fills them.
   il2cpp::List<unity::Component*>* systemName()
   { return Field<"_systemName", il2cpp::List<unity::Component*>*>(); }
 };
@@ -57,7 +63,7 @@ struct HudNavigationViewController : unity::Behaviour {
 };
 
 // The upper-right drawer with Help All, Engage and Claim.
-struct HudAllianceAndNewsViewController : il2cpp::Object {
+struct HudAllianceAndNewsViewController : unity::Behaviour {
   using Class   = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "HudAllianceAndNewsViewController">;
   using Context = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "HudAllianceAndNewsViewControllerContext">;
 

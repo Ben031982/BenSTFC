@@ -89,6 +89,38 @@ struct ChatMessageListLocalViewController : il2cpp::Object {
   { Call<"SendMessageFromInputField">(); }
 };
 
+// One chat message, Digit.PrimeServer.Models.Message.
+struct ChatMessage : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "Message">;
+
+  bool IsAlliance()
+  { return Get<"IsAlliance", bool>(); }
+  Il2CppString* SenderId()
+  { return Get<"SenderId", Il2CppString*>(); }
+  std::string SenderName()
+  { return il2cpp::ToUtf8(Get<"SenderName", Il2CppString*>()); }
+  std::string RawText()
+  { return il2cpp::ToUtf8(Get<"RawText", Il2CppString*>()); }
+  // Seconds or milliseconds since 1970.
+  double TimeStampDouble()
+  { return Field<"TimeStampDouble", double>(); }
+  il2cpp::CallResult<Il2CppString*> TrySenderId()
+  { return TryCall<"get_SenderId", Il2CppString*>(); }
+  il2cpp::CallResult<Il2CppString*> TryMessageId()
+  { return TryCall<"get_MessageId", Il2CppString*>(); }
+  il2cpp::CallResult<bool> TryIsPrivate()
+  { return TryCall<"get_IsPrivate", bool()>(); }
+  il2cpp::CallResult<bool> TryIsMuted()
+  { return TryCall<"get_IsMuted", bool()>(); }
+};
+
+struct ChatService : il2cpp::Object {
+  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimePlatform.Services", "ChatService">;
+
+  Il2CppString* CachedLocalUserId()
+  { return Field<"_cacheLocalUserID", Il2CppString*>(); }
+};
+
 struct FullScreenChatViewController : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Chat", "FullScreenChatViewController">;
 
@@ -111,23 +143,6 @@ struct UserProfileWidget : unity::Component {
 
   PlayerTitleWidget* playerTitleWidget()
   { return Field<"_playerTitleWidget", PlayerTitleWidget*>(); }
-};
-
-// One chat message, Digit.PrimeServer.Models.Message.
-struct ChatMessage : il2cpp::Object {
-  using Class = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.PrimeServer.Models", "Message">;
-
-  bool IsAlliance()
-  { return Get<"IsAlliance", bool>(); }
-  Il2CppString* SenderId()
-  { return Get<"SenderId", Il2CppString*>(); }
-  std::string SenderName()
-  { return il2cpp::ToUtf8(Get<"SenderName", Il2CppString*>()); }
-  std::string RawText()
-  { return il2cpp::ToUtf8(Get<"RawText", Il2CppString*>()); }
-  // Seconds or milliseconds since 1970.
-  double TimeStampDouble()
-  { return Field<"TimeStampDouble", double>(); }
 };
 
 // Puts `text` into the alliance chat's input field: ChatManager.PrepareMessage opens the channel with the text, it does

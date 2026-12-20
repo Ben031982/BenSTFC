@@ -1,13 +1,18 @@
-// The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy and system views.
-// Its first tab switches and steps the [ngo] settings, its second edits the territory defenses and, for the admiral
-// and a commodore, posts the alliance announcement, its third takes the next.spocks.club sync token. Every change
+// The NGO settings panel: ALT-E ([shortcuts] toggle_settings) opens it over the HUD in the galaxy, system and station
+// views.
+// Its first tab switches and steps the [ngo] settings for what the mod shows, its second the Windows notifications and
+// reminders, its third edits the territory defenses and, for the admiral and a commodore, posts the alliance
+// announcement, its fourth takes the next.spocks.club sync token. Every change
 // rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
 // clicks each frame; Unity work runs on the frame tick.
 
 #include "config.h"
 #include "features/announcements.h"
+#include "features/daily_reminders.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
+#include "features/overlay_host.h"
+#include "features/territory_schedule.h"
 #include "features/update_check.h"
 #include "file.h"
 #include "shortcuts.h"
@@ -24,6 +29,7 @@
 #include <unity/ui.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -31,6 +37,7 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -50,10 +57,24 @@ enum class SettingKind : uint8_t {
   kNumber,
   kSide,
   kNotification,
+  // The peace shield reminder: on or off, and which lead times.
+  kShieldSwitch,
+  kShieldChoice,
+  // A reminder with one lead time from `choices`, 0 for off: on or off, and which lead time.
+  kLeadSwitch,
+  kLeadChoice,
+};
+
+// Where a setting stands: the tab (general or notifications) and the column.
+enum class SettingSpot : uint8_t {
+  kGeneralLeft,
+  kGeneralRight,
+  kNotifyLeft,
+  kNotifyRight,
 };
 
 struct SettingItem {
-  bool        right;
+  SettingSpot spot;
   const char* group;
   const char* label;
   // The key in [ngo].
@@ -69,57 +90,100 @@ struct SettingItem {
   double (*get)(const Config&) = nullptr;
   // For a notification: which one.
   bool FleetNotifications::* notification = nullptr;
+  // For a reminder's lead time: the ones to step through, and the one it starts from when switched on.
+  std::span<const int32_t> choices{};
+  int32_t                  fallback = 0;
 };
 
 const SettingItem kSettingItems[] = {
-    {false, "Flottenleiste", "Anzeigen", "fleet_bar", SettingKind::kBool, 0, 0, 0, 0, false,
+    // General, left: what the mod draws over the game.
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Anzeigen", "fleet_bar", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Seite", "fleet_bar_side", SettingKind::kSide, 0, 0, 0, 0, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Seite", "fleet_bar_side", SettingKind::kSide, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar_side == FleetBarSide::kRight ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Kompakt", "fleet_bar_compact", SettingKind::kBool, 0, 0, 0, 0, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Kompakt", "fleet_bar_compact", SettingKind::kBool, 0, 0, 0, 0, false,
      [](const Config& c) { return c.ui.fleet_bar_compact ? 1.0 : 0.0; }},
-    {false, "Flottenleiste", "Größe", "fleet_bar_scale", SettingKind::kNumber, 0.1, 0.5, 2.5, 1, false,
-     [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_scale); }},
-    {false, "Verteidigungs-Timer", "Anzeigen", "defense_timer", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.graphics.defense_timer ? 1.0 : 0.0; }},
-    {false, "Verteidigungs-Timer", "Größe", "defense_timer_scale", SettingKind::kNumber, 0.1, 0.5, 3.0, 1, false,
-     [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
-    {false, "Kampfzusammenfassung", "Anzeigen", "battle_summary", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
-    {false, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
-    {false, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1, 365, 0, false,
-     [](const Config& c) { return static_cast<double>(c.ui.announcement_max_days); }},
-    {false, "Galaxie-Zoom", "Weite", "galaxy_zoom", SettingKind::kNumber, 0.5, 1, 10, 1, false,
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Größe", "fleet_bar_scale", SettingKind::kNumber, 0.1, 0.5, 2.5, 1,
+     false, [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_scale); }},
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Geschützte Fracht markieren", "fleet_bar_protected_cargo",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.fleet_bar_protected_cargo ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Gelb ab (geschützte Fracht)", "fleet_bar_protected_yellow",
+     SettingKind::kNumber, 0.05, 0.5, 2, 2, true,
+     [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_protected_yellow); }},
+    {SettingSpot::kGeneralLeft, "Flottenleiste", "Rot ab (geschützte Fracht)", "fleet_bar_protected_red",
+     SettingKind::kNumber, 0.05, 0.5, 2, 2, true,
+     [](const Config& c) { return static_cast<double>(c.ui.fleet_bar_protected_red); }},
+    {SettingSpot::kGeneralLeft, "Verteidigungs-Timer", "Anzeigen", "defense_timer", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.graphics.defense_timer ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Verteidigungs-Timer", "Größe", "defense_timer_scale", SettingKind::kNumber, 0.1, 0.5,
+     3.0, 1, false, [](const Config& c) { return static_cast<double>(c.graphics.defense_timer_scale); }},
+    {SettingSpot::kGeneralLeft, "Galaxie-Zoom", "Weite", "galaxy_zoom", SettingKind::kNumber, 0.5, 1, 10, 1, false,
      [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom); }},
-    {false, "Galaxie-Zoom", "Tempo", "galaxy_zoom_speed", SettingKind::kNumber, 0.5, 0.5, 10, 1, false,
-     [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom_speed); }},
-    {true, "Benachrichtigungen", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
+    {SettingSpot::kGeneralLeft, "Galaxie-Zoom", "Tempo", "galaxy_zoom_speed", SettingKind::kNumber, 0.5, 0.5, 10, 1,
+     false, [](const Config& c) { return static_cast<double>(c.graphics.galaxy_zoom_speed); }},
+    {SettingSpot::kGeneralLeft, "Fenster und Updates", "Position und Größe merken", "remember_window",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Fenster und Updates", "Auf neue NGO-Version prüfen", "update_check",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
+    // General, right: buttons and panels the mod adds to the game's screens.
+    {SettingSpot::kGeneralRight, "Kampf", "Kampfzusammenfassung", "battle_summary", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Kampf", "Statistik (Knopf im Profil)", "session_stats", SettingKind::kBool, 0,
+     0, 0, 0, false, [](const Config& c) { return c.ui.session_stats ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0,
+     0, false, [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Offizier-Voreinstellungen", "Eigene Reiter und Reihenfolge", "officer_tabs",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.officer_tabs ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ankündigungen", "Anzeigen", "announcements", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.announcements ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ankündigungen", "Höchstens Tage", "announcement_max_days", SettingKind::kNumber, 1, 1,
+     365, 0, false, [](const Config& c) { return static_cast<double>(c.ui.announcement_max_days); }},
+    {SettingSpot::kGeneralRight, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace",
+     SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share",
+     SettingKind::kNumber, 0.1, 0, 1, 1, true,
+     [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
+    // Notifications, left: the ones sent when something happens.
+    {SettingSpot::kNotifyLeft, "Allgemein", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.notify_only_in_background ? 1.0 : 0.0; }},
-    {true, "Benachrichtigungen", "Reparatur fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::repaired},
-    {true, "Benachrichtigungen", "Angekommen", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::arrived},
-    {true, "Benachrichtigungen", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::cargo_full},
-    {true, "Benachrichtigungen", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::mining_done},
-    {true, "Benachrichtigungen", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::destroyed},
-    {true, "Benachrichtigungen", "Bau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0, false,
-     nullptr, &FleetNotifications::building},
-    {true, "Benachrichtigungen", "Forschung fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::research},
-    {true, "Benachrichtigungen", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
-     false, nullptr, &FleetNotifications::ship_built},
-    {true, "Ladebildschirm", "Eigene Tipps ersetzen die Spiel-Tipps", "loader_tips_replace", SettingKind::kBool, 0, 0,
-     0, 0, false, [](const Config& c) { return c.graphics.loader_tips_replace ? 1.0 : 0.0; }},
-    {true, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share", SettingKind::kNumber, 0.1, 0, 1, 1,
-     true, [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
-    {true, "Fenster", "Position und Größe merken", "remember_window", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
-    {true, "Mod-Updates", "Auf neue NGO-Version prüfen", "update_check", SettingKind::kBool, 0, 0, 0, 0, false,
-     [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
+    {SettingSpot::kNotifyLeft, "Flotte", "Reparatur fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::repaired},
+    {SettingSpot::kNotifyLeft, "Flotte", "Angekommen", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::arrived},
+    {SettingSpot::kNotifyLeft, "Flotte", "Frachtraum voll", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::cargo_full},
+    {SettingSpot::kNotifyLeft, "Flotte", "Geschützte Fracht gelb/rot", "fleet_notifications",
+     SettingKind::kNotification, 0, 0, 0, 0, false, nullptr, &FleetNotifications::protected_cargo},
+    {SettingSpot::kNotifyLeft, "Flotte", "Abbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::mining_done},
+    {SettingSpot::kNotifyLeft, "Flotte", "Schiff zerstört", "fleet_notifications", SettingKind::kNotification, 0, 0, 0,
+     0, false, nullptr, &FleetNotifications::destroyed},
+    {SettingSpot::kNotifyLeft, "Station", "Bau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0, 0, 0,
+     false, nullptr, &FleetNotifications::building},
+    {SettingSpot::kNotifyLeft, "Station", "Forschung fertig", "fleet_notifications", SettingKind::kNotification, 0, 0,
+     0, 0, false, nullptr, &FleetNotifications::research},
+    {SettingSpot::kNotifyLeft, "Station", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0,
+     0, 0, false, nullptr, &FleetNotifications::ship_built},
+    // Notifications, right: the reminders with a lead time, each followed by its lead time.
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Friedensschild läuft ab", "shield_reminders",
+     SettingKind::kShieldSwitch, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.shield_reminders.empty() ? 0.0 : 1.0; }},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Erinnern", "shield_reminders", SettingKind::kShieldChoice, 0, 0, 0, 0,
+     false,
+     [](const Config& c) { return static_cast<double>(territory_schedule::ShieldChoice(c.ui.shield_reminders)); }},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Tagestruhen nicht abgeholt", "chest_reminder",
+     SettingKind::kLeadSwitch, 0, 0, 0, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr, daily_reminders::kChestChoices,
+     daily_reminders::kChestDefault},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Vorlauf", "chest_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(c.ui.chest_reminder); }, nullptr,
+     daily_reminders::kChestChoices, daily_reminders::kChestDefault},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Buff läuft ab", "buff_reminder", SettingKind::kLeadSwitch, 0, 0, 0, 0,
+     false, [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr,
+     daily_reminders::kBuffChoices, daily_reminders::kBuffDefault},
+    {SettingSpot::kNotifyRight, "Erinnerungen", "Vorlauf", "buff_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
+     [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
+     daily_reminders::kBuffDefault},
 };
 
 double SettingValue(const SettingItem& item, const Config& config)
@@ -146,6 +210,8 @@ enum class SettingsAction : uint8_t {
   kSaveToken,
   kRemoveToken,
   kOpenRelease,
+  kGameDefenses,
+  kNameGame,
 };
 
 struct SettingsControl {
@@ -240,9 +306,13 @@ struct SettingsBuilder {
   float             scale;
   // Added to y for what goes straight onto the panel, so the update notice can push the rest down.
   float shift = 0;
+  // Lays a tab out for its height only and creates nothing.
+  bool measure = false;
 
   unity::RectTransform* Rect(const char* name, float x, float y, float w, float h, unity::Transform* in = nullptr)
   {
+    if (measure)
+      return nullptr;
     il2cpp::GcHandle root;
     auto*            rect = unity::CreateUiObject(name, in ? in : parent, root);
     if (!rect)
@@ -432,9 +502,11 @@ void WriteSyncToken(const std::string& token)
   } catch (const std::exception&) {
   }
   if (!fits) {
-    spdlog::warn("[Settings] could not place the sync token in [{}]; leaving the settings file as it is", section);
-    SetSettingsStatus("Ließ sich nicht eintragen – bitte in der Datei unter [" + section + "]",
-                      std::chrono::seconds(10));
+    const auto problem = ngo_settings::DiagnoseToken(text, written, section);
+    spdlog::warn("[Settings] could not place the sync token in [{}]: {}; leaving the settings file as it is", section,
+                 problem.log);
+    spdlog::info("[Settings] sync layout: {}", ngo_settings::SyncLayout(text));
+    SetSettingsStatus(problem.status, std::chrono::seconds(10));
     return;
   }
   if (!ReplaceSettingsFile(written)) {
@@ -471,6 +543,39 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
       break;
     const auto value = ngo_settings::Step(SettingValue(item, config), item.step, item.min, item.max, direction);
     WriteSetting(item.key, ngo_settings::TomlNumber(value, item.decimals), what);
+    break;
+  }
+  case SettingKind::kShieldSwitch: {
+    // Off keeps an empty list; on starts from 30 and 5 minutes.
+    const auto minutes = config.ui.shield_reminders.empty() ? territory_schedule::ShieldChoices()[2]
+                                                            : std::vector<int32_t>{};
+    WriteSetting(item.key, ngo_settings::Quoted(territory_schedule::ReminderSetting(minutes)),
+                 what + (minutes.empty() ? " aus" : " an"));
+    break;
+  }
+  case SettingKind::kShieldChoice: {
+    if (action != SettingsAction::kStep || config.ui.shield_reminders.empty())
+      break;
+    const auto minutes = territory_schedule::StepShieldChoice(config.ui.shield_reminders, direction);
+    // The row above names the reminder: "Friedensschild läuft ab 30 und 5 Min."
+    WriteSetting(item.key, ngo_settings::Quoted(territory_schedule::ReminderSetting(minutes)),
+                 std::string(kSettingItems[index - 1].label) + " " + territory_schedule::ShieldLeadText(minutes));
+    break;
+  }
+  case SettingKind::kLeadSwitch: {
+    // Off is 0; on starts from the default lead time.
+    const auto minutes = SettingValue(item, config) != 0 ? 0 : item.fallback;
+    WriteSetting(item.key, std::to_string(minutes), what + (minutes == 0 ? " aus" : " an"));
+    break;
+  }
+  case SettingKind::kLeadChoice: {
+    const auto current = static_cast<int32_t>(SettingValue(item, config));
+    if (action != SettingsAction::kStep || current == 0)
+      break;
+    const auto minutes = daily_reminders::StepLead(item.choices, current, item.fallback, direction);
+    // The row above names the reminder: "Tagestruhen nicht abgeholt 2 Std."
+    WriteSetting(item.key, std::to_string(minutes),
+                 std::string(kSettingItems[index - 1].label) + " " + daily_reminders::LeadText(minutes));
     break;
   }
   }
@@ -619,6 +724,21 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kOpenRelease:
     OpenReleasePage();
     break;
+  case SettingsAction::kGameDefenses:
+    WriteSetting("defenses_from_game", Config::Get().ui.defenses_from_game ? "false" : "true",
+                 Config::Get().ui.defenses_from_game ? "Zeiten aus dem Spiel aus" : "Zeiten aus dem Spiel an");
+    break;
+  case SettingsAction::kNameGame: {
+    // A game territory without a name gets an own defense on its day and time, whose name the player then types.
+    const auto entries = DefenseEntries();
+    if (row < entries.size() && entries[row].from_game && entries[row].own_row < 0) {
+      const auto& game = entries[row].defense;
+      defenses.push_back(
+          {.system = "Neues System", .hour = game.hour, .minute = game.minute, .weekday = game.weekday});
+      WriteDefenses(defenses, "Namen für das Gebiet am " + ngo_settings::DefenseTime(game) + " bitte eintragen");
+    }
+    break;
+  }
   }
 }
 
@@ -644,8 +764,12 @@ void CommitDefenseName(int32_t row)
   WriteDefenses(defenses, old + " heißt jetzt " + name);
 }
 
-// The first tab: two columns of groups, and what stays in the file.
-float BuildGeneral(SettingsBuilder& b, const Config& config)
+// Text in the panel's grey, for a label inside a line.
+std::string SettingsGreyText(std::string_view text)
+{ return "<color=#8FA3B8>" + std::string(text) + "</color>"; }
+
+// The first two tabs: the settings of `notify`'s tab in two columns, then what only the file holds.
+float BuildSettingItems(SettingsBuilder& b, const Config& config, bool notify)
 {
   float       bottom = kSettingsTop;
   const float columns[] = {kSettingsPadding, kSettingsPadding + kSettingsColumn + 44};
@@ -654,9 +778,11 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
     const float end   = x + kSettingsColumn;
     float       y     = kSettingsTop;
     const char* group = nullptr;
+    const auto  spot  = notify ? (right ? SettingSpot::kNotifyRight : SettingSpot::kNotifyLeft)
+                               : (right ? SettingSpot::kGeneralRight : SettingSpot::kGeneralLeft);
     for (int32_t index = 0; index < static_cast<int32_t>(std::size(kSettingItems)); ++index) {
       const auto& item = kSettingItems[index];
-      if (item.right != right)
+      if (item.spot != spot)
         continue;
       if (!group || std::string_view(group) != item.group) {
         if (group)
@@ -666,12 +792,34 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
         b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
         y += kSettingsHeader;
       }
-      b.Text(x, y, kSettingsColumn - 150, kSettingsRow - 4, item.label, kSettingsText, kSettingsWhite);
+      // A reminder's lead time is indented below its switch.
+      const bool  lead   = item.kind == SettingKind::kShieldChoice || item.kind == SettingKind::kLeadChoice;
+      const float indent = lead ? 16.0f : 0.0f;
+      b.Text(x + indent, y, kSettingsColumn - 150 - indent, kSettingsRow - 4, item.label, kSettingsText,
+             kSettingsWhite);
       const double value = SettingValue(item, config);
       const float  top   = y + 2;
       switch (item.kind) {
+      case SettingKind::kShieldChoice: {
+        const bool on = !config.ui.shield_reminders.empty();
+        b.Button(end - 186, top, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, -1, on);
+        b.Text(end - 158, top, 130, 26, territory_schedule::ShieldLeadText(config.ui.shield_reminders), kSettingsText,
+               SettingsFaded(kSettingsWhite, on), true);
+        b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
+        break;
+      }
+      case SettingKind::kLeadChoice: {
+        const bool on = value != 0;
+        b.Button(end - 186, top, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, -1, on);
+        b.Text(end - 158, top, 130, 26, daily_reminders::LeadText(static_cast<int32_t>(value)), kSettingsText,
+               SettingsFaded(kSettingsWhite, on), true);
+        b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
+        break;
+      }
       case SettingKind::kBool:
       case SettingKind::kNotification:
+      case SettingKind::kShieldSwitch:
+      case SettingKind::kLeadSwitch:
         b.Button(end - 70, top, 70, 26, value != 0 ? "An" : "Aus", value != 0 ? kSettingsOn : kSettingsOff,
                  value != 0 ? kSettingsGreen : kSettingsGrey, SettingsAction::kToggle, index);
         break;
@@ -692,7 +840,7 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
       }
       y += kSettingsRow;
     }
-    if (right) {
+    if (right && !notify) {
       y += 10;
       b.Text(x, y, kSettingsColumn, 28, "In der Datei (Texte)", kSettingsText, kSettingsGrey);
       b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
@@ -700,17 +848,27 @@ float BuildGeneral(SettingsBuilder& b, const Config& config)
       int32_t words = 0;
       for (const auto& word : StrSplit(config.ui.chat_highlight_words, ','))
         words += StripAsciiWhitespace(word).empty() ? 0 : 1;
-      const auto grey = [](std::string_view text) { return "<color=#8FA3B8>" + std::string(text) + "</color>"; };
-      b.Text(x, y, kSettingsColumn, 24, grey("Eigene Tipps: ") + std::to_string(config.graphics.loader_tips.size()),
+      b.Text(x, y, kSettingsColumn, 24,
+             SettingsGreyText("Eigene Tipps: ") + std::to_string(config.graphics.loader_tips.size()) + " · "
+                 + SettingsGreyText("Chat-Wörter: ") + std::to_string(words) + " · " + SettingsGreyText("Farbe: ")
+                 + "<color=" + config.ui.chat_highlight_color + ">" + config.ui.chat_highlight_color + "</color>",
              kSettingsText, kSettingsWhite);
-      b.Text(x, y + 24, kSettingsColumn, 24,
-             grey("Erinnerungen: ") + ngo_settings::ReminderText(config.ui.defense_reminders), kSettingsText,
-             kSettingsWhite);
-      b.Text(x, y + 48, kSettingsColumn, 24,
-             grey("Chat-Wörter: ") + std::to_string(words) + "  ·  " + grey("Farbe: ") + "<color="
-                 + config.ui.chat_highlight_color + ">" + config.ui.chat_highlight_color + "</color>",
+      y += 32;
+#if _WIN32
+      b.Button(x, y, 130, 32, "Datei öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kOpenFile);
+      y += 40;
+#endif
+    }
+    if (right && notify) {
+      // The territory defenses' reminders are a list only the file holds.
+      y += 10;
+      b.Text(x, y, kSettingsColumn, 28, "Gebietsverteidigung (in der Datei)", kSettingsText, kSettingsGrey);
+      b.Box(x, y + 30, kSettingsColumn, 1, kSettingsLine);
+      y += kSettingsHeader;
+      b.Text(x, y, kSettingsColumn, 24,
+             SettingsGreyText("Erinnerungen: ") + ngo_settings::ReminderText(config.ui.defense_reminders),
              kSettingsText, kSettingsWhite);
-      y += 80;
+      y += 32;
 #if _WIN32
       b.Button(x, y, 130, 32, "Datei öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kOpenFile);
       y += 40;
@@ -776,18 +934,72 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
   b.Text(x, y, width, 28, "Gebietsverteidigungen (jede Woche)", kSettingsText, kSettingsGrey);
   b.Box(x, y + 30, width, 1, kSettingsLine);
   y += kSettingsHeader;
+
+  // The territories from the game: on or off, and when they were read.
+  const bool from_game = config.ui.defenses_from_game;
+  b.Text(x, y, width - 100, kSettingsRow - 4, "Zeiten aus dem Spiel übernehmen", kSettingsText, kSettingsWhite);
+  b.Button(x + width - 70, y + 2, 70, 26, from_game ? "An" : "Aus", from_game ? kSettingsOn : kSettingsOff,
+           from_game ? kSettingsGreen : kSettingsGrey, SettingsAction::kGameDefenses);
+  y += kSettingsRow;
+  const auto entries = DefenseEntries();
+  if (from_game) {
+    const auto read  = GameTerritoriesReadAt();
+    const auto zones = std::ranges::count_if(entries, [](const auto& entry) { return entry.from_game; });
+    b.Text(x, y, width, 22,
+           read ? "Stand: " + SettingsClock(static_cast<int64_t>(read)) + " aus dem Spiel gelesen · "
+                      + std::to_string(zones) + (zones == 1 ? " Zone" : " Zonen")
+                : std::string("Wird nach dem Einloggen aus dem Spiel gelesen, danach stündlich"),
+           kSettingsText * 0.8f, kSettingsGrey);
+    y += 30;
+  }
+
   const float day_x  = x + width - 400;
   const float time_x = x + width - 220;
+  const float name_w = day_x - x - 40;
   b.Text(x, y, 200, 22, "System", kSettingsText * 0.85f, kSettingsGrey);
   b.Text(day_x, y, 120, 22, "Tag", kSettingsText * 0.85f, kSettingsGrey);
   b.Text(time_x, y, 120, 22, "Uhrzeit", kSettingsText * 0.85f, kSettingsGrey);
   y += 26;
-  settings_names.clear();
   const auto& defenses = config.graphics.loader_defenses;
-  for (int32_t row = 0; row < static_cast<int32_t>(defenses.size()); ++row) {
-    const auto& defense = defenses[static_cast<size_t>(row)];
-    auto*       name    = b.Input(x, y, day_x - x - 40, 28, defense.system, 40, true);
-    settings_names.push_back(il2cpp::GcHandle::Strong(name));
+  settings_names.clear();
+  settings_names.resize(defenses.size());
+  const auto now = std::time(nullptr);
+  for (size_t index = 0; index < entries.size(); ++index) {
+    const auto& entry = entries[index];
+    if (!entry.from_game)
+      continue;
+    // A game territory: its name from the game, else from an own defense on the same day and time, which stays
+    // editable here; its day and time come from the game.
+    const auto& game = entry.defense;
+    if (entry.named_by_game) {
+      b.Text(x, y + 1, 250, 26, game.system, kSettingsText, kSettingsWhite);
+    } else if (entry.own_row >= 0) {
+      auto* name = b.Input(x, y, 250, 28, game.system, 40, true);
+      settings_names[static_cast<size_t>(entry.own_row)] = il2cpp::GcHandle::Strong(name);
+    } else {
+      b.Text(x, y + 1, 130, 26, std::string(territory_schedule::kUnnamed), kSettingsText, kSettingsGrey);
+      b.Button(x + 130, y + 1, 120, 26, "Name geben", kSettingsButton, kSettingsWhite, SettingsAction::kNameGame,
+               static_cast<int32_t>(index));
+    }
+    const auto start = defense_schedule::DefenseStart(game, now);
+    b.Text(x + 262, y + 1, name_w - 262, 26,
+           "Stufe " + std::to_string(game.level) + " · "
+               + (start <= now ? std::string("läuft gerade") : defense_schedule::Countdown(start - now)),
+           kSettingsText * 0.85f, kSettingsGrey);
+    b.Text(day_x + 28, y + 1, 70, 26, ngo_settings::DefenseDay(game), kSettingsText, kSettingsWhite, true);
+    b.Text(time_x + 28, y + 1, 70, 26, ngo_settings::TwoDigits(game.hour) + ":" + ngo_settings::TwoDigits(game.minute),
+           kSettingsText, kSettingsWhite, true);
+    b.Box(x + width - 90, y + 4, 90, 20, kSettingsOn);
+    b.Text(x + width - 90, y + 4, 90, 20, "aus dem Spiel", kSettingsText * 0.7f, kSettingsGreen, true);
+    y += 36;
+  }
+  for (const auto& entry : entries) {
+    if (entry.from_game)
+      continue;
+    const int32_t row     = entry.own_row;
+    const auto&   defense = defenses[static_cast<size_t>(row)];
+    auto*         name    = b.Input(x, y, name_w, 28, defense.system, 40, true);
+    settings_names[static_cast<size_t>(row)] = il2cpp::GcHandle::Strong(name);
     const bool weekly = defense.weekday >= 0;
     b.Button(day_x, y + 1, 28, 26, "<", kSettingsButton, kSettingsWhite, SettingsAction::kDay, row, -1, weekly);
     b.Text(day_x + 28, y + 1, 70, 26, ngo_settings::DefenseDay(defense), kSettingsText, kSettingsWhite, true);
@@ -799,7 +1011,7 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
     b.Button(x + width - 28, y + 1, 28, 26, "X", kSettingsRedBox, kSettingsRed, SettingsAction::kDelete, row);
     y += 36;
   }
-  if (defenses.empty()) {
+  if (entries.empty()) {
     b.Text(x, y, width, 26, "Noch keine eingetragen", kSettingsText, kSettingsGrey);
     y += 32;
   }
@@ -809,6 +1021,13 @@ float BuildAlliance(SettingsBuilder& b, const Config& config)
          "Namen anklicken zum Ändern · Uhrzeit in 30-Minuten-Schritten · gilt sofort für Timer, Erinnerungen und "
          "Ladebildschirm",
          kSettingsText * 0.75f, kSettingsGrey);
+  if (from_game) {
+    y += 34;
+    b.Text(x, y, width, 22,
+           "Gebiete aus dem Spiel kommen und gehen von selbst · ihr Name gilt über Tag und Uhrzeit · eigene Einträge "
+           "bleiben wie bisher",
+           kSettingsText * 0.75f, kSettingsGrey);
+  }
   return y + 40;
 }
 
@@ -897,20 +1116,38 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
              kSettingsNoticeText, SettingsAction::kOpenRelease);
     b.shift = kSettingsNoticeHeight;
   }
-  b.Button(kSettingsPadding, 92, 120, 36, "Allgemein", settings_tab == 0 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 0 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 0);
-  b.Button(kSettingsPadding + 124, 92, 120, 36, "Allianz", settings_tab == 1 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 1 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 1);
-  b.Button(kSettingsPadding + 248, 92, 120, 36, "Sync", settings_tab == 2 ? kSettingsButton : kSettingsTabOff,
-           settings_tab == 2 ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, 2);
+  // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync.
+  const std::array<std::pair<const char*, float>, 4> tabs{{
+      {"Allgemein", 120}, {"Benachrichtigungen", 200}, {"Allianz", 120}, {"Sync", 120}}};
+  float tab_x = kSettingsPadding;
+  for (int32_t tab = 0; tab < static_cast<int32_t>(tabs.size()); ++tab) {
+    const auto [name, width] = tabs[static_cast<size_t>(tab)];
+    b.Button(tab_x, 92, width, 36, name, settings_tab == tab ? kSettingsButton : kSettingsTabOff,
+             settings_tab == tab ? kSettingsWhite : kSettingsGrey, SettingsAction::kTab, tab);
+    tab_x += width + 4;
+  }
   b.Box(kSettingsPadding, 128, kSettingsWidth - 2 * kSettingsPadding, 1, kSettingsLine);
 
-  float bottom = settings_tab == 0   ? BuildGeneral(b, config)
-                 : settings_tab == 1 ? BuildAlliance(b, config)
+  // Every tab gets the height of the tallest, so the panel and its tabs keep their place when the tab changes. The
+  // other tabs are only measured; the sync tab is the shortest and is left out.
+  float tallest = 0;
+  {
+    SettingsBuilder measure{content, font, scale, b.shift, true};
+    for (int32_t tab = 0; tab < 3; ++tab)
+      if (tab != settings_tab)
+        tallest = std::max(tallest, tab <= 1 ? BuildSettingItems(measure, config, tab == 1)
+                                             : BuildAlliance(measure, config));
+  }
+  // Measuring the alliance tab touched its fields' handles; the tab built below sets its own.
+  settings_names.clear();
+  settings_announce = il2cpp::GcHandle();
+
+  float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
+                 : settings_tab == 2 ? BuildAlliance(b, config)
                                      : BuildSync(b);
-  bottom += 8;
+  bottom = std::max(bottom, tallest) + 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
-         File::Config() + (settings_tab == 2 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
+         File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
          kSettingsGrey);
   if (std::chrono::steady_clock::now() < settings_status_until)
     b.Text(kSettingsWidth / 2, bottom, kSettingsWidth / 2 - kSettingsPadding, 22,
@@ -922,20 +1159,17 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 }
 
 // The panel on the HUD's canvas, in the HUD's font; null while the HUD's font is not up yet.
-unity::RectTransform* SettingsPanel(HudNavigationViewController* nav, unity::Transform* parent)
+unity::RectTransform* SettingsPanel(const overlay_host::Host& host)
 {
-  auto* panel = settings_panel.Get<unity::RectTransform>();
+  auto* parent = host.parent;
+  auto* panel  = settings_panel.Get<unity::RectTransform>();
   if (unity::Alive(panel) && panel->parent() == parent)
     return panel;
   if (unity::Alive(panel))
     if (auto* object = panel->gameObject())
       unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(object);
 
-  auto* helper = nav->factionInformationHelper();
-  auto* name   = il2cpp::At(helper ? helper->systemName() : nullptr, 0);
-  auto* object = unity::Alive(name) ? name->gameObject() : nullptr;
-  auto* source = object ? object->GetComponent<unity::TextMeshProUGUI>() : nullptr;
-  auto* font   = source ? source->font() : nullptr;
+  auto* font = overlay_host::Font(host);
   if (!font)
     return nullptr;
   settings_font = il2cpp::GcHandle::Strong(font);
@@ -991,19 +1225,15 @@ void SettingsPanelFrame()
     return;
   }
 
-  const auto section = Hub::CurrentSection();
-  auto*      nav     = section == SectionID::Navigation_System || section == SectionID::Navigation_Galaxy
-                           ? ScreenManager::View<HudNavigationViewController>()
-                           : nullptr;
-  auto*      parent  = nav ? unity::CanvasRoot(nav->transform()) : nullptr;
-  if (!parent) {
-    spdlog::info("[Settings] the panel opens in the galaxy and system views only");
+  const auto host = overlay_host::Find();
+  if (!host.parent) {
+    spdlog::info("[Settings] the panel opens in the galaxy, system and station views only");
     settings_open = false;
     CommitFocusedName();
     HideSettings();
     return;
   }
-  auto* panel = SettingsPanel(nav, parent);
+  auto* panel = SettingsPanel(host);
   if (!panel)
     return;
 

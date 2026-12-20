@@ -260,7 +260,7 @@ struct TipPicker {
   std::optional<std::string> Next(bool rich)
   {
     const auto& graphics     = Config::Get().graphics;
-    auto        defense      = defense_schedule::DefenseTip(graphics.loader_defenses, std::time(nullptr));
+    auto        defense      = defense_schedule::DefenseTip(ActiveDefenses(), std::time(nullptr));
     auto        announcement = AnnouncementTip(rich);
     auto        update       = UpdateTip(rich);
     if (std::exchange(first_screen, false)) {

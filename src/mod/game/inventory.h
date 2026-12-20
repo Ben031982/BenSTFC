@@ -9,6 +9,11 @@
 #include <unity/core.h>
 
 #include <cstdint>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 struct InterstitialViewController : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Interstitial", "InterstitialViewController">;
@@ -34,10 +39,20 @@ struct InventoryUseRowWidget : Widget<InventoryForPopup> {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Inventories", "InventoryUseRowWidget">;
 };
 
+struct InventoryUsePopupContext : il2cpp::Object {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Inventories", "InventoryUsePopupContext">;
+
+  // The job a speedup popup is for; null for other uses.
+  Job* ActionableJob()
+  { return Get<"ActionableJob", Job*>(); }
+};
+
 // The use popup, which also exchanges artifact shards.
 struct InventoryUsePopupViewController : unity::Behaviour {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Inventories", "InventoryUsePopupViewController">;
 
+  InventoryUsePopupContext* CanvasContext()
+  { return Get<"CanvasContext", InventoryUsePopupContext*>(); }
   GenericButtonWidget* oneClickSpeedupButton()
   { return Field<"_oneClickSpeedupButton", GenericButtonWidget*>(); }
 
@@ -270,6 +285,26 @@ struct SmartScrollerBase : il2cpp::Object {
   // Binds the cards in view again, as a scroll to where the list already is would.
   void Rebind()
   { Call<"OnValueChangedCallback">(Get<"NormalizedPosition", unity::Vector2>()); }
+  // The list the cards show, and the cards spawned for it (fewer than the list when it is long).
+  il2cpp::Object* data()
+  { return Field<"_data", il2cpp::Object*>(); }
+  il2cpp::List<il2cpp::Object*>* instances()
+  { return Field<"m_instances", il2cpp::List<il2cpp::Object*>*>(); }
+  // The ScrollRect the cards scroll in.
+  unity::Component* scrollView()
+  { return Field<"_scrollView", unity::Component*>(); }
+  // Shows `list` from the top, cards bound through `provider`.
+  void ClearAndGenerateContents(il2cpp::Object* provider, il2cpp::Object* list)
+  { Call<"ClearAndGenerateContents", void(il2cpp::Object*, il2cpp::Object*)>(provider, list); }
+};
+
+// The SmartScrollerBase most lists use; it refreshes one card by its index in the list.
+struct SmartScroller : SmartScrollerBase {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "SmartScroller">;
+
+  // Binds the card showing item `index` of the list again, if one is spawned for it.
+  void RefreshItemWithContextIndex(int32_t index)
+  { Call<"RefreshItemWithContextIndex">(index); }
 };
 
 // The gifts screen; its selection drawer holds bulk claim.
@@ -308,8 +343,172 @@ struct AllianceGamesStoreScrollerViewController : ShopListScrollerViewController
   { return Get<"AllianceGamesContext", AllianceGamesSectionContext*>(); }
 };
 
-// Shows the shop's reveal sequences and offer popups. Only hooked.
-using ShopSceneManager = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager">;
+// Digit.Prime.Shop.ShopCategory: a small struct with one _flagValue field, not an enum, so the typed lookups reject
+// it. The methods that take one are found by name and parameter count and called through the runtime with the
+// value's own bytes, which a little-endian int64_t holds in its first four or eight.
+using ShopCategoryClass = il2cpp::Class<"Digit.Client.PrimeLib.Runtime", "Digit.Prime.Shop", "ShopCategory">;
+
+// Shows the shop's reveal sequences and offer popups, and runs the refinery's bulk refine.
+struct ShopSceneManager : MonoSingleton<ShopSceneManager> {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop", "ShopSceneManager">;
+
+  // The size of a ShopCategory value: 4 or 8 bytes, 4 when the class is missing.
+  static uint32_t CategorySize()
+  {
+    static const uint32_t size = [] {
+      uint32_t   alignment = 0;
+      auto*      klass     = ShopCategoryClass::Raw();
+      const auto value     = klass ? il2cpp_class_value_size(klass, &alignment) : 4;
+      return value == 8 ? 8u : 4u;
+    }();
+    return size;
+  }
+
+  // The shop section on screen is a refinery tab.
+  bool IsRefiningCategory()
+  { return Get<"IsRefiningCategory", bool>(); }
+  bool IsBulkClaimFeatureDisabled()
+  { return Call<"IsBulkClaimFeatureDisabled", bool>(); }
+
+  // The refinery tabs as ShopCategory values, also the ones not opened yet. RefineryShopCategories is a
+  // ShopCategory[] or a List<ShopCategory>; the list is read through its backing array and size.
+  std::vector<int64_t> RefineryCategories()
+  {
+    std::vector<int64_t> categories;
+    auto*                collection = Call<"get_RefineryShopCategories", il2cpp::Object*()>();
+    if (!collection)
+      return categories;
+    il2cpp::Object* array = collection;
+    int64_t         size  = -1;
+    if (il2cpp::ClassName(collection->klass).find("List") != std::string::npos) {
+      array = collection->Field<"_items", il2cpp::Object*>();
+      size  = collection->Field<"_size", int32_t>();
+    }
+    if (!array || !il2cpp::ClassName(array->klass).ends_with("ShopCategory[]"))
+      return categories;
+    auto*      bytes  = reinterpret_cast<il2cpp::Array<uint8_t>*>(array);
+    const auto stride = CategorySize();
+    const auto count  = size < 0 ? bytes->size() : static_cast<size_t>(size);
+    for (size_t index = 0; index < count && index < bytes->size(); ++index) {
+      int64_t category = 0;
+      std::memcpy(&category, bytes->data() + index * stride, stride);
+      categories.push_back(stride == 4 ? static_cast<int64_t>(static_cast<int32_t>(category)) : category);
+    }
+    return categories;
+  }
+
+  // How many of the player's selected bundles in `category` can be refined now.
+  int32_t ReadyBundles(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionPurchasableBundlesInCategoryCount", 2);
+    if (!method)
+      return 0;
+    Il2CppObject* reasons = nullptr;
+    void*         args[]  = {&category, &reasons, nullptr};
+    return il2cpp::detail::FromBoxed<int32_t>(il2cpp::detail::InvokeBoxed(method.Info(), this, args));
+  }
+
+  // The player's selected bundles in `category` that can be refined now, at most `limit`: the collection the game
+  // returns, or null when the method or its limit parameter changed.
+  il2cpp::Object* ReadyBundleList(int64_t category, int32_t limit)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionPurchasableBundlesInCategory", 3);
+    const auto*                 info   = method.Info();
+    if (!info || info->parameters_count != 3
+        || (info->parameters[2]->type != IL2CPP_TYPE_I4 && info->parameters[2]->type != IL2CPP_TYPE_I8))
+      return nullptr;
+    Il2CppObject* reasons = nullptr;
+    int64_t       most    = limit;
+    void*         args[]  = {&category, &reasons, &most, nullptr};
+    return il2cpp::detail::FromBoxed<il2cpp::Object*>(il2cpp::detail::InvokeBoxed(info, this, args));
+  }
+
+  // How many bundles the player has selected in `category`, ready or not, as the header's "x/y" counts them.
+  int32_t SelectedBundles(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("GetBulkSelectionBundlesInCategoryCount", 1);
+    if (!method)
+      return 0;
+    void* args[] = {&category, nullptr};
+    return il2cpp::detail::FromBoxed<int32_t>(il2cpp::detail::InvokeBoxed(method.Info(), this, args));
+  }
+
+  // The shop offers the bundle with this id now; nullopt when the method or its parameter changed.
+  std::optional<bool> BundleAvailable(int64_t bundle_id)
+  {
+    static const il2cpp::Method method = Class::Method("IsBundleAvailable", 1);
+    const auto*                 info   = method.Info();
+    if (!info || info->parameters_count != 1
+        || (info->parameters[0]->type != IL2CPP_TYPE_I8 && info->parameters[0]->type != IL2CPP_TYPE_I4))
+      return std::nullopt;
+    void* args[] = {&bundle_id, nullptr};
+    auto* result = il2cpp::detail::InvokeBoxed(info, this, args);
+    if (!result)
+      return std::nullopt;
+    return *static_cast<bool*>(il2cpp_object_unbox(result));
+  }
+
+  // The game's own bulk refine of `category`: one purchase of the player's selected bundles that are ready.
+  void BulkClaim(int64_t category)
+  {
+    static const il2cpp::Method method = Class::Method("BulkClaimSelectionByCategory", 1);
+    if (!method)
+      return;
+    void* args[] = {&category, nullptr};
+    il2cpp::detail::InvokeBoxed(method.Info(), this, args);
+  }
+};
+
+// Digit.Prime.Shop.RefineSelection.SelectionHeaderWidget: the refinery's header with the game's bulk refine button.
+// The faction claims screen uses it too.
+struct SelectionHeaderWidget : Widget<il2cpp::Object> {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Shop.RefineSelection", "SelectionHeaderWidget">;
+
+  // The game's bulk refine button.
+  unity::Component* claimButton()
+  { return Field<"_claimBundlesButton", unity::Component*>(); }
+  // The header's own controls, by what they are: the selection mode, confirm, close, claim and reset buttons and the
+  // claim cooldown timer. Any can be null or hidden.
+  std::vector<std::pair<const char*, unity::Component*>> Controls()
+  {
+    return {
+        {"selection mode", Field<"_selectionModeButton", unity::Component*>()},
+        {"confirm", Field<"_confirmSelectionButton", unity::Component*>()},
+        {"close", Field<"_closeButton", unity::Component*>()},
+        {"claim", Field<"_claimBundlesButton", unity::Component*>()},
+        {"reset", Field<"_resetSelectionButton", unity::Component*>()},
+        {"cooldown", Field<"_claimBundlesCooldownTimerWidget", unity::Component*>()},
+    };
+  }
+  // The localizer on the "ready x/y" text.
+  unity::Component* selectedText()
+  { return Field<"_selectedBundlesTextLocalizer", unity::Component*>(); }
+};
+
+// Digit.Prime.Factions.FactionsStoreViewController: the faction shop, one faction tab at a time, with the selection
+// header at its bottom.
+struct FactionsStoreViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Factions", "FactionsStoreViewController">;
+
+  // The faction tabs on the left.
+  il2cpp::Object* tabs()
+  { return Field<"_factionsTabController", il2cpp::Object*>(); }
+  SelectionHeaderWidget* header()
+  { return Field<"_selectionHeaderWidget", SelectionHeaderWidget*>(); }
+  // The shop's title ("FOEDERATION SHOP"), naming the faction on screen; empty when it has no text.
+  std::string title()
+  {
+    auto* text = Field<"_storeTitleText", il2cpp::Object*>();
+    if (auto* tmp = text ? text->As<unity::TMP_Text>() : nullptr)
+      if (auto title = tmp->text(); !title.empty())
+        return title;
+    // A localizer or another component on the title: the text drawn on its object.
+    auto* component = text ? text->As<unity::Component>() : nullptr;
+    auto* object    = component ? component->gameObject() : nullptr;
+    auto* label     = object ? object->GetComponentInChildren<unity::TMP_Text>() : nullptr;
+    return label ? label->text() : std::string();
+  }
+};
 
 // The forbidden tech inventory tiles and the large selected-item panel.
 struct ForbiddenTechInventoryItemWidget : Widget<InventoryItem> {

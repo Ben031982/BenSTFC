@@ -1,20 +1,31 @@
 // Settings parsing and shortcut matching, run against production code with Unity input replaced by a fake.
 #include "config.h"
 #include "features/chat_startup.h"
+#include "features/daily_reminders.h"
 #include "features/defense_schedule.h"
+#include "features/instant_warp_choice.h"
 #include "features/mouse_navigation.h"
 #include "features/notification_audio.h"
+#include "features/private_message_audio.h"
+#include "features/repair_stage.h"
+#include "features/session_stats.h"
+#include "features/territory_schedule.h"
 #include "features/ship_shortcut_hint.h"
+#include "features/streamer_text.h"
 #include "features/toast_text.h"
 #include "features/announcements.h"
+#include "features/battle_stats.h"
 #include "features/battle_summary.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
 #include "features/job_notifications.h"
 #include "features/ngo_settings.h"
+#include "features/officer_tabs.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
 #include "reload.h"
+#include "settings/catalog.h"
+#include "settings/shortcut_editing.h"
 #include "shortcuts.h"
 #include "text.h"
 
@@ -25,12 +36,16 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <functional>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <set>
 #include <source_location>
+#include <sstream>
 #include <utility>
 
 namespace
@@ -249,6 +264,32 @@ void Loading()
   Check(Value(parsed, "shortcuts", "show_bookmarks") == "<missing>", "skipped shortcuts are not recorded");
 }
 
+void MiningPreviewSettings()
+{
+  auto parsed = Load("[shortcuts]\naction_view = 'CTRL-F8|MOUSE4'\n");
+  Check(Shortcut::Describe(Action::kCycleMiningPreview) == "CTRL-F8 | MOUSE4", "mining inherits the custom View keys");
+  Check(Value(parsed, "shortcuts_source", "cycle_mining_preview") == "inherited:action_view",
+        "the effective mining shortcut records inheritance");
+  Load("[shortcuts]\naction_view = 'NONE'\n");
+  Check(Shortcut::Describe(Action::kCycleMiningPreview).empty(), "mining inherits an unbound View shortcut");
+  Load("[shortcuts]\naction_view = 'V'\ncycle_mining_preview = ''\n");
+  Check(Shortcut::Describe(Action::kCycleMiningPreview).empty() && Shortcut::Describe(Action::kActionView) == "V",
+        "an explicit empty mining shortcut leaves View bound");
+  Load("[shortcuts]\naction_view = 'V'\ncycle_mining_preview = 'F8'\n");
+  Check(Shortcut::Describe(Action::kCycleMiningPreview) == "F8" && Shortcut::Describe(Action::kActionView) == "V",
+        "mining can use a dedicated shortcut");
+
+  toml::table defaults;
+  const auto  default_config = Config::Parse({}, defaults, false);
+  Check(default_config->ui.mining_preview_auto_open && default_config->ui.mining_preview_cargo_first,
+        "occupied mining previews retain the upstream automatic cargo-first default");
+  toml::table effective;
+  const auto  config = Config::Parse(
+      toml::parse("[ui]\nmining_preview_auto_open = false\nmining_preview_cargo_first = false\n"), effective, false);
+  Check(!config->ui.mining_preview_auto_open && !config->ui.mining_preview_cargo_first,
+        "shortcut-only and ship-first can be selected");
+}
+
 // The English example documents every setting. Each key it sets must be one the mod reads, and none may be
 // rejected: otherwise the example and the reader have drifted apart.
 void ExampleSettings()
@@ -355,6 +396,48 @@ void NotificationAudio()
                                       effective, false);
     Check(config->audio.alert_defeat == expected, "legacy cue aliases remain valid, unknown names fall back to none");
   }
+}
+
+void PrivateMessageAudio()
+{
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->audio.alert_private_message == NotificationSound::kNone, "private message sound is opt-in");
+  const auto configured = Config::Parse(toml::parse("[audio]\nalert_private_message = 'PiNg'"), effective, false);
+  Check(configured->audio.alert_private_message == NotificationSound::kPing
+            && Value(effective, "audio", "alert_private_message") == "ping",
+        "private message sound uses the same cue choices as existing alerts");
+
+  private_message_audio::Gate gate;
+  Check(gate.Observe({"incoming", "friend", "local"}, "local", true), "a new incoming private message can play");
+  Check(!gate.Observe({"incoming", "friend", "local"}, "local", true), "a repeated message stays silent");
+  Check(!gate.Observe({"self", "local", "local"}, "local", true), "our own message stays silent");
+  Check(!gate.Observe({"muted", "friend", "local", true}, "local", true), "a muted sender stays silent");
+  Check(!gate.Observe({"muted", "friend", "local"}, "local", true), "unmuting does not replay an old message");
+  Check(!gate.Observe({"disabled", "friend", "local"}, "local", false), "disabled audio stays silent");
+  Check(!gate.Observe({"disabled", "friend", "local"}, "local", true), "enabling audio does not replay an old message");
+  Check(!gate.Observe({"", "friend", "local"}, "local", true)
+            && !gate.Observe({"unknown-sender", "", "local"}, "local", true)
+            && !gate.Observe({"unknown-local", "friend", "local"}, "", true)
+            && !gate.Observe({"unknown-receiver", "friend", ""}, "local", true),
+        "unobserved message or account identities stay silent");
+
+  private_message_audio::Inbox inbox;
+  const auto                   before_reload = inbox.Epoch();
+  inbox.Push(before_reload, {"queued", "friend", "local"});
+  inbox.Reset();
+  inbox.Push(before_reload, {"in-flight", "friend", "local"});
+  Check(inbox.Take().empty(), "reload drops pending messages and old callbacks");
+  inbox.Push(inbox.Epoch(), {"incoming", "friend", "local"});
+  const auto resumed = inbox.Take();
+  Check(resumed.size() == 1 && !gate.Observe(resumed.front(), "local", true), "a duplicate stays silent after reload");
+  Check(inbox.Take().empty(), "the frame consumes each handoff once");
+  inbox.Push(inbox.Epoch(), {"new-after-reload", "local", "local"});
+  const auto previous_account = inbox.Take();
+  Check(previous_account.size() == 1 && !gate.Observe(previous_account.front(), "other-account", true),
+        "a callback from the old account cannot sound for the new account after reload");
+  Check(gate.Observe({"incoming", "friend", "other-account"}, "other-account", true),
+        "a different account uses a fresh ID cache");
 }
 
 void DailyFactionSettings()
@@ -524,6 +607,161 @@ loader_defenses = [
   Check(Config::Parse(toml::table{}, effective, false)->ui.defense_reminders.empty(), "reminders are off by default");
 }
 
+// [ngo] defenses_from_game and shield_reminders: the game's territories merged with the own defenses, and the peace
+// shield reminder choices.
+void TerritorySchedule()
+{
+  using territory_schedule::GameTerritory;
+  // Takeovers from local times, so the checks hold in any time zone. 04.12.2026 is a Friday, 06.12. a Sunday.
+  const auto at = [](int32_t day, int32_t hour) {
+    std::tm local{};
+    local.tm_year  = 2026 - 1900;
+    local.tm_mon   = 11;
+    local.tm_mday  = day;
+    local.tm_hour  = hour;
+    local.tm_isdst = -1;
+    return static_cast<int64_t>(std::mktime(&local));
+  };
+  const std::vector<GameTerritory> game{
+      {.id = 1, .tier = 4, .next_takeover = at(6, 19)},
+      {.id = 2, .tier = 1, .next_takeover = at(4, 15)},
+      {.id = 3, .tier = 2, .next_takeover = 0},
+  };
+  const std::vector<LoaderDefense> own{
+      {.system = "Tazolka", .hour = 18, .minute = 0, .weekday = 5},
+      {.system = "Qoda", .hour = 19, .minute = 0, .weekday = 0},
+      {.system = "Armada", .hour = 20, .minute = 0, .weekday = 3},
+  };
+  const auto merged = territory_schedule::Merge(game, own);
+  Check(merged.size() == 4, "game territories with a takeover come first, then the own defenses that name none");
+  Check(merged.size() == 4 && merged[0].from_game && merged[0].defense.system == "Gebiet"
+            && merged[0].defense.weekday == 5 && merged[0].defense.hour == 15 && merged[0].defense.level == 1
+            && merged[0].own_row == -1,
+        "an unnamed territory is listed weekly at its local takeover time, with its tier");
+  Check(merged.size() == 4 && merged[1].from_game && merged[1].defense.system == "Qoda"
+            && merged[1].defense.weekday == 0 && merged[1].defense.level == 4 && merged[1].own_row == 1,
+        "an own defense on the same day and time names the territory");
+  Check(merged.size() == 4 && !merged[2].from_game && merged[2].defense.system == "Tazolka" && merged[2].own_row == 0
+            && !merged[3].from_game && merged[3].own_row == 2,
+        "own defenses that name no territory stay, with their rows");
+  Check(territory_schedule::Defenses(merged).size() == 4, "the merged list feeds the timer and reminders");
+  const std::vector<GameTerritory> named{
+      {.id = 1, .tier = 4, .next_takeover = at(6, 19), .name = "Qoda"},
+      {.id = 2, .tier = 1, .next_takeover = at(4, 15), .name = "Nujord"},
+  };
+  const auto by_game = territory_schedule::Merge(named, own);
+  Check(by_game.size() == 4 && by_game[0].defense.system == "Nujord" && by_game[0].named_by_game
+            && by_game[0].own_row == -1,
+        "a territory the game names has the game's name");
+  Check(by_game.size() == 4 && by_game[1].defense.system == "Qoda" && by_game[1].named_by_game
+            && by_game[1].own_row == 1 && !by_game[2].from_game && by_game[2].defense.system == "Tazolka",
+        "the game's name wins over an own defense on the same day and time, which is not listed again");
+  Check(!merged[1].named_by_game && merged[1].defense.system == "Qoda", "without the game's name the own one stays");
+  const auto own_only = territory_schedule::Merge({}, own);
+  Check(own_only.size() == 3 && !own_only[0].from_game && own_only[1].own_row == 1,
+        "without game territories the own defenses stay as they are");
+
+  using territory_schedule::StepShieldChoice;
+  Check(territory_schedule::ShieldChoice({30, 5}) == 2 && territory_schedule::ShieldChoice({15}) == -1,
+        "the shield reminder choices are found");
+  Check(StepShieldChoice({30, 5}, 1) == std::vector<int32_t>{60, 10} && StepShieldChoice({60, 10}, 1)
+            == std::vector<int32_t>{5} && StepShieldChoice({5}, -1) == std::vector<int32_t>{60, 10},
+        "the arrows step through the choices and wrap around");
+  Check(StepShieldChoice({15}, 1) == std::vector<int32_t>{30, 5}, "a hand-written list steps to the default");
+  Check(territory_schedule::ShieldLeadText({30, 5}) == "30 und 5 Min." && territory_schedule::ShieldLeadText({}) == "aus",
+        "the panel names the choice");
+  Check(territory_schedule::ReminderSetting({30, 5}) == "30, 5", "the setting is written as a comma list");
+  Check(territory_schedule::ShieldTitle(30 * 60) == "Friedensschild endet in 30 Min", "the notification counts down");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.defenses_from_game && defaults->ui.shield_reminders == std::vector<int32_t>{30, 5},
+        "game defenses and the shield reminder are on by default");
+  Check(effective["ngo"]["shield_reminders"].value<std::string>() == "30, 5"
+            && effective["ngo"]["defenses_from_game"].value<bool>() == true,
+        "the vars file records them under [ngo]");
+  const auto off = Config::Parse(toml::parse("[ngo]\nshield_reminders = \"\"\ndefenses_from_game = false"), effective,
+                                 false);
+  Check(off->ui.shield_reminders.empty() && !off->ui.defenses_from_game, "both can be switched off");
+}
+
+// [ngo] chest_reminder and buff_reminder: when they are due, what they say, and the settings.
+void DailyReminders()
+{
+  using namespace daily_reminders;
+  Check(StepLead(kChestChoices, 60, kChestDefault, 1) == 120 && StepLead(kChestChoices, 180, kChestDefault, 1) == 30
+            && StepLead(kChestChoices, 30, kChestDefault, -1) == 180
+            && StepLead(kBuffChoices, 7, kBuffDefault, 1) == 10,
+        "the lead times step through the choices, wrap around, and start over from the default");
+  Check(LeadText(30) == "30 Min." && LeadText(60) == "1 Std." && LeadText(180) == "3 Std." && LeadText(0) == "aus",
+        "the panel names the lead time");
+  Check(Left(3600) == "1 Std." && Left(3601) == "1 Std. 1 Min." && Left(45 * 60) == "45 Min." && Left(1) == "1 Min.",
+        "time left rounds up to whole minutes");
+
+  // The thresholds of 04.12.: 50, 90, 140, 190, 260 and 270 points.
+  const std::vector<int64_t> thresholds{50, 90, 140, 190, 260, 270};
+  Check(Unclaimed(thresholds, 200, -1) == 4 && Unclaimed(thresholds, 200, 3) == 0 && Unclaimed(thresholds, 270, 3) == 2
+            && Unclaimed({}, 200, -1) == -1,
+        "the waiting chests are counted from the thresholds, unknown without them");
+
+  const std::time_t reset = 1'796'000'000;
+  const ChestRow    row{.points = 200, .last_claimed = 1, .claimable = true, .reset = reset};
+  Check(!ChestDue(row, 60, reset - 61 * 60, 0) && ChestDue(row, 60, reset - 60 * 60, 0)
+            && ChestDue(row, 60, reset - 10 * 60, 0),
+        "the chest reminder is due within the lead time, also when the game starts late");
+  Check(!ChestDue(row, 60, reset - 30 * 60, reset + 1) && ChestDue(row, 60, reset - 30 * 60, reset - 86'400),
+        "once per reset; the time left wobbling by a second does not send it twice");
+  auto claimed      = row;
+  claimed.claimable = false;
+  Check(!ChestDue(claimed, 60, reset - 30 * 60, 0) && !ChestDue(row, 0, reset - 30 * 60, 0)
+            && !ChestDue(row, 60, reset + 1, 0),
+        "no reminder when all chests are claimed, when it is off, or after the reset");
+  const auto ends = defense_schedule::Clock(reset);
+  Check(ChestTitle() == "Tagestruhen nicht abgeholt"
+            && ChestBody(2, 200, reset, reset - 3600)
+                   == "2 Truhen sind erreicht, aber noch nicht abgeholt (200 Punkte). Neustart um " + ends
+                          + ", noch 1 Std."
+            && ChestBody(1, 50, reset, reset - 1800).starts_with("1 Truhe ist erreicht,")
+            && ChestBody(1, 50, reset, reset - 1800).ends_with(", noch 30 Min.")
+            && !ChestBody(1, 50, reset, reset - 1800).contains("..")
+            && ChestBody(-1, 200, reset, reset - 3600).starts_with("Mindestens eine Truhe ist erreicht,"),
+        "the chest notification says how many wait, or at least one");
+
+  Check(!BuffDue(reset, 10, reset - 11 * 60, 0) && BuffDue(reset, 10, reset - 10 * 60, 0)
+            && !BuffDue(reset, 10, reset - 5 * 60, reset) && BuffDue(reset + 3600, 10, reset + 3000, reset)
+            && !BuffDue(reset, 0, reset - 60, 0) && !BuffDue(reset, 10, reset, 0),
+        "a buff reminder is due once per end, again for a renewed buff");
+  {
+    std::map<std::string, std::time_t> sent;
+    const std::vector<Buff> same{{.id = 1, .end = reset, .name = "Verstärker"},
+                                 {.id = 2, .end = reset, .name = "Verstärker"},
+                                 {.id = 3, .end = reset, .name = "Verstärker"},
+                                 {.id = 4, .end = reset, .name = "Frachtraum"}};
+    const auto first = DueBuffs(same, 10, reset - 5 * 60, sent);
+    Check(first.size() == 2 && first[0].name == "Verstärker" && first[1].name == "Frachtraum"
+              && DueBuffs(same, 10, reset - 4 * 60, sent).empty(),
+          "one buff the game lists under several ids gets one reminder");
+  }
+  Check(BuffTitle(10 * 60) == "Buff läuft in 10 Min. ab"
+            && BuffBody("Abbaugeschwindigkeit +50 %", reset) == "Abbaugeschwindigkeit +50 % endet um " + ends + ".",
+        "the buff notification names the buff and its end");
+  Check(FillName("7 Tage lang +{0:P0} erhöhter isolytischer Schaden", 0.75f)
+                == "7 Tage lang +75 % erhöhter isolytischer Schaden"
+            && FillName("+{0} Frachtraum", 2.5) == "+2.5 Frachtraum" && FillName("7-Tage-Serie", 1) == "7-Tage-Serie",
+        "a buff's name gets its value as the game shows it");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.chest_reminder == 60 && defaults->ui.buff_reminder == 10
+            && effective["ngo"]["chest_reminder"].value<int64_t>() == 60
+            && effective["ngo"]["buff_reminder"].value<int64_t>() == 10,
+        "both reminders are on by default and recorded under [ngo]");
+  const auto set = Config::Parse(toml::parse("[ngo]\nchest_reminder = 0\nbuff_reminder = 30"), effective, false);
+  Check(set->ui.chest_reminder == 0 && set->ui.buff_reminder == 30, "they can be switched off and set");
+  const auto odd = Config::Parse(toml::parse("[ngo]\nchest_reminder = 45\nbuff_reminder = 7"), effective, false);
+  Check(odd->ui.chest_reminder == 60 && odd->ui.buff_reminder == 10, "other lead times fall back to the default");
+}
+
 void FleetBar()
 {
   using namespace fleet_bar;
@@ -542,6 +780,26 @@ void FleetBar()
         "a fleet line has key, name, status and time");
   const Row mining{3, "Bergbau", Status::kMining, 5825, 42};
   Check(Line(mining, false).find("Mining 42%") != std::string::npos, "mining shows how full the cargo is");
+  // The protected cargo: a marker in green, amber from 90 % of it, red from 100 %; none when the game gives none.
+  const auto protection = [](double cargo, std::optional<int32_t> percent = 40, ProtectionLimits limits = {}) {
+    return ProtectionOf(Row{3, "B", Status::kMining, 1, percent, 9, cargo, 500'000}, limits);
+  };
+  Check(protection(440'000) == Protection::kWithin && protection(450'000) == Protection::kNear
+            && protection(499'000) == Protection::kNear && protection(500'000) == Protection::kOver
+            && protection(600'000, std::nullopt) == Protection::kNone && ProtectionOf(mining, {}) == Protection::kNone,
+        "amber from 90 % of the protected cargo, red from 100 %; none without mining or protected cargo");
+  const ProtectionLimits own{0.8, 1.2};
+  Check(protection(440'000, 40, own) == Protection::kNear && protection(590'000, 40, own) == Protection::kNear
+            && protection(600'000, 40, own) == Protection::kOver,
+        "the player's own limits move amber and red");
+  Row guarded{3, "Bergbau", Status::kMining, 5825, 42, 9, 420'000, 500'000};
+  guarded.protection = ProtectionOf(guarded, {});
+  Check(Line(guarded, false, "*").find("Mining <color=#6BD38A>*</color> 42%") != std::string::npos
+            && Line(guarded, true, "*").find("<color=#6BD38A>*</color> ") != std::string::npos,
+        "a green marker while the cargo is protected");
+  const Row large{6, "Mow'ga", Status::kMining, 3350, 0, 9, 132'719, 0};
+  Check(Line(large, false).find("Mining <noparse><1%</noparse>") != std::string::npos,
+        "a little cargo in a large hold shows as <1%");
   const Row idle{6, "Frachter", Status::kIdle, std::nullopt, std::nullopt};
   Check(Line(idle, false).find("<color=#F0C26B><noparse>Frachter") != std::string::npos
             && Line(idle, false).find("<pos=77%>") == std::string::npos,
@@ -579,9 +837,29 @@ void FleetBar()
             && !Change(ship(Status::kMining, 40), ship(Status::kMining, 41)),
         "a full cargo hold is reported once");
   Check(Change(ship(Status::kMining, 100), ship(Status::kIdle)) == Event::kMiningDone, "the end of mining is reported");
+  const auto hold = [](double cargo) {
+    Row row{4, "U.S.S. Dauntless", Status::kMining, 60, 40, 77, cargo, 1000};
+    row.protection = ProtectionOf(row, {});
+    return row;
+  };
+  Check(Change(hold(800), hold(920)) == Event::kProtectedNear && !Change(hold(920), hold(950))
+            && Change(hold(950), hold(1010)) == Event::kProtectedExceeded
+            && Change(hold(800), hold(1200)) == Event::kProtectedExceeded && !Change(hold(1010), hold(1200))
+            && !Change(hold(500), hold(800)),
+        "nearing and going beyond the protected cargo are each reported once");
+  const auto off = [](double cargo) { return Row{4, "D", Status::kMining, 60, 40, 77, cargo, 1000}; };
+  Check(!Change(off(800), off(1200)),
+        "nothing is reported with the marker off");
+  Check(EventText(Event::kProtectedNear, 85) == "geschützte Fracht zu 85 % voll",
+        "the amber notification names the player's limit");
   Check(Change(ship(Status::kMining), ship(Status::kDestroyed)) == Event::kDestroyed
             && Change(ship(Status::kWarping), ship(Status::kDestroyed)) == Event::kDestroyed,
         "a destroyed ship is reported");
+  Check(!Change(ship(Status::kRepairing), ship(Status::kDestroyed))
+            && !Change(ship(Status::kDocked), ship(Status::kDestroyed))
+            && Change(ship(Status::kDestroyed), ship(Status::kDocked)) == Event::kRepaired
+            && Change(ship(Status::kIdle), ship(Status::kDestroyed)) == Event::kDestroyed,
+        "a sped-up repair is reported as finished, not as a loss");
   Check(!Change(ship(Status::kMining), ship(Status::kBattling)) && !Change(ship(Status::kIdle), ship(Status::kIdle))
             && !Change(ship(Status::kIdle), ship(Status::kUnknown))
             && !Change(ship(Status::kDocked), ship(Status::kIdle)),
@@ -596,8 +874,25 @@ void FleetBar()
   const auto chosen = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"Repair, cargo_full, bogus\""), effective,
                                     false)
                           ->ui.fleet_notifications;
-  Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed,
+  Check(chosen.repaired && chosen.cargo_full && !chosen.arrived && !chosen.mining_done && !chosen.destroyed
+            && !chosen.protected_cargo,
         "fleet notifications are chosen by name, and unknown names are left out");
+  const auto guard = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"Protected_Cargo\""), effective, false)
+                         ->ui.fleet_notifications;
+  Check(guard.protected_cargo && guard.AnyShip(), "the protected cargo notification is chosen by name");
+  Check(defaults->ui.fleet_bar_protected_cargo && defaults->ui.fleet_bar_protected_yellow == 0.9f
+            && defaults->ui.fleet_bar_protected_red == 1.0f,
+        "the protected cargo marker is on, amber from 90 % and red from 100 % by default");
+  const auto limits = Config::Parse(toml::parse("[ngo]\nfleet_bar_protected_yellow = 1.2\nfleet_bar_protected_red = 0.8"
+                                                "\nfleet_bar_protected_cargo = false"),
+                                    effective, false);
+  Check(!limits->ui.fleet_bar_protected_cargo && limits->ui.fleet_bar_protected_yellow == 1.2f
+            && limits->ui.fleet_bar_protected_red == 1.2f,
+        "the marker can be switched off, and red below amber is raised to amber");
+  Check(Config::Parse(toml::parse("[ngo]\nfleet_bar_protected_yellow = 0.2"), effective, false)
+                ->ui.fleet_bar_protected_yellow
+            == 0.9f,
+        "a limit outside 50 to 200 % keeps the default");
   const auto jobs = Config::Parse(toml::parse("[ui]\nfleet_notifications = \"research, Ship_Built\""), effective, false)
                         ->ui.fleet_notifications;
   Check(jobs.research && jobs.ship_built && !jobs.building && jobs.Any() && !jobs.AnyShip(),
@@ -951,7 +1246,8 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(Describe(*loss)
             == "NIEDERLAGE: PRAEFORTIS gegen Föderations-Polaron-Prototyp-∃ (70) in Xerionis ∃, 22.11.2026 17:54:38; "
                "Runden 1; Treffer 2 raus / 3 rein; Crits 2 raus / 1 rein; Schaden raus 358 Mrd Hülle + 455 Mrd Schild; "
-               "Schaden rein 1,3 Mrd Hülle + 0 Schild; Hülle danach 0 %; Brücke: Planetfall Kirk, Planetfall Scotty, "
+               "Schaden rein 1,3 Mrd Hülle + 0 Schild; Hülle danach 0 %; Verluste 1 – PRAEFORTIS; Brücke: Planetfall "
+               "Kirk, Planetfall Scotty, "
                "Planetfall Uhura; Unter Deck: B'Elanna Torres, Neelix; Tech: Quanten-Windschattenantrieb; Beute: "
                "keine",
         "the loss's summary line");
@@ -959,6 +1255,11 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("<pos=50%><color=#8FA3B8>Beute</color>")
             && loss_panel.contains("<pos=50%>keine"),
         "the panel shows a loss in red, without loot");
+  Check(loss->lost == std::vector<std::string>{"PRAEFORTIS"}
+            && loss_panel.contains("<color=#8FA3B8>Verluste</color><pos=22%><color=#FF6B6B><noparse>1 – PRAEFORTIS"
+                                   "</noparse></color>"),
+        "the destroyed own ship is named as lost, in red");
+  Check(summary->lost.empty() && !PanelText(*summary).contains("Verluste"), "no losses line without a loss");
   Check(DescribeDamage(*loss)
             == "Schaden nach Art, raus / rein: Isolytisch 23 Bio / 0; Infusion 358 Mrd / 0; Polaron 0 / 9,6 Mrd; "
                "Abgemildert 1,5 Bio / 0; "
@@ -969,6 +1270,9 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(Config::Parse(toml::table{}, effective, false)->ui.battle_summary, "the battle summary is on by default");
   Check(!Config::Parse(toml::parse("[ngo]\nbattle_summary = false"), effective, false)->ui.battle_summary,
         "[ngo] battle_summary turns it off");
+  Check(Config::Parse(toml::table{}, effective, false)->ui.refinery_all, "the refinery button is on by default");
+  Check(!Config::Parse(toml::parse("[ngo]\nrefinery_all = false"), effective, false)->ui.refinery_all,
+        "[ngo] refinery_all turns it off");
 
   Check(!Parse("") && !Parse("kaputt\n\nnoch kaputter\n"), "anything else is no report");
   Check(Short(950) == "950" && Short(12'400) == "12 Tsd" && Short(2'920'326) == "2,9 Mio"
@@ -1048,6 +1352,28 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                                  "<noparse>3 Spieler</noparse> gegen <noparse>Ungewöhnliches klingonisches "
                                  "Garnison</noparse> (<noparse>71</noparse>)"),
         "the armada's panel: the players together against the armada");
+  Check(armada->lost.empty() && !armada_panel.contains("Verluste"), "an armada without losses");
+
+  // The same armada with one player's ship destroyed, reported twice, and the armada's own end, which is no loss.
+  const auto destroyed = [](std::string_view name, std::string_view ship, std::string_view in_armada) {
+    std::string row = std::string("\n1\t58\tKämpfer vernichtet\t") + std::string(name) + "\tAllianz\t"
+                      + std::string(ship) + "\t" + std::string(in_armada) + "\tSpieler\tAllianz\t" + std::string(ship)
+                      + "\tNEIN";
+    for (int cell = 0; cell < 18; ++cell)
+      row += "\t--";
+    return row;
+  };
+  const auto lost_armada = Parse(std::string(kArmadaReport) + destroyed("Mitspieler A", "USS VENGEANCE", "JA")
+                                 + destroyed("Mitspieler A", "USS VENGEANCE", "JA")
+                                 + destroyed("Ungewöhnliches klingonisches Garnison",
+                                             "Ungewöhnliches klingonisches Garnison", "NEIN"));
+  Check(lost_armada && lost_armada->lost == std::vector<std::string>{"USS VENGEANCE"}
+            && lost_armada->hits_out == armada->hits_out && lost_armada->hits_in == armada->hits_in,
+        "an armada's lost ships come from the battle log, each once, without the armada's own end");
+  Check(Describe(*lost_armada).contains("; Armada-Hülle danach 0 %; Verluste 1 – USS VENGEANCE; Beute:")
+            && PanelText(*lost_armada).contains("<color=#FF6B6B><noparse>1 – USS VENGEANCE</noparse></color>"),
+        "the armada's summary names the lost ship");
+  Check(Lost({"KOS'KARII", "SNAKEHEAD"}) == "2 – KOS'KARII, SNAKEHEAD", "two lost ships are listed together");
   Check(armada_panel.contains("<color=#8FA3B8>Armada-Hülle</color><pos=22%>0 % übrig")
             && armada_panel.contains("<color=#8FA3B8>Armada-Schild</color><pos=22%>98 % übrig")
             && armada_panel.contains("<pos=87%><color=#8FA3B8>von euch</color>")
@@ -1185,6 +1511,36 @@ void SyncTokenSettings()
   Check(PlausibleToken("made-up-token-1234") && !PlausibleToken("short") && !PlausibleToken("two words here")
             && !PlausibleToken("quote\"inside-token") && !PlausibleToken(std::string(300, 'a')),
         "only pasted text that can be a token is saved");
+
+  // Why a token could not be placed, for the log and the panel; never with the token.
+  const std::string section = "sync.targets.nextspocksclub";
+  const auto        place   = [&](std::string_view before) {
+    return SetValue(before, section, "token", Quoted("made-up-token-1234"));
+  };
+  const auto clean = [](const TokenProblem& problem) {
+    return problem.log.find("made-up") == std::string::npos && problem.status.find("made-up") == std::string::npos;
+  };
+  const std::string broken     = "[ngo]\nfleet_bar = tru\n";
+  const auto        broken_why = DiagnoseToken(broken, place(broken), section);
+  Check(broken_why.log.starts_with("the settings file does not parse at line 2,")
+            && broken_why.status.starts_with("Einstellungsdatei hat einen Fehler in Zeile 2 ") && clean(broken_why),
+        "a file that does not parse before the edit names its line");
+  const std::string inline_targets = "[sync]\ntargets = { other = { url = \"https://example.com/\" } }\n";
+  const auto        inline_why     = DiagnoseToken(inline_targets, place(inline_targets), section);
+  Check(inline_why.log.starts_with("the edit would break the file at line ")
+            && inline_why.status.starts_with("[sync] ist anders aufgebaut") && clean(inline_why),
+        "inline targets the panel cannot add a section to are named");
+  const auto elsewhere = DiagnoseToken("[ngo]\n", "[ngo]\n", section);
+  Check(elsewhere.log == "the token did not land in [sync.targets.nextspocksclub]" && clean(elsewhere),
+        "a token that ends up elsewhere is named");
+
+  Check(SyncLayout(inline_targets) == "[sync] 1, [sync.targets] 0, target sections: none; targets as keys: yes",
+        "the layout shows inline targets");
+  const auto layout = SyncLayout("[sync.targets.nextspocksclub]\ntoken = \"made-up-token-1234\"\n"
+                                 "[sync.targets.spocksclub-next] # own\ntoken = \"\"\n[ngo]\nfleet_bar = true\n");
+  Check(layout == "[sync] 0, [sync.targets] 0, target sections: nextspocksclub, spocksclub-next; targets as keys: no",
+        "the layout names the target sections");
+  Check(layout.find("made-up") == std::string::npos, "the layout holds no token");
 }
 
 // The settings file a new NGO player starts from: read without warnings, with the alliance's defaults.
@@ -1206,9 +1562,13 @@ void NgoSettingsTemplate()
   for (const auto& message : rejected)
     std::cerr << "rejected: " << message << '\n';
   Check(rejected.empty(), "the NGO settings parse without warnings");
-  Check(config->graphics.loader_defenses.size() == 5 && config->graphics.loader_tips_replace
-            && !config->graphics.loader_tips.empty() && config->ui.fleet_bar && config->ui.announcements,
-        "the NGO settings carry the defenses, tips and defaults");
+  Check(config->graphics.loader_defenses.empty() && config->ui.defenses_from_game
+            && config->graphics.loader_tips_replace && !config->graphics.loader_tips.empty() && config->ui.fleet_bar && config->ui.announcements,
+        "the NGO settings read the defenses from the game and carry the tips and defaults");
+  Check(file["shortcuts"]["toggle_settings"].value<std::string>() == "ALT-E"
+            && file["shortcuts"]["toggle_fleet_bar"].value<std::string>() == "ALT-T"
+            && file["sync"]["fleets"].value<bool>() == false && !file["ui"]["disable_first_popup"],
+        "the NGO settings name the NGO shortcuts, keep fleet sync off and leave out the unread popup setting");
   const auto target = ngo_settings::FindSpocksTarget(file);
   Check(target.name == "nextspocksclub" && target.has_url && !target.has_token,
         "the NGO settings hold an empty next.spocks.club target for the panel");
@@ -1481,6 +1841,8 @@ bool Pressed(unity::KeyCode key)
 { return held[std::to_underlying(key)]; }
 bool Down(unity::KeyCode key)
 { return Pressed(key); }
+bool AnyPressed()
+{ return std::ranges::contains(held, true); }
 bool IsModified()
 {
   return std::ranges::any_of(std::array{unity::KeyCode::LeftControl, unity::KeyCode::RightControl,
@@ -1543,6 +1905,801 @@ void MouseNavigationGestures()
           "cancelled gesture does not become a command");
   }
 }
+// [ngo] battle_stats: the kind of a battle, its game day and week, and the daily totals in their own file.
+void BattleStats()
+{
+  using namespace battle_stats;
+  Check(KindOf(2, false, false, false, false) == Kind::kHostile, "a hostile is a hostile");
+  Check(KindOf(0, false, false, false, true) == Kind::kPlayer, "a fleet battle against a player");
+  Check(KindOf(8, false, false, true, false) == Kind::kArmada, "an armada");
+  Check(KindOf(1, false, false, false, true) == Kind::kRaid, "a battle type Base is a raid");
+  Check(KindOf(0, false, true, false, true) == Kind::kRaid, "an enemy station is a raid");
+  Check(KindOf(1, true, false, false, true) == Kind::kStation, "the own station comes first");
+
+  const int64_t dec2 = DaysFromCivil(2026, 12, 2);
+  Check(DayKey(dec2) == "2026-12-02" && DayFromKey("2026-12-02") == dec2, "a day and its key");
+  Check(!DayFromKey("2026-13-02") && !DayFromKey("02.12.2026"), "a broken key is no day");
+  Check(GameDay(dec2 * 86400 + 4 * 3600 + 59 * 60, 5) == dec2 - 1, "04:59 still counts to the day before");
+  Check(GameDay(dec2 * 86400 + 5 * 3600, 5) == dec2, "05:00 starts the day");
+  Check(WeekStart(dec2) == DaysFromCivil(2026, 11, 30), "the week of Wednesday 02.12. starts on Monday 30.11.");
+  Check(WeekStart(DaysFromCivil(2026, 11, 30)) == DaysFromCivil(2026, 11, 30), "a Monday starts its own week");
+  Check(WeekStart(DaysFromCivil(2026, 12, 6)) == DaysFromCivil(2026, 11, 30), "Sunday is still the same week");
+  Check(Number(0) == "0" && Number(999) == "999" && Number(1240) == "1.240" && Number(1234567) == "1.234.567",
+        "German thousands");
+
+  Store store;
+  Check(store.Add({.id = 1, .kind = Kind::kHostile, .won = true}, dec2), "a new battle counts");
+  Check(!store.Add({.id = 1, .kind = Kind::kHostile, .won = true}, dec2), "the same battle counts once");
+  store.Add({.id = 2, .kind = Kind::kPlayer, .won = false, .lost = {"U.S.S. Dauntless"}}, dec2);
+  store.Add({.id = 3, .kind = Kind::kRaid, .won = true}, dec2);
+  store.Add({.id = 4, .kind = Kind::kHostile, .won = true}, dec2 - 1);
+  store.Add({.id = 5, .kind = Kind::kArmada, .won = true, .lost = {""}}, dec2 - 20);
+  const auto today = store.Sum(dec2, dec2);
+  Check(today.Fights().battles == 2 && today.Fights().wins == 1 && today.Fights().losses == 1,
+        "the totals on top leave the stations out");
+  Check(today[Kind::kRaid].battles == 1 && today.lost.at("U.S.S. Dauntless") == 1, "raids and own losses");
+  Check(store.Sum(dec2 - 1, dec2).Fights().battles == 3, "a week sums its days");
+  store.Prune(dec2);
+  Check(!store.Days().contains(dec2 - 20) && store.Days().contains(dec2 - 1), "old days go, recent ones stay");
+  Check(store.Seen(5), "a pruned day's battles are still known");
+
+  std::ostringstream text;
+  text << store.ToToml();
+  const auto read  = Store::FromToml(toml::parse(text.str()));
+  const auto again = read.Sum(dec2, dec2);
+  Check(read.Seen(1) && read.Seen(5) && !read.Seen(6), "the file keeps the counted battles");
+  Check(again.Fights().battles == 2 && again.lost.at("U.S.S. Dauntless") == 1 && again[Kind::kRaid].wins == 1,
+        "the file keeps the totals and the ship names");
+  Check(Summary(today).starts_with("2 Kämpfe (1 Siege, 1 Niederlagen); Feinde 1 (0 verloren)"), "the log line");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.battle_stats_reset_hour == 5, "the statistics' day from 05:00 by default");
+  const auto set =
+      Config::Parse(toml::parse("[ngo]\nbattle_stats = false\nbattle_stats_reset_hour = 7"), effective, false);
+  Check(set->ui.battle_stats_reset_hour == 7, "[ngo] battle_stats_reset_hour; the old battle_stats key is ignored");
+}
+
+// [ngo] session_stats: enemy groups, the resource ledger, German resource names, event tags and the texts.
+void SessionStats()
+{
+  using namespace session_stats;
+  using battle_stats::Kind;
+  Check(GroupOf(Kind::kHostile, "Hull_L70_Survey_Mirror_Universe_Romulan_Empire_Uncommon") == Group::kMirror,
+        "a mirror universe hostile");
+  Check(GroupOf(Kind::kHostile, "Hull_L68_Destroyer_Klg_Polaron_S1E1_G6") == Group::kPolaron, "a polaron prototype");
+  Check(GroupOf(Kind::kHostile, "Hull_L60_Battleship_AGG_Boss") == Group::kFaction, "a faction hostile");
+  Check(GroupOf(Kind::kHostile, "Hull_L50_Explorer_WOK_D3") == Group::kAugment, "an augment");
+  Check(GroupOf(Kind::kHostile, "Hull_L30_Destroyer_Klingon_LIVE") == Group::kHostile, "any other hostile");
+  Check(GroupOf(Kind::kPlayer, "Hull_L68_Destroyer_Klg_Polaron_S1E1_G6") == Group::kPlayer, "a player by kind");
+  Check(GroupOf(Kind::kRaid, "") == Group::kRaid, "raids on their own");
+  Check(GroupOf(Kind::kArmada, "Polaron") == Group::kOther && GroupOf(Kind::kStation, "") == Group::kOther,
+        "armadas and the own station together");
+
+  Battles battles(1000);
+  Check(battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "a battle at the start counts");
+  Check(!battles.Add(1, 1000, Group::kMirror, Kind::kHostile, true, true), "the same battle counts once");
+  Check(!battles.Add(2, 999, Group::kMirror, Kind::kHostile, true, true), "a battle before the session does not");
+  battles.Add(3, 1310, Group::kPolaron, Kind::kHostile, false, false);
+  battles.Add(4, 1320, Group::kRaid, Kind::kRaid, true, true);
+  Check(battles.Total().battles == 3 && battles.Total().losses == 1 && battles.Rewarded() == 2, "the totals");
+  Check(battles[Group::kPolaron].losses == 1 && battles[Kind::kRaid].wins == 1, "by group and by kind");
+  Check(battles.Buckets().at(0) == 1 && battles.Buckets().at(1) == 2, "per 5 minutes since the start");
+  Check(BucketsPerBar(12, 24) == 1 && BucketsPerBar(30, 24) == 2 && BucketsPerBar(100, 24) == 6,
+        "the timeline sums buckets to fit");
+
+  Ledger ledger;
+  ledger.Update({{1, 100}, {2, 50}});
+  ledger.Update({{1, 130}, {2, 40}, {3, 5}});
+  ledger.Update({{1, 120}, {2, 45}, {3, 5}});
+  Check(ledger.Start(1) == 100 && ledger.Now(1) == 120 && ledger.Gained(1) == 30 && ledger.Spent(1) == 10,
+        "gained and spent apart");
+  Check(ledger.Net(2) == -5 && ledger.Gained(2) == 5 && ledger.Spent(2) == 10, "the net change");
+  Check(ledger.Start(3) == 0 && ledger.Gained(3) == 5, "a resource first seen later starts at 0");
+  Check(ledger.Moved().size() == 3 && ledger.Lists() == 3, "what moved");
+  Check(ledger.Update({{1, 150}, {2, 40}, {3, 9}}) == std::vector<std::pair<int64_t, int64_t>>{{1, 30}, {3, 4}},
+        "a list returns what came in since the one before");
+  Check(Ledger().Update({{1, 100}}).empty(), "the first list brings nothing in");
+
+  // What came in, put to its source: chests, the war room's chest, the refinery, an event's reward, a fleet's cargo,
+  // the battle just before, the rest.
+  const NameOf name = [](int64_t id) -> std::string {
+    switch (id) {
+    case 10:
+      return "Resource_Warchest_Keys";
+    case 11:
+      return "Resource_G7_Ore_Raw";
+    case 12:
+      return "Resource_G7_Ore_R1";
+    case 13:
+      return "Resource_Parsteel_T2_Raw";
+    case 14:
+      return "Resource_Parsteel_T2";
+    case 1:
+      return "Resource_Parsteel";
+    case 15:
+      return "Resource_Tritanium";
+    case 16:
+      return "Resource_Dilithium_T2";
+    case 17:
+      return "Resource_TC_Resource_Raw_R1";
+    case 18:
+      return "Resource_Daily_Meta1";
+    default:
+      return "Resource_Hazard_Particle";
+    }
+  };
+  Check(OpensWarchest({{10, 5}}, name) && !OpensWarchest({{1, 5}}, name), "the war room's chest by its keys");
+  Check(Refines({{14, 3}}, {{13, 50}}, name) && Refines({{12, 40}}, {{11, 1000}}, name)
+            && !Refines({{12, 40}}, {{13, 50}}, name) && !Refines({{1, 40}}, {}, name)
+            && Refines({{14, 70}, {6, 5}}, {{17, 250}}, name) && !Refines({}, {{17, 250}}, name),
+        "the refinery: a raw resource out, a refined one of it in");
+  Attribution attribution;
+  attribution.AddBattle(100, 1000, Kind::kRaid, 7);
+  attribution.AddBattle(101, 1200, Kind::kHostile, 8);
+  attribution.AddBattle(102, 1230, Kind::kPlayer, 9);
+  attribution.AddGains(1012, false, {}, "234", {{1, 500}});
+  Check(attribution.Settle(1056, name).empty() && attribution.Pending() == 1, "a list without a sign waits 45 s");
+  attribution.AddGains(1015, true, {8}, "234 237", {{2, 6}});
+  attribution.AddGains(1016, false, {}, "47 234", {{1, 900}}, {{10, 5}});
+  attribution.AddGains(1017, false, {}, "234", {{12, 40}, {14, 3}}, {{11, 1000}, {13, 50}});
+  const auto early = attribution.Settle(1020, name);
+  Check(early.size() == 3 && early[0].source == Source::kChest && early[1].source == Source::kEvent
+            && early[1].rule == "Kriegsraum" && early[2].source == Source::kRefinery,
+        "chests, the war room's chest and the refinery at once");
+  Check(attribution.Settle(1057, name).size() == 1 && attribution.Gained()[0].at(1) == 500,
+        "after the wait to the battle just before: a raid");
+  attribution.AddClaim(1305, 55);
+  attribution.AddGains(1302, false, {}, "234 249", {{6, 21}});
+  attribution.AddGains(1303, false, {}, "234 249", {{6, 5}});
+  const auto rewarded = attribution.Settle(1306, name);
+  Check(rewarded.size() == 1 && rewarded[0].source == Source::kEvent && rewarded[0].event == 55,
+        "an event's reward at once, to one list");
+  attribution.AddGains(1235, false, {8}, "234 249 250", {{3, 70}});
+  attribution.AddGains(1220, false, {}, "234", {{3, 9}});
+  attribution.AddGains(1225, false, {5}, "234 249 250", {{4, 2}});
+  attribution.AddGains(1300, false, {9}, "234 249 250", {{5, 1}});
+  attribution.AddGains(1400, false, {}, "234", {{1, 1}});
+  const auto settled = attribution.Settle(1500, name);
+  Check(settled.size() == 6 && settled[0].source != Source::kEvent, "a reward goes to one list only");
+  Check(settled[1].source == Source::kPve && settled[1].rule == "Flotte" && settled[1].battle == 101
+            && settled[1].fleet == 8,
+        "a fleet's cargo to that fleet's last battle, not to the later battle of another fleet");
+  Check(settled[2].source == Source::kPve && settled[2].battle == 101 && settled[2].rule == "Zeit",
+        "without cargo to the battle that started last before, not to one that starts after");
+  Check(settled[3].source == Source::kPve && settled[3].rule == "Zeit" && settled[3].battle == 101,
+        "the cargo of a fleet without battle to the battle just before");
+  Check(settled[4].source == Source::kPvp && settled[4].rule == "Flotte", "the cargo of the player's fleet");
+  Check(settled[5].source == Source::kOther && settled[5].rule == "Rest", "else Sonstiges");
+  Check(attribution.Gained()[static_cast<size_t>(Source::kRaid)].at(1) == 500
+            && attribution.Gained()[static_cast<size_t>(Source::kPve)].at(3) == 79
+            && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(6) == 21
+            && attribution.Gained()[static_cast<size_t>(Source::kEvent)].at(1) == 900
+            && attribution.Settle(9999, name).empty() && attribution.Pending() == 0,
+        "the amounts by source; each list once");
+  // Raid loot while another fleet fights: the answer leaves the raider out, the other fleet's battle is later.
+  Check(RaidCargo({{1, 5}, {14, 2}, {15, 3}, {16, 1}}, name) && !RaidCargo({{1, 5}, {2, 1}}, name)
+            && !RaidCargo({}, name) && !RaidCargo({{13, 1}}, name),
+        "raid cargo: only parsteel, tritanium and dilithium, Sigma ones too");
+  Attribution raids;
+  raids.AddBattle(200, 5000, Kind::kRaid, 21);
+  raids.AddBattle(201, 5030, Kind::kHostile, 22);
+  raids.AddBattle(202, 5150, Kind::kHostile, 22);
+  raids.AddGains(5040, false, {22, 23}, "234 249 250", {{1, 900}, {15, 80}});
+  raids.AddGains(5041, false, {22}, "234 249 250", {{14, 4}, {16, 2}});
+  raids.AddGains(5042, false, {22}, "234 249 250", {{1, 5}}, {{2, 1}});
+  raids.AddGains(5043, false, {22}, "234 249 250", {{1, 5}, {6, 1}});
+  raids.AddGains(5044, false, {}, "234", {{1, 7}});
+  raids.AddGains(5160, false, {21}, "234 249 250", {{6, 3}});
+  raids.AddGains(5200, false, {}, "234", {{1, 7}});
+  raids.AddGains(6900, false, {23}, "234 249 250", {{1, 8}});
+  const auto raided = raids.Settle(7000, name);
+  Check(raided.size() == 8 && raided[0].source == Source::kRaid && raided[0].rule == "Raid" && raided[0].battle == 200
+            && raided[1].source == Source::kRaid && raided[1].rule == "Raid",
+        "raid cargo to the raid, not to another fleet's later battle");
+  Check(raided[2].source == Source::kPve && raided[2].rule == "Flotte" && raided[3].source == Source::kPve
+            && raided[3].rule == "Flotte",
+        "not when something went out or other resources came in");
+  Check(raided[4].source == Source::kRaid && raided[4].rule == "Raid" && raided[4].battle == 200,
+        "without cargo to a raid up to 90 s before");
+  Check(raided[5].source == Source::kPve && raided[5].rule == "Zeit" && raided[5].battle == 202,
+        "other loot never to a raid, not even the raider's own");
+  Check(raided[6].source == Source::kPve && raided[6].rule == "Zeit", "without cargo not to a raid 200 s before");
+  Check(raided[7].source == Source::kOther && raided[7].rule == "Rest", "not after 30 minutes");
+
+  // Daily goals by their daily points; a chest of their chest row by its reward counter.
+  Check(DailyPoints({{6, 85}, {18, 10}}, name) && !DailyPoints({{6, 85}}, name) && !DailyPoints({}, name),
+        "a daily goal by its daily points");
+  Attribution daily;
+  daily.AddBattle(300, 8000, Kind::kHostile, 31);
+  daily.AddClaim(8011, 3, true);
+  daily.AddGains(8005, false, {}, "56 213 249 234 42", {{6, 40}, {18, 10}});
+  daily.AddGains(8006, false, {31}, "56 213 249 250 234 42", {{6, 40}, {18, 10}});
+  daily.AddGains(8012, false, {}, "56 213 249 234 42", {{6, 70}});
+  daily.AddGains(8013, false, {}, "56 213 249 234 42", {{6, 20}});
+  const auto claimed = daily.Settle(8014, name);
+  Check(claimed.size() == 2 && claimed[0].source == Source::kEvent && claimed[0].rule == "Tagesziel"
+            && claimed[1].source == Source::kEvent && claimed[1].rule == "Tagesziel-Kiste" && claimed[1].event == 3
+            && daily.Pending() == 2,
+        "daily points to the events at once, not with a fleet's cargo; a chest of the row to one list");
+
+  // The refinery by its purchase: what comes in shortly after, without a fleet's cargo, whatever went out.
+  Attribution refined;
+  refined.AddBattle(400, 9000, Kind::kHostile, 41);
+  refined.AddRefining(9010);
+  refined.AddGains(9012, false, {}, "47 56 213 249 234 42", {{6, 400}});
+  refined.AddGains(9024, false, {}, "47 56 213 249 234 42", {{2, 1200}}, {{3, 1890}});
+  refined.AddGains(9013, false, {41}, "56 213 249 250 251 234 42", {{3, 9}});
+  refined.AddGains(9030, false, {}, "56 213 249 234 42", {{6, 1}});
+  const auto refinery = refined.Settle(9031, name);
+  Check(refinery.size() == 2 && refinery[0].source == Source::kRefinery && refinery[1].source == Source::kRefinery
+            && refined.Pending() == 2,
+        "up to 15 s after a refinery purchase to the refinery, but not a fleet's cargo or later");
+
+  RewardCounters counters;
+  Check(!counters.See(55, 2) && !counters.See(55, 2) && counters.See(55, 3) == 1 && counters.See(55, 6) == 3
+            && !counters.See(55, -1) && !counters.See(56, 0),
+        "a reward counter going up by n is n rewards paid; the first look only learns it, a new day pays none");
+  Check(SourceOf(Kind::kStation) == Source::kPvp && SourceOf(Kind::kArmada) == Source::kPve, "sources by kind");
+
+  Check(LabelOf("Resource_FactionPoint_Romulan", "").reputation, "the reputation is no loot");
+  Check(LabelOf("Resource_Parts_Battleship_G6_Raw", "", "*").text == "Kampfschiff-Teile *6 (roh)", "parts");
+  Check(LabelOf("Resource_Parts_Survey_G6_R2", "").text == "Miner-Teile ★6 (ungewöhnlich)", "refined parts");
+  Check(LabelOf("Resource_G7_Hydrocarbon_Raw", "").text == "Kohlenwasserstoff ★7 (roh)", "a material");
+  Check(LabelOf("Resource_Tritanium_T2_Raw", "").text == "Sigma-Tritanium (roh)", "raw sigma tritanium");
+  Check(LabelOf("Resource_Parsteel", "").text == "Parstahl"
+            && LabelOf("Resource_Parsteel_T2", "").text == "Sigma-Parstahl",
+        "parsteel and sigma parsteel apart");
+  Check(LabelOf("Resource_Tritanium_T2Token_10k", "Resource_Tritanium_T2Token_10k").text == "Tritanium T2Token 10k",
+        "a tritanium token is no tritanium");
+  Check(LabelOf("Resource_ResonanceCharge", "ResonanceCharge").text == "Resonanzladung", "a named resource");
+  Check(LabelOf("Resource_M59_TCBP_Points", "Territory Capture Pass Points").text == "Gebietseroberungs-Passpunkte",
+        "a resource named by its English name");
+  Check(LabelOf("Resource_ROM_Polaron_Loot_G6_Raw", "ROM Crystals G6").key == "polaron_loot", "polaron loot");
+  Check(LabelOf("Resource_Token_CrescendoWarpUnc", "Crescendo Uncommon Warp Token").text
+            == "Crescendo Uncommon Warp Token",
+        "the spec's plain name when there is no German one");
+  Check(LabelOf("Resource_Gacha2", "Resource_GachaPrem").text == "Gacha2", "the id when the name is only an id");
+
+  const auto rows = LootRows({
+      {LabelOf("Resource_Agg_Loot_Raw_R1", ""), 100, 0},
+      {LabelOf("Resource_Agg_Loot_Raw_R2", ""), 50, 0},
+      {LabelOf("Resource_Tritanium_T2_Raw", ""), 1000, 0},
+      {LabelOf("Resource_FactionPoint_Klingon", ""), 5000, 10},
+      {LabelOf("Resource_MU_Travel_Voucher", ""), 0, 300},
+  });
+  Check(rows.size() == 3 && rows[0].text == "Sigma-Tritanium (roh)" && rows[1].text == "Gruppierungsbeute (2 Sorten)"
+            && rows[1].gained == 150 && rows[2].spent == 300,
+        "the loot rows sum by label, leave the reputation out and put what only went out last");
+
+  Check(Short(9999) == "9.999" && Short(23456) == "23 Tsd." && Short(1250000) == "1,25 Mio"
+            && Short(13111543) == "13,1 Mio" && Short(309000000) == "309 Mio" && Short(40100000000) == "40,1 Mrd",
+        "short German numbers");
+  Check(Signed(13111543) == "+13,1 Mio" && Signed(-300) == "-300" && Signed(0) == "0", "signed numbers");
+  Check(TimeLeft(45 * 60) == "45 min" && TimeLeft(5 * 3600 + 7 * 60) == "5 h 07"
+            && TimeLeft(2 * 86400 + 5 * 3600 + 59) == "2 T 5 h" && TimeLeft(0) == "vorbei",
+        "the time left");
+  Check(Duration(29 * 60 + 5) == "0:29 h" && Clock(86400 * 3 + 12 * 3600 + 25 * 60) == "12:25", "duration, clock");
+
+  Event solo{.id = 1, .scope = Scope::kSolo, .ranked = true, .rank = 5, .score = 100, .remaining = 600};
+  Event ally{.id = 2, .scope = Scope::kAlliance, .ranked = false, .remaining = 60};
+  Event cross{.id = 3, .scope = Scope::kAlliance, .cross = true, .ranked = true, .rank = 1, .remaining = 30};
+  Event server{.id = 4, .scope = Scope::kServer, .remaining = 10};
+  Check(Tag(solo) == "SOLO · EBL" && Code(ally) == "AMS" && Code(cross) == "XABL" && Code(server) == "GMS",
+        "the event tags");
+  Check(TitleFromAsset("m96_polaron_war_strongholds_sms_visual_asset_filename") == "Polaron War Strongholds"
+            && TitleFromAsset("postbug_borg_visual_asset_filename") == "Borg"
+            && TitleFromAsset("m89_borgsphere_sms_yellow_visual_asset_filename") == "Borgsphere",
+        "a title from the art name");
+  EventLog log;
+  log.See(solo);
+  auto later  = solo;
+  later.rank  = 3;
+  later.score = 250;
+  log.See(later);
+  Check(log.RankChange(later) == 2 && log.ScoreChange(later) == 150, "the change since first seen");
+  const auto running = Running({server, ally, solo, Event{.id = 5, .remaining = 0}, cross});
+  Check(running.size() == 4 && running[0].id == 1 && running[1].id == 3 && running[2].id == 2 && running[3].id == 4,
+        "running events: solo, alliance, server, the one ending soonest first");
+  const auto best = BestRank(running);
+  Check(best.rank == 1 && best.count == 1, "the best place");
+
+  // The day book: game days from 05:00, sessions by their start (Unix seconds), times in local seconds.
+  const int64_t dec5 = battle_stats::DaysFromCivil(2026, 12, 5);
+  Check(Weekday(dec5) == "Sa" && Weekday(dec5 + 2) == "Mo" && DayLabel(dec5) == "Sa 05.12.", "weekday and label");
+  const int64_t session = 1'800'000'000;
+  const int64_t noon    = dec5 * 86400 + 12 * 3600;
+  Book          book;
+  Check(book.AddBattle(10, noon, 5, Group::kMirror, Kind::kHostile, true, true, {}, session), "a battle in the book");
+  Check(!book.AddBattle(10, noon, 5, Group::kMirror, Kind::kHostile, true, true, {}, session), "once by its id");
+  book.AddBattle(11, noon + 60, 5, Group::kPlayer, Kind::kPlayer, false, false, {"U.S.S. Dauntless"}, session);
+  book.AddBattle(12, dec5 * 86400 + 3 * 3600, 5, Group::kBorg, Kind::kHostile, true, false, {}, 0);
+  const auto day = book.Of(dec5);
+  Check(day.counts.total.battles == 2 && day.counts[Group::kMirror].battles == 1 && day.counts.rewarded == 1
+            && day.Lost() == 1 && day.hours[7] == 2,
+        "the day's battles by group, the ships lost and the hour since 05:00");
+  Check(day.sessions.at(session).battles == 2 && day.sessions.at(session).losses == 1, "the session's battles");
+  Check(book.Of(dec5 - 1).counts[Group::kBorg].battles == 1 && book.Of(dec5 - 1).hours[22] == 1
+            && book.Of(dec5 - 1).sessions.empty(),
+        "03:00 counts to the day before, a battle between sessions to no session");
+  book.Played(session, dec5 * 86400 + 4 * 3600, dec5 * 86400 + 6 * 3600, 5);
+  Check(book.Of(dec5 - 1).seconds == 3600 && book.Of(dec5).seconds == 3600
+            && book.Of(dec5).sessions.at(session).start == dec5 * 86400 + 5 * 3600
+            && book.Of(dec5).sessions.at(session).end == noon + 60,
+        "the time played split at 05:00");
+  SourceAmounts by_source;
+  by_source[static_cast<size_t>(Source::kRaid)][1] = 80;
+  book.Moved(session, noon, 5, {{1, 100}, {kFactions[0].reputation, 500}}, {{kFactions[1].reputation, 200}}, 3, 300,
+             by_source);
+  Check(book.Of(dec5).Reputation() == 300 && book.Of(dec5).chests == 3 && book.Of(dec5).reputation[7] == 300
+            && book.Of(dec5).sessions.at(session).chests == 3 && book.Of(dec5).Detailed(),
+        "resources, chests and reputation");
+  Check(book.Of(dec5).sources[static_cast<size_t>(Source::kRaid)].at(1) == 80 && book.Of(dec5).sources[1].empty(),
+        "what came in by source");
+  const auto sum = book.Sum(dec5 - 1, dec5);
+  Check(sum.counts.total.battles == 3 && sum.seconds == 7200 && sum.sessions.size() == 1, "days summed");
+  Check(sum.counts.Ungrouped() == 0, "the book's own days know their groups");
+
+  battle_stats::Store old;
+  old.Add({.id = 20, .kind = Kind::kHostile, .won = true}, dec5 - 3);
+  old.Add({.id = 21, .kind = Kind::kRaid, .won = false, .lost = {"Kirk"}}, dec5 - 3);
+  old.Add({.id = 22, .kind = Kind::kHostile, .won = true}, dec5);
+  std::ostringstream old_text;
+  old_text << old.ToToml();
+  book.Import(toml::parse(old_text.str()));
+  const auto taken = book.Of(dec5 - 3);
+  Check(taken.counts.total.battles == 2 && taken.counts.Ungrouped() == 2 && taken.lost.at("Kirk") == 1
+            && !taken.Detailed(),
+        "the battle statistics' days taken over, by kind only");
+  Check(book.Of(dec5).counts.total.battles == 2 && book.Seen(22), "a day the book has stays, the ids come along");
+
+  std::ostringstream book_text;
+  book_text << book.ToToml();
+  auto back = Book::FromToml(toml::parse(book_text.str()));
+  Check(back.Seen(10) && back.Of(dec5).sessions.at(session).battles == 2 && back.Of(dec5).Reputation() == 300
+            && back.Of(dec5).hours[7] == 2 && back.Of(dec5).lost.at("U.S.S. Dauntless") == 1
+            && back.Of(dec5).counts[Group::kPlayer].losses == 1 && back.Of(dec5 - 3).counts.Ungrouped() == 2
+            && back.Of(dec5 - 1).seconds == 3600
+            && back.Of(dec5).sources[static_cast<size_t>(Source::kRaid)].at(1) == 80
+            && back.Of(dec5 - 1).sources[0].empty(),
+        "the day book's file keeps everything");
+  back.Prune(dec5 + 12);
+  Check(!back.Days().contains(dec5 - 3) && back.Days().contains(dec5 - 1), "the book keeps 14 days");
+
+  // The kept event pictures: the game's file names only, until the event ends, at most 14 days.
+  const std::string a_png = "83351cfb4090cbd3401da391769282d423963da4.png";
+  const std::string b_png = "3f85202a116bd43601cd63888ccad344f797bbdc.png";
+  Check(PictureIndex::ValidName(a_png) && !PictureIndex::ValidName("../community_patch_settings.toml")
+            && !PictureIndex::ValidName("83351CFB4090CBD3401DA391769282D423963DA4.png")
+            && !PictureIndex::ValidName("83351cfb4090cbd3401da391769282d423963da4.jpg"),
+        "only the game's picture names");
+  PictureIndex pictures;
+  const int64_t now = 1'800'000'000;
+  Check(pictures.Set(1, a_png, now + 3600, now) && !pictures.Set(1, a_png, now + 3600, now), "set once");
+  Check(!pictures.Set(2, "evil/../x.png", now + 60, now), "a bad name is refused");
+  pictures.Set(2, a_png, now + 60, now);
+  pictures.Set(3, b_png, now + 100 * 86400, now);
+  Check(pictures.Of(3)->until == now + PictureIndex::kMaxSeconds && pictures.Pictures().size() == 2,
+        "at most 14 days, shared files counted once");
+  std::ostringstream pictures_text;
+  pictures_text << pictures.ToToml();
+  auto read_pictures = PictureIndex::FromToml(toml::parse(pictures_text.str()));
+  Check(read_pictures.Entries().size() == 3 && read_pictures.Of(1)->picture == a_png
+            && read_pictures.Of(2)->until == now + 60,
+        "the list's file keeps the events");
+  Check(read_pictures.Expire(now + 61) && !read_pictures.Of(2) && read_pictures.Of(1)
+            && !read_pictures.Expire(now + 61),
+        "ended events go");
+  const auto tampered = PictureIndex::FromToml(
+      toml::parse("[events]\n\"5\" = { picture = \"../../x.png\", until = 1 }\nx = { picture = \"" + a_png + "\" }"));
+  Check(tampered.Entries().empty(), "a changed list cannot point elsewhere");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.session_stats, "on by default");
+  Check(!Config::Parse(toml::parse("[ngo]\nsession_stats = false"), effective, false)->ui.session_stats,
+        "[ngo] session_stats");
+}
+
+void OfficerTabs()
+{
+  using namespace officer_tabs;
+  auto state = Defaults();
+  Check(state.tabs.size() == 4 && state.tabs[0].name == "PvE" && state.tabs[3].name == "Spezialcrews"
+            && state.Selected() == kAll,
+        "four tabs to start with, Alle selected");
+  const std::vector<int64_t> slots{101, 102, 103, kNoSlot};
+  Assign(state, 101, 1);
+  Assign(state, 103, 1);
+  Assign(state, 102, 2);
+  Check(Shown(state, slots, kAll) == std::vector<size_t>{0, 1, 2, 3}
+            && Shown(state, slots, 1) == std::vector<size_t>{0, 2} && Shown(state, slots, 3).empty(),
+        "a tab shows its presets in the game's order, Alle every row");
+  Check(Count(state, slots, kAll) == 3 && Count(state, slots, 1) == 2 && Count(state, slots, kNone) == 0,
+        "the counts leave out the row to unlock more");
+  Assign(state, 102, kNone);
+  Check(Shown(state, slots, kNone) == std::vector<size_t>{1} && Count(state, slots, 2) == 0,
+        "taken out of its tab, a preset is in Ohne Reiter");
+  state.selected = 1;
+  DeleteTab(state, 1);
+  Check(state.tabs.size() == 3 && state.Selected() == kAll && Count(state, slots, kNone) == 3,
+        "deleting a tab takes its presets out of every tab and selects Alle");
+  state.selected = kNone;
+  Check(state.Selected() == kAll, "Ohne Reiter, selected in an older file, opens Alle");
+  const auto added = AddTab(state, "  Gebiet  ");
+  MoveTab(state, added, -1);
+  Check(added == 5 && state.tabs[2].name == "Gebiet" && state.tabs[3].name == "Spezialcrews",
+        "a new tab gets a new id and moves left");
+  MoveTab(state, state.tabs[0].id, -1);
+  Check(state.tabs[0].name == "PvP", "the first tab does not move further left");
+  RenameTab(state, added, "");
+  Check(state.Find(added)->name == "Reiter"
+            && CleanName("Dauntless Gruppier Spezial lang") == "Dauntless Gruppier Spezi"
+            && CleanName("Überhitzter Strahlenverstärker").size() <= kNameLength,
+        "names are trimmed, cut and never empty");
+  Assign(state, 103, added);
+  state.selected = added;
+  std::ostringstream text;
+  text << ToToml(state);
+  const auto back = FromToml(toml::parse(text.str()));
+  Check(back.tabs.size() == state.tabs.size() && back.tabs[2].name == "Reiter" && back.TabOf(103) == added
+            && back.Selected() == added && back.next_id == state.next_id,
+        "the file keeps the tabs, their order, the presets in them and the selected tab");
+  const auto odd = FromToml(toml::parse("selected = 9\n[[tabs]]\nid = 2\nname = \"PvP\"\n[[tabs]]\nname = \"x\"\n"
+                                        "[assigned]\n\"abc\" = 2\n\"55\" = 7\n\"56\" = 2\n"));
+  Check(odd.tabs.size() == 1 && odd.assigned.size() == 1 && odd.TabOf(56) == 2 && odd.Selected() == kAll
+            && odd.next_id == 3,
+        "a damaged file keeps what is valid");
+  auto full = Defaults();
+  while (CanAdd(full))
+    AddTab(full, "x");
+  Check(full.tabs.size() == kMaxTabs && AddTab(full, "y") == 0 && full.tabs.size() == kMaxTabs,
+        "at most 15 own tabs");
+  auto sorted = Defaults();
+  const std::vector<int64_t> rows{11, 12, 13, 14, 15, kNoSlot};
+  Assign(sorted, 12, 1);
+  Assign(sorted, 14, 1);
+  Check(MoveRow(sorted, rows, kAll, 13, -1) && Shown(sorted, rows, kAll) == std::vector<size_t>{0, 2, 1, 3, 4, 5},
+        "moving up in Alle swaps a preset with the one above it");
+  Check(!MoveRow(sorted, rows, kAll, 11, -1) && !MoveRow(sorted, rows, kAll, 15, 1)
+            && !MoveRow(sorted, rows, kAll, kNoSlot, -1),
+        "the first does not move up, the last not down, the row to unlock more not at all");
+  Check(MoveRow(sorted, rows, 1, 14, -1) && Shown(sorted, rows, 1) == std::vector<size_t>{3, 1}
+            && Shown(sorted, rows, kAll) == std::vector<size_t>{0, 2, 3, 1, 4, 5},
+        "moving in a tab swaps with the tab's neighbour; the presets in between keep their places");
+  sorted.order.push_back(99);
+  std::ostringstream sorted_text;
+  sorted_text << ToToml(sorted);
+  const auto sorted_back = FromToml(toml::parse(sorted_text.str() + "\n"));
+  Check(sorted_back.order == sorted.order && Shown(sorted_back, std::vector<int64_t>{15, 14, 16, 11, 12, 13}, kAll)
+                                                 == std::vector<size_t>{3, 5, 1, 4, 0, 2},
+        "the file keeps the own order; presets not in it follow in the game's order");
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.officer_tabs
+            && !Config::Parse(toml::parse("[ngo]\nofficer_tabs = false"), effective, false)->ui.officer_tabs,
+        "[ngo] officer_tabs, on by default");
+}
+
+void ShortcutEditing()
+{
+  using namespace mod_settings;
+  const auto same     = [](const char* a, const char* b) { return KeyChord::Parse(a).SameAs(KeyChord::Parse(b)); };
+  const auto overlaps = [](const char* a, const char* b) {
+    const auto one = KeyChord::Parse(a), two = KeyChord::Parse(b);
+    Check(one.Overlaps(two) == two.Overlaps(one), "overlapping goes both ways");
+    return one.Overlaps(two);
+  };
+  Check(same("CTRL-SHIFT-F1", "SHIFT-CTRL-F1") && same("CMD-F1", "APPLE-F1") && !same("CTRL-F1", "LCTRL-F1")
+            && !same("F1", "CTRL-F1") && !same("F1", "F2"),
+        "the same keys are the same chord");
+  Check(overlaps("F1", "F1") && overlaps("CTRL-F1", "CTRL-SHIFT-F1") && overlaps("CTRL-F1", "LCTRL-F1"),
+        "a chord overlaps one that holds its modifiers");
+  Check(!overlaps("F1", "CTRL-F1") && !overlaps("CTRL-F1", "ALT-F1") && !overlaps("LCTRL-F1", "RCTRL-F1")
+            && !overlaps("F1", "F2"),
+        "a plain key and other modifiers do not overlap");
+
+  // Every key that can be bound has a name that reads back as that key.
+  for (int code = 1; code < std::to_underlying(unity::KeyCode::Max); ++code) {
+    const auto key  = static_cast<unity::KeyCode>(code);
+    const auto name = KeyChord::NameOf(key);
+    Check(name.empty() || KeyChord::Parse(name).key == key, "a key's name reads back as the key");
+  }
+  Check(KeyChord::NameOf(unity::KeyCode::A) == "A" && KeyChord::NameOf(unity::KeyCode::Alpha0) == "0"
+            && KeyChord::NameOf(unity::KeyCode::F12) == "F12" && KeyChord::NameOf(unity::KeyCode::Keypad3) == "KEY3"
+            && KeyChord::NameOf(unity::KeyCode::Minus) == "MINUS",
+        "keys are named as in the settings file");
+  Check(KeyChord::NameOf(unity::KeyCode::LeftControl).empty() && KeyChord::NameOf(unity::KeyCode::None).empty(),
+        "a modifier is not a key of its own");
+  Check(Shortcut::ParseChords("none").empty() && Shortcut::ParseChords(" ctrl-g |F8|BOGUS").size() == 2
+            && Shortcut::ChordsText(Shortcut::ParseChords("ctrl-g|F8")) == "CTRL-G | F8",
+        "chord lists read and write as in the settings file");
+  for (const auto& label : ShortcutLabels())
+    Check(Shortcut::SettingOf(label.action).action == label.action && !label.label.empty() && !label.help.empty(),
+          "every shortcut has its setting, a name and help");
+
+  // Conflicts.
+  Load("", true, true);
+  const auto conflicts = [](Action action, const char* chord) {
+    return ShortcutConflicts(action, KeyChord::Parse(chord));
+  };
+  for (const auto& label : ShortcutLabels())
+    Check(ShortcutConflictText(label.action, Shortcut::ChordsOf(label.action)).empty(),
+          "the defaults do not conflict with each other");
+  Check(conflicts(Action::kQuit, "G") == std::vector{Action::kShowGalaxy}, "another action's key is a conflict");
+  Check(conflicts(Action::kShowGalaxy, "G").empty(), "an action does not conflict with itself");
+  Check(conflicts(Action::kActionRepair, "R").empty() && conflicts(Action::kQuit, "R").size() == 2,
+        "actions that share a default key are not conflicts of each other");
+  Check(ShortcutConflictText(Action::kQuit, Shortcut::ParseChords("G | F10 | H"))
+            == "G is also used by View galaxy.\nH is also used by View system.",
+        "conflicts are named for each chord");
+  Load("[shortcuts]\nshow_galaxy = 'NONE'\n");
+  Check(conflicts(Action::kQuit, "G").empty(), "a shortcut without keys conflicts with none");
+
+  // The draft.
+  ShortcutDraft draft(Shortcut::ParseChords("G | F8"));
+  const auto    text = [&draft] { return Shortcut::ChordsText(draft.chords()); };
+  Check(!draft.Changed() && !draft.CanUndo(), "a draft starts unchanged");
+  Check(!draft.Add(KeyChord::Parse("F8")) && !draft.CanUndo(), "a chord is added once");
+  Check(draft.Add(KeyChord::Parse("CTRL-H")) && text() == "G | F8 | CTRL-H" && draft.Changed(),
+        "a chord is added last");
+  draft.Remove(0);
+  draft.Remove(9);
+  Check(text() == "F8 | CTRL-H", "a chord is removed");
+  draft.Replace(Shortcut::ParseChords("W"));
+  draft.Replace(Shortcut::ParseChords("W"));
+  Check(text() == "W", "a list is replaced");
+  draft.Undo();
+  Check(text() == "F8 | CTRL-H", "undo takes back one change, and no-ops are not changes");
+  draft.Undo();
+  draft.Undo();
+  Check(text() == "G | F8" && !draft.Changed() && !draft.CanUndo(), "undo goes back to the start");
+  draft.Undo();
+  for (const auto* chord : {"1", "2", "3", "4"})
+    Check(draft.Add(KeyChord::Parse(chord)), "a draft has room for six chords");
+  Check(!draft.HasRoom() && !draft.Add(KeyChord::Parse("5")), "and no more");
+
+  // Recording.
+  using unity::KeyCode;
+  ChordCapture capture;
+  Hold({KeyCode::G});
+  Check(!capture.Frame() && !capture.active(), "nothing is recorded until it starts");
+  const auto start = [&capture] {
+    capture.Start();
+    Hold({});
+    capture.Frame();
+  };
+  capture.Start();
+  Check(!capture.Frame() && capture.active(), "a key held from before is not recorded");
+  Hold({});
+  Check(!capture.Frame(), "recording waits for a key");
+  Hold({KeyCode::LeftControl, KeyCode::RightShift});
+  Check(!capture.Frame() && capture.active(), "modifiers alone are not a chord");
+  Hold({KeyCode::LeftControl, KeyCode::RightShift, KeyCode::G});
+  auto chord = capture.Frame();
+  Check(chord && chord->Text() == "CTRL-SHIFT-G" && !capture.active(), "the first key ends the recording");
+  start();
+  Hold({KeyCode::Escape});
+  Check(!capture.Frame() && !capture.active(), "Escape stops recording");
+  start();
+  Hold({KeyCode::Mouse0});
+  Check(!capture.Frame() && capture.active(), "the left mouse button still works the panel");
+  Hold({KeyCode::Mouse3});
+  chord = capture.Frame();
+  Check(chord && chord->Text() == "MOUSE3", "other mouse buttons are recorded");
+  start();
+  Hold({KeyCode::A, KeyCode::B});
+  Check(!capture.Frame() && capture.active() && capture.ambiguous(), "two keys at once are not taken");
+  Hold({KeyCode::B});
+  Check(!capture.Frame(), "nor the one released last");
+  Hold({});
+  capture.Frame();
+  Hold({KeyCode::LeftCommand, KeyCode::LeftWindows, KeyCode::PageUp});
+  chord = capture.Frame();
+  Check(chord && chord->Text() == "CMD-PGUP", "Command is not also recorded as Windows");
+  Hold({});
+}
+
+// Every in-game Mod Settings row names a setting the reader knows, and a value the row writes reads back as that value.
+void ModSettingsCatalog()
+{
+  using namespace mod_settings;
+  toml::table defaults;
+  Config::Parse({}, defaults, false);
+  const auto accepts = [](const Number& number, std::string_view text, double value) {
+    const auto parsed = ParseNumber(number, text);
+    return parsed.error.empty() && parsed.value == value;
+  };
+  std::set<std::string> ids;
+  for (const auto& row : Rows()) {
+    Check(ids.insert(row.Id()).second, "Mod Settings rows are unique");
+    Check(std::ranges::any_of(Pages(), [&](const Page& page) { return page.title == row.page; }),
+          "every Mod Settings row is on a page");
+    if (std::holds_alternative<Info>(row.control)) {
+      Check(row.section.empty(), "Info rows name no setting");
+      continue;
+    }
+    if (const auto* keys = std::get_if<Keys>(&row.control)) {
+      Check(row.key == Shortcut::SettingOf(keys->action).key, "a shortcut row names its own setting");
+      continue;
+    }
+    Check(defaults[row.section][row.key].node() != nullptr, "every Mod Settings row is a setting the reader knows");
+    const auto read_back = [&](const toml::node& value) {
+      toml::table file, effective;
+      file.insert(row.section, toml::table{});
+      file[row.section].as_table()->insert(row.key, value);
+      return Config::Parse(file, effective, false);
+    };
+    if (const auto* toggle = std::get_if<Toggle>(&row.control)) {
+      for (const bool value : {true, false})
+        Check(toggle->field(*read_back(toml::value<bool>(value))) == value, "a toggle changes its own setting");
+    } else if (const auto* number = std::get_if<Number>(&row.control)) {
+      Check(number->slider_min < number->slider_max && number->step > 0, "a slider has a range and a step");
+      for (const double value : {double(number->slider_min), double(number->slider_max)}) {
+        const auto snapped = Snap(*number, value);
+        const auto config  = number->whole ? read_back(toml::value<int64_t>(std::llround(snapped)))
+                                           : read_back(toml::value<double>(snapped));
+        Check(std::abs(number->read(*config) - snapped) < 1e-4, "a number reads back as written");
+        const auto text = NumberText(*number, snapped);
+        Check(accepts(*number, text, snapped), "the text box accepts the value it starts with");
+      }
+      for (const auto text : {"0", "0.0001", "0.1", "1", "9.5", "10", "100", "160", "1000000"}) {
+        const auto parsed = ParseNumber(*number, text);
+        if (!parsed.error.empty())
+          continue;
+        const auto config = number->whole ? read_back(toml::value<int64_t>(std::llround(parsed.value)))
+                                          : read_back(toml::value<double>(parsed.value));
+        Check(std::abs(number->read(*config) - parsed.value) < 1e-4, "the reader keeps every typed value");
+      }
+    } else if (const auto* choice = std::get_if<Choice>(&row.control)) {
+      Check(choice->labels.size() == choice->values.size(), "each choice has a label");
+      for (int i = 0; i < static_cast<int>(choice->values.size()); ++i)
+        Check(choice->read(*read_back(toml::value<std::string>(choice->values[i]))) == i,
+              "a choice reads back as written");
+    } else if (const auto* text = std::get_if<Text>(&row.control)) {
+      Check(text->refuse("").empty(), "a text setting can be cleared");
+      if (text->image) {
+        auto copied = Config::Parse({}, defaults, false);
+        text->copy(*copied, *read_back(toml::value<std::string>("image.png")));
+        Check(copied->graphics.loader_image == "image.png", "the loading image copies its own setting");
+        Check(!text->refuse("/no/such/image.png").empty() && !text->refuse(STFC_EXAMPLE_SETTINGS).empty(),
+              "the loading image must be an image file");
+        continue;
+      }
+      const auto config = read_back(toml::value<std::string>("U.S.S. Enterprise, Botany Bay"));
+      auto       copied = Config::Parse({}, defaults, false);
+      text->copy(*copied, *config);
+      const auto& ui = copied->ui;
+      Check(ui.instant_warp_auto_jump.names.size() + ui.instant_warp_auto_warp.names.size()
+                    + ui.instant_warp_always_ask.names.size() + ui.pinned_ships.size()
+                == 2,
+            "a text setting copies its own list");
+      Check(text->refuse("U.S.S. Enterprise, Botany Bay").empty(), "a text setting takes ship names");
+      Check(!text->refuse("Botany Bay, *").empty(), "every ship is not one ship of a list");
+      Check(!text->refuse("Botany Bay, --").empty() && !text->refuse("Botany\nBay").empty(),
+            "unusable names are refused");
+    } else if (const auto* item = std::get_if<ListItem>(&row.control)) {
+      for (const bool on : {true, false, true}) {
+        const bool factions = row.key == "daily_bulk_claim_factions";
+        const auto before   = read_back(toml::value<std::string>(factions ? "klingon" : "Victory, Defeat"));
+        const auto after    = read_back(toml::value<std::string>(item->with(*before, item->name, on)));
+        Check(item->has(*after, item->name) == on, "a list row changes its own name");
+        for (const auto& other : Rows())
+          if (const auto* name = std::get_if<ListItem>(&other.control);
+              name && other.key == row.key && name->name != item->name)
+            Check(name->has(*after, name->name) == name->has(*before, name->name),
+                  "a list row leaves the other names alone");
+      }
+    }
+  }
+  const auto finds = [](std::string_view query, std::string_view key) {
+    return std::ranges::any_of(SearchRows(query), [key](const Row* row) { return row->key == key; });
+  };
+  Load("", true, true);
+  for (const auto& row : Rows())
+    Check(row.section.empty() || (finds(row.label, row.key) && finds(row.key, row.key)),
+          "a setting is found by its name and its TOML name");
+  Check(finds("ZOOM preset", "system_zoom_preset_1") && finds("graphics.ui_scale", "ui_scale"),
+        "search takes any case and the full TOML name");
+  Check(SearchRows("  ").empty() && SearchRows("-").empty() && SearchRows("zoom zzz").empty(),
+        "a search needs words, and all of them");
+  Check(std::ranges::is_sorted(SearchRows("zoom")), "found settings stay in display order");
+
+  // Every row starts at its default and its help names the setting.
+  for (const auto& row : Rows()) {
+    Check(IsDefault(row), "a row without a setting in the file has its default");
+    const auto details = RowDetails(row);
+    Check(details.starts_with(row.help) && (row.section.empty() || details.contains("Default: ")),
+          "help says what a setting does and its default");
+  }
+  for (const auto& page : Pages())
+    Check(page.title == kRootTitle
+              || std::ranges::any_of(Rows(), [&](const Row& row) { return row.page == page.title; })
+              || std::ranges::any_of(Pages(), [&](const Page& below) { return below.parent == page.title; }),
+          "every Mod Settings page has rows or pages");
+  Check(finds("recall ship", "action_recall") && finds("pgup", "ui_scaleup"),
+        "a shortcut is found by its name and its keys");
+  const Number scale{nullptr, nullptr, 0.2f, 2.0f, 0.05f, false, "x", 1e-300, HUGE_VAL};
+  Check(Snap(scale, 0.61) == 0.6 && FormatNumber(scale, 0.6) == "0.6x", "sliders snap to their step");
+  const Number timer{nullptr, nullptr, 100.0f, 1500.0f, 50.0f, true, "ms", 0, 2000};
+  Check(Snap(timer, 512) == 500 && FormatNumber(timer, 500) == "500 ms", "whole numbers format without decimals");
+  const auto& jump = std::get<Number>(FindRow("mod.ui.instant_warp_jump_after")->control);
+  Check(FormatNumber(jump, 0) == "Off" && FormatNumber(jump, 90) == "90 s" && NumberText(jump, 0) == "0",
+        "a slider can name its zero");
+
+  // A typed value keeps its exact digits and can lie outside the slider.
+  Check(accepts(scale, " 0.613 ", 0.613) && accepts(scale, "0.613x", 0.613) && accepts(scale, "12", 12),
+        "typed numbers are not snapped or held to the slider");
+  Check(accepts(timer, "512", 512) && accepts(timer, "512 ms", 512) && accepts(timer, "0", 0),
+        "typed whole numbers take their unit");
+  for (const auto text : {"", "x", "abc", "1.2.3", "0x10", "inf", "nan", "1e99", "-1", "0", "1e-60", "1,5"})
+    Check(!ParseNumber(scale, text).error.empty(), "unusable text is refused");
+  for (const auto text : {"1.5", "-1", "2001", "99999999999"})
+    Check(!ParseNumber(timer, text).error.empty(), "whole numbers refuse fractions and values out of range");
+  Check(NumberText(scale, 0.613f) == "0.613" && NumberText(scale, 1000000) == "1000000" && NumberText(timer, 5) == "5",
+        "the text box starts with the exact value");
+  Check(NumberLimits(scale) == "Any number above 0." && NumberLimits(timer) == "From 0 to 2000.",
+        "limits read as a sentence");
+}
+
+void InstantWarpChoices()
+{
+  using enum InstantWarpConfirmation;
+  const auto choose = [](std::optional<InstantWarpConfirmation> rule, float seconds, int after, bool can_jump,
+                         InstantWarpConfirmation fallback) {
+    return ChooseInstantWarp(rule, WarpSeconds(seconds), after, can_jump, fallback);
+  };
+  for (const auto fallback : {kNone, kWarp, kJump}) {
+    Check(choose({}, 500.0f, 0, true, fallback) == fallback, "zero never jumps for a long warp");
+    Check(choose({}, 89.0f, 90, true, fallback) == fallback, "a shorter warp keeps the default");
+    Check(choose({}, 90.0f, 90, true, fallback) == kJump, "a warp of the set length jumps");
+    Check(choose({}, 500.0f, 90, false, fallback) == fallback, "a ship that cannot jump keeps the default");
+    for (const float unusable : {0.0f, -1.0f, HUGE_VALF, std::numeric_limits<float>::quiet_NaN()})
+      Check(choose({}, unusable, 90, true, fallback) == fallback, "an unusable warp time keeps the default");
+    for (const auto rule : {kNone, kWarp, kJump})
+      Check(choose(rule, 500.0f, 90, true, fallback) == rule, "the ship lists win over the length of the warp");
+  }
+}
+
+void RepairStages()
+{
+  using enum RepairStage;
+  Check(NextRepairStage({.speedups = true}) == kNone, "a ship in space has nothing to repair");
+  RepairProgress repair{.can_start = true, .speedups = true};
+  Check(NextRepairStage(repair) == kStart, "the first press only starts the repair");
+  repair = {.repairing = true, .help_open = true, .speedups = true};
+  Check(NextRepairStage(repair) == kAskHelp, "help comes before speedups");
+  repair.help_open = false;
+  Check(NextRepairStage(repair) == kOpenSpeedups, "a repair past the free time opens the speedups");
+  repair.popup = true;
+  Check(NextRepairStage(repair) == kSpendSpeedups, "an open popup spends its speedups");
+  repair.free = true;
+  Check(NextRepairStage(repair) == kFinish, "a repair in the free time never spends speedups");
+  repair.popup = false;
+  Check(NextRepairStage(repair) == kFinish, "help alone can reach the free time");
+  repair = {.repairing = true, .help_open = true};
+  Check(NextRepairStage(repair) == kAskHelp, "help does not need the speedup setting");
+  repair = {.repairing = true, .free = true, .popup = true};
+  Check(NextRepairStage(repair) == kNone, "without the setting, a press never speeds a repair up");
+
+  using namespace std::chrono_literals;
+  Check(RepairWait(kStart, kStart) >= 3s, "a second press waits for the server to start the repair");
+  Check(RepairWait(kSpendSpeedups, kOpenSpeedups) >= 3s, "speedups on their way are not asked for again");
+  Check(RepairWait(kFinish, kFinish) >= 3s && RepairWait(kFinish, kStart) >= 3s, "a finish is asked for once");
+  Check(RepairWait(kOpenSpeedups, kOpenSpeedups) < 2s, "a closed popup can be opened again");
+  Check(RepairWait(kStart, kAskHelp) == 0s && RepairWait(kOpenSpeedups, kSpendSpeedups) == 0s
+            && RepairWait(kSpendSpeedups, kFinish) == 0s,
+        "the next stage never waits");
+}
+
+void StreamerText()
+{
+  Check(MaskId("0123456789abcdef") == "0123********cdef", "an id keeps its first and last four characters");
+  Check(MaskId("12345678") == "********" && MaskId("").empty(), "a short id is all stars");
+  Check(FirstLetter("Dlith") == "D" && FirstLetter("") == "", "a name shortens to its first letter");
+  Check(FirstLetter("\xC3\x89tat") == "\xC3\x89", "a first letter of two bytes stays whole");
+  Check(ReplaceAll("Dlith [Dlith]", "Dlith", "D") == "D [D]", "every copy of the name is replaced");
+  Check(ReplaceAll("text", "", "x") == "text", "an empty name changes nothing");
+}
+
 int main()
 {
   ShipHints();
@@ -1555,15 +2712,22 @@ int main()
   KeyRanges();
   DefaultBindings();
   Loading();
+  MiningPreviewSettings();
   ExampleSettings();
   NotificationAudio();
+  PrivateMessageAudio();
   DailyFactionSettings();
   DefenseSchedule();
+  TerritorySchedule();
+  DailyReminders();
   FleetBar();
   ChatHighlight();
   NgoSection();
   Announcements();
   BattleSummary();
+  BattleStats();
+  SessionStats();
+  OfficerTabs();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();
@@ -1577,6 +2741,11 @@ int main()
   ChatStartupGate();
   ReloadGate();
   MouseNavigationGestures();
+  InstantWarpChoices();
+  RepairStages();
+  StreamerText();
+  ShortcutEditing();
+  ModSettingsCatalog();
   if (failures)
     return EXIT_FAILURE;
   std::cout << "mod logic tests passed\n";

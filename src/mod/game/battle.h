@@ -46,6 +46,9 @@ struct BattleResultData : il2cpp::Object {
 
   SpecService* specService()
   { return Field<"_specService", SpecService*>(); }
+  // The BattleType property; named Type so it does not hide the enum.
+  ::BattleType Type()
+  { return Get<"BattleType", ::BattleType>(); }
   // A List<IBattleLogEntry>: boxed BattleAction structs, as BattleAction reads them.
   il2cpp::List<il2cpp::Object*>* BattleLogEntries()
   { return Get<"BattleLogEntries", il2cpp::List<il2cpp::Object*>*>(); }
@@ -60,8 +63,34 @@ struct BattleReportViewController : unity::Behaviour {
   { return Field<"_logShowing", bool>(); }
 };
 
+// Digit.PrimeServer.Services.BattleResultService: the battle report headers the game keeps, the newest 300. Read on
+// its runtime class.
+struct BattleResultService : il2cpp::Object {
+  // A List<BattleResultHeader>, newest first.
+  il2cpp::Object* Headers()
+  { return Call<"GetBattleReportHeaders", il2cpp::Object*>(); }
+};
+
+// Digit.Client.UI.CachedService<T>: a struct that holds the service once looked up.
+struct BattleResultsCachedService {
+  il2cpp::Object* service;
+};
+
 struct BattleResultsManager : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.BattleResults", "BattleResultsManager">;
+
+  // The game's one manager; null before the game made it. A missing field reads as null and is logged once.
+  static BattleResultsManager* Instance()
+  { return Class::Field<"s_instance", BattleResultsManager*>(); }
+  // _cachedService is a CachedService<BattleResultService> struct: the service it holds, or the one its Service
+  // getter looks up while it holds none yet.
+  BattleResultService* service()
+  {
+    auto* held = Field<"_cachedService", BattleResultsCachedService>().service;
+    if (!held)
+      held = CallOnField<"_cachedService", BattleResultsCachedService, "get_Service", il2cpp::Object*>();
+    return static_cast<BattleResultService*>(held);
+  }
 
   // The fetched report (BattleResultData), or null while it is not fetched.
   il2cpp::Object* Report(int64_t id)

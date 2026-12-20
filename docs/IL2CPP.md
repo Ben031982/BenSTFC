@@ -199,8 +199,8 @@ It cannot discover instances created earlier.
 Use those pointers on the game thread within the current frame.
 
 The raw SDK is available to the libraries through `<il2cpp/api.h>`.
-On macOS, `il2cpp::Initialize` resolves exports from the loaded GameAssembly image.
-Windows uses the checked-in import library.
+`il2cpp::Initialize` resolves exports from the loaded GameAssembly image on every platform.
+On Windows this keeps `version.dll` free of a GameAssembly.dll import, so it loads in other processes of its folder.
 
 See [contributor checks](../CONTRIBUTING.md#run-checks-before-submitting) for tests and platform builds,
 and [binding repair](../CONTRIBUTING.md#repair-bindings-after-a-game-update) for dump comparison commands.

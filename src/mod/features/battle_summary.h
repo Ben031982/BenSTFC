@@ -2,7 +2,8 @@
 
 // The battle summary of [ngo] battle_summary, without touching the game so it can be tested: it reads the battle
 // report the game exports as tab-separated text (BattleReportCSVUtility.ExportToCSV) and sums it up. The export is
-// in the game's language; columns are found by position, and only "JA"/"YES" are read as words. German text.
+// in the game's language; columns are found by position, and only "JA"/"YES" and the German event "Kämpfer
+// vernichtet" are read as words. German text.
 
 #include <algorithm>
 #include <charconv>
@@ -67,6 +68,9 @@ struct Summary {
   int32_t                                          hits_in   = 0;
   int32_t                                          crits_out = 0;
   int32_t                                          crits_in  = 0;
+  // The player's side's ships destroyed, by name: the player's ship when its hull ends at 0; in an armada every
+  // player's ship the battle log reports destroyed.
+  std::vector<std::string> lost;
   // The damage the player took, hit by hit; more than the hull lost when it was repaired during the battle.
   double hull_in   = 0;
   double shield_in = 0;
@@ -191,6 +195,11 @@ namespace detail
   inline bool Empty(std::string_view text)
   { return text.empty() || text == "--"; }
 
+  // The battle log's event for a ship destroyed, which it names in the attacker's columns. Only the German export
+  // is known.
+  inline bool Destroyed(std::string_view event)
+  { return event == "Kämpfer vernichtet"; }
+
   // The report's sections: runs of non-empty lines, each split into cells.
   inline std::vector<std::vector<std::vector<std::string_view>>> Sections(std::string_view csv)
   {
@@ -249,6 +258,8 @@ inline std::optional<Summary> Parse(std::string_view csv)
   const bool                    armada    = summary.sides.size() == 1;
   const std::string             player    = summary.sides.front().name;
   std::vector<std::string_view> players;
+  // The armada's players whose ship was destroyed, so a ship reported twice counts once.
+  std::vector<std::string_view> destroyed;
   bool                          loot_read = false;
 
   for (size_t index = 1; index < sections.size(); ++index) {
@@ -281,6 +292,11 @@ inline std::optional<Summary> Parse(std::string_view csv)
             if (Yes(in_armada) && !Empty(name) && name != player
                 && std::find(players.begin(), players.end(), name) == players.end())
               players.push_back(name);
+        if (armada && Destroyed(cells[2]) && Yes(cells[6]) && !Empty(cells[3]) && cells[3] != player
+            && std::find(destroyed.begin(), destroyed.end(), cells[3]) == destroyed.end()) {
+          destroyed.push_back(cells[3]);
+          summary.lost.emplace_back(Empty(cells[5]) ? std::string_view("?") : cells[5]);
+        }
         // An attack has damage; other events leave the damage columns empty.
         if (Empty(cells[14]) && Empty(cells[15]))
           continue;
@@ -346,6 +362,8 @@ inline std::optional<Summary> Parse(std::string_view csv)
   // Without a battle log, the damage taken is what the hull and shield lost; a destroyed ship cannot lose more than
   // the hull it had, beyond which the last hit is overkill.
   const auto& side = summary.sides.front();
+  if (side.hull > 0 && side.hull_left <= 0)
+    summary.lost.push_back(side.ship);
   if (summary.rounds == 0) {
     summary.hull_in   = side.hull - side.hull_left;
     summary.shield_in = side.shield - side.shield_left;
@@ -417,6 +435,15 @@ inline std::string Grouped(const std::string& text)
   return grouped;
 }
 
+// "1 – PRAEFORTIS" or "2 – KOS'KARII, SNAKEHEAD": how many ships were lost and their names.
+inline std::string Lost(const std::vector<std::string>& ships)
+{
+  std::string names;
+  for (const auto& ship : ships)
+    names += (names.empty() ? "" : ", ") + ship;
+  return std::to_string(ships.size()) + " – " + names;
+}
+
 // A piece of a line of the summary: where it starts, in percent of the width (0 continues the line), its text, its
 // color as "#RRGGBB" (empty for the default), and whether the text comes from the game or a player, so it must not
 // be read as tags.
@@ -465,6 +492,8 @@ inline std::vector<Line> Layout(const Summary& summary)
     row("Armada-Hülle", Percent(enemy.hull_left, enemy.hull) + " übrig");
   if (summary.armada_players > 0 && enemy.shield > 0)
     row("Armada-Schild", Percent(enemy.shield_left, enemy.shield) + " übrig");
+  if (!summary.lost.empty())
+    left.push_back({{{0, "Verluste", kGrey}, {22, Lost(summary.lost), kRed, true}}});
   if (!player.officers.empty()) {
     left.emplace_back();
     left.push_back({{{0, "Brücke", kGrey}}});
@@ -598,6 +627,8 @@ inline std::string Describe(const Summary& summary)
     text += "; Hülle danach " + Percent(player.hull_left, player.hull);
   if (summary.armada_players > 0 && enemy.hull > 0)
     text += "; Armada-Hülle danach " + Percent(enemy.hull_left, enemy.hull);
+  if (!summary.lost.empty())
+    text += "; Verluste " + Lost(summary.lost);
   if (!player.officers.empty())
     text += "; Brücke:";
   for (size_t i = 0; i < player.officers.size(); ++i)

@@ -34,14 +34,35 @@ fleet_bar_compact = false
 # Größe, 0.5 bis 2.5
 fleet_bar_scale = 1.0
 
+# Beim Abbau ein Punkt vor der Prozentzahl: grün, gelb oder rot je nach geschützter Fracht
+fleet_bar_protected_cargo = true
+
+# Gelb ab diesem Anteil der geschützten Fracht, 0.5 bis 2 (0.9 = 90 %)
+fleet_bar_protected_yellow = 0.9
+
+# Rot ab diesem Anteil der geschützten Fracht, 0.5 bis 2 (1.0 = 100 %, die geschützte Fracht ist überschritten)
+fleet_bar_protected_red = 1.0
+
 # --- Windows-Meldungen ---
 
-# Bei: repair, arrived, cargo_full, mining_done, destroyed; dazu fertige Aufträge: building (Gebäude der Station),
-# research (Forschung), ship_built (Schiffsbau). Leer = keine
-fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, building, research, ship_built"
+# Bei: repair, arrived, cargo_full, mining_done, destroyed, protected_cargo (der Punkt der geschützten Fracht wird
+# gelb oder rot); dazu fertige Aufträge: building (Gebäude der Station), research (Forschung), ship_built
+# (Schiffsbau). Leer = keine
+fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, protected_cargo, building, research, ship_built"
 
 # Nur melden, wenn das Spiel nicht im Vordergrund ist
 notify_only_in_background = true
+
+# Friedensschild deiner Station läuft ab: Meldung so viele Minuten vorher (mit Komma getrennt, leer = aus)
+shield_reminders = "30, 5"
+
+# Tagestruhen: Meldung so viele Minuten vor dem Tagesneustart, wenn eine erreichte Truhe noch nicht abgeholt ist
+# (30, 60, 120 oder 180; 0 = aus). Höchstens eine Meldung pro Tag
+chest_reminder = 60
+
+# Buff läuft ab: Meldung so viele Minuten vor dem Ende eines Buffs, den das Spiel mit Namen zeigt
+# (5, 10, 15 oder 30; 0 = aus). Die „7-Tage-Serie“ bekommt keine Meldung
+buff_reminder = 10
 
 # --- Chat ---
 
@@ -59,16 +80,11 @@ announcement_max_days = 7
 
 # --- Gebietsverteidigung ---
 
-# Termine in deiner Ortszeit, wiederholen sich jede Woche. time = "Fr 13:00" (Mo bis So);
-# ein einmaliger Termin geht auch als "TT.MM. HH:MM". level ist optional.
-# Ändern sich die Termine, hier oder im Spiel (ALT-E) anpassen.
-loader_defenses = [
-  { system = "Tazolka", time = "Fr 18:00" },
-  { system = "Duportas", time = "Sa 14:00" },
-  { system = "Ber'Tho", time = "Sa 19:00" },
-  { system = "Brellan", time = "So 13:00" },
-  { system = "Quoda", time = "So 19:00" },
-]
+# Die Gebiete der Allianz liest die Mod mit Zeit, Stufe und Namen aus dem Spiel (defenses_from_game).
+# Hier nur eigene Termine eintragen, z. B. { system = "Armada", time = "Mi 20:00" }. Termine in deiner Ortszeit,
+# wiederholen sich jede Woche. time = "Fr 13:00" (Mo bis So); ein einmaliger Termin geht auch als "TT.MM. HH:MM".
+# level ist optional. Auch im Spiel änderbar (ALT-E, Reiter Allianz).
+loader_defenses = []
 
 # Nächste Verteidigung mit Countdown im HUD
 defense_timer = true
@@ -78,6 +94,11 @@ defense_timer_scale = 1.5
 
 # Windows-Erinnerung so viele Minuten vorher (mit Komma getrennt)
 defense_reminders = "30, 10"
+
+# Gebiete, Namen und Übernahme-Zeiten der Allianz aus dem Spiel übernehmen. Ein Eintrag oben am selben Tag zur
+# selben Uhrzeit wird nicht doppelt gezeigt und gibt nur einem Gebiet ohne Namen im Spiel seinen Namen; die übrigen
+# Einträge gelten weiter
+defenses_from_game = true
 
 # --- Ladebildschirm ---
 
@@ -115,6 +136,28 @@ galaxy_zoom_speed = 5.0
 
 # Kurzfassung im Kampfbericht: Crew, Runden, Schaden, Beute
 battle_summary = true
+
+# Statistik: Knopf "Statistik" im eigenen Spielerprofil mit den Reitern Sitzung, Heute und Woche: Kämpfe nach
+# Gegnergruppe, Beute, Ruf, Kisten, Spielzeit, eigene Verluste und Event-Plätze, ohne Anfragen an den Server. Ein
+# Tagesbuch je Spieltag liegt in community_patch_session_history.toml (14 Tage); unter Windows "Für Discord
+# kopieren" als Bild.
+session_stats = true
+
+# Stunde, zu der der Spieltag der Statistik beginnt, Ortszeit 0 bis 23. Die Woche beginnt montags zu dieser Stunde.
+battle_stats_reset_hour = 5
+
+# Knopf "Alle Reiter raffinieren" in der Raffinerie: raffiniert die ausgewählten, bereiten Pakete aller Reiter
+# nacheinander, wie der Raffinieren-Knopf jedes Reiters. Ein zweiter Klick bricht ab. Im Fraktionsshop steht
+# rechts neben "EINFORDERUNG" der Knopf "Alle Fraktionen einfordern": öffnet jede Fraktion nacheinander und fordert
+# dort die ausgewählten, bereiten Pakete ein. Die Anzeige, was es gab, schließt der Knopf nach 2 Sekunden selbst
+# ("FERTIG"). Einen Reiter oder eine Fraktion, die das Spiel bereit meldet, aber nicht raffiniert (Fehlermeldung
+# oder keine Antwort), lässt der Knopf bis zum nächsten Spielstart aus.
+refinery_all = true
+
+# Eigene Reiter in den Offizier-Voreinstellungen: "Alle" und bis zu 15 eigene Reiter links neben der Liste, ein
+# Schild an jeder Voreinstellung zum Einsortieren und "Reiter bearbeiten" zum Hinzufügen, Umbenennen, Verschieben
+# und Löschen. Gespeichert je Slot in community_patch_officer_presets.toml, nur auf diesem PC; nichts geht an den Server.
+officer_tabs = true
 
 # --- Mod-Updates ---
 
@@ -247,6 +290,10 @@ queue_enabled = true
 # Auf true setzen, um die Hotkeys von Scopely zu verwenden
 use_scopely_hotkeys = false
 
+# Nur Mac: Wischgesten für Zurück/Vor (auch von Maustreibern und waagerecht auf dem Trackpad) werden zu MOUSE3/MOUSE4.
+# Ein Klick aufs Mausrad bleibt MOUSE2. Braucht die Tastenkürzel der Mod
+macos_navigation_mouse = false
+
 # Subgroup: Optionen
 # ------------------
 
@@ -360,6 +407,9 @@ free_resize = true
 # Show the remaining Galactic Anomaly time below Help All, Engage, and Claim
 galactic_anomaly_timer = false
 
+# Countdown des frühesten Spiegeluniversum-Schiffs im angesehenen System, im selben Kasten wie die Anomalie-Zeit
+mirror_space_timer = false
+
 # Diese Zoom-Voreinstellung wird als Standard-Zoom festgelegt
 use_presets_as_default = true
 
@@ -410,6 +460,10 @@ zoom = 5000.0
 
 # Enable recovery of interrupted action queues.
 actionqueuerecoveryhooks = true
+
+# Reparatur: Forschungs-Aktionen, Währungen und Zeilen im Allianzspiele-Shop wie im Spiel selbst (wirkt nach Neustart)
+alliancegamesstorehooks = true
+
 artifactexchangehooks = true
 audioeventhooks = true
 
@@ -598,11 +652,24 @@ quit = "F10"
 # F9
 restart = "F9"
 
+# Strg+Umschalt+F6: Einstellungsdatei sofort neu lesen. Selten nötig, die Mod liest sie etwa eine Sekunde nach dem
+# Speichern von selbst; Änderungen unter [patches] brauchen weiter einen Neustart
+reload_settings = "CTRL-SHIFT-F6"
+
 # STRG-ALT-MINUS
 set_hotkeys_disabled = "CTRL-ALT-MINUS"
 
 # STRG-ALT-=
 set_hotkeys_enabled = "CTRL-ALT-="
+
+# F11: zwischen Fenster und randlosem Vollbild wechseln (nur Windows, passt zu borderless_fullscreen = true)
+toggle_borderless = "F11"
+
+# ALT-T: Flottenleiste und NGO-Ankündigung ein- oder ausblenden
+toggle_fleet_bar = "ALT-T"
+
+# ALT-E: NGO-Einstellungen öffnen oder schließen (in Galaxie, System und Station)
+toggle_settings = "ALT-E"
 
 # Tastenkürzel-Hinweise ein- oder ausblenden
 toggle_shortcut_hints = "HOME"
@@ -853,9 +920,6 @@ disable_escape_exit = true
 # Maximum gap in milliseconds between Escape presses that opens the exit prompt; 0 disables double-tap exit
 disable_escape_exit_timer = 0
 
-# ⚠️ EXPERIMENTELL: Verhindert das Erscheinen des ersten Werbe-Pop-ups
-disable_first_popup = false
-
 # ⚠️ EXPERIMENTELL: Verhindert die Funktion der standardmäßigen Bewegungstasten
 disable_move_keys = false
 
@@ -1062,6 +1126,9 @@ buffs = true
 
 # Gebäudedaten synchronisieren?
 buildings = true
+
+# Live-Flottenstatus (Bergbau, angedockt, Warp ...) an den Sync-Server senden? Bleibt aus: jede Änderung geht raus
+fleets = false
 
 # Do you want to sync Haven data?
 haven = true
