@@ -43,6 +43,14 @@ jobs:
       # does not have. The runner's default MSVC (14.52) needs Clang 22, newer than Zig 0.16's. So install the
       # MSVC 14.50 component and lay it out where zig/toolchains.zig looks for the pinned sysroot
       # (.cache/toolchain/windows-msvc/<version>, with msvc/ and winsdk/), using junctions to the installed files.
+      # The installer takes 4 to 6 minutes, so its MSVC include and x64 lib folders are cached by the pin and the
+      # installer runs only when the cache is empty.
+      - name: "NGO: restore the cached MSVC 14.50 files"
+        if: ${{ vars.STFC_WINDOWS_TOOLCHAIN_URL == '' }}
+        uses: actions/cache@v4
+        with:
+          path: .cache/msvc-cached
+          key: ngo-msvc-${{ hashFiles('zig/toolchains.zon') }}-v1
       - name: "NGO: provision MSVC 14.50 sysroot from the runner"
         if: ${{ vars.STFC_WINDOWS_TOOLCHAIN_URL == '' }}
         shell: pwsh
@@ -53,19 +61,30 @@ jobs:
           $sdkVersion = ($pin -split '_sdk-')[1]
           Write-Host "Pinned toolchain: $pin (Windows SDK $sdkVersion)"
 
-          $installerDir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
-          $vs = & "$installerDir\vswhere.exe" -latest -products * -property installationPath
-          $installArgs = @('/c', 'vs_installer.exe', 'modify', '--installPath', "`"$vs`"",
-            '--add', 'Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64',
-            '--quiet', '--norestart', '--nocache')
-          $process = Start-Process -FilePath cmd.exe -ArgumentList $installArgs -WorkingDirectory $installerDir `
-            -Wait -PassThru -WindowStyle Hidden
-          if ($process.ExitCode -notin 0, 3010) { throw "Visual Studio installer failed with exit code $($process.ExitCode)" }
+          $cached = ".cache\msvc-cached"
+          if (Test-Path "$cached\include") {
+            Write-Host "Using the cached MSVC files"
+            $msvcRoot = (Resolve-Path $cached).Path
+          } else {
+            $installerDir = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
+            $vs = & "$installerDir\vswhere.exe" -latest -products * -property installationPath
+            $installArgs = @('/c', 'vs_installer.exe', 'modify', '--installPath', "`"$vs`"",
+              '--add', 'Microsoft.VisualStudio.Component.VC.14.50.18.0.x86.x64',
+              '--quiet', '--norestart', '--nocache')
+            $process = Start-Process -FilePath cmd.exe -ArgumentList $installArgs -WorkingDirectory $installerDir `
+              -Wait -PassThru -WindowStyle Hidden
+            if ($process.ExitCode -notin 0, 3010) { throw "Visual Studio installer failed with exit code $($process.ExitCode)" }
 
-          $msvc = Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | Where-Object Name -like '14.50.*' |
-            Sort-Object Name | Select-Object -Last 1
-          if (-not $msvc) { throw "MSVC 14.50 is not installed after the installer ran." }
-          Write-Host "Using MSVC $($msvc.Name)"
+            $msvc = Get-ChildItem "$vs\VC\Tools\MSVC" -Directory | Where-Object Name -like '14.50.*' |
+              Sort-Object Name | Select-Object -Last 1
+            if (-not $msvc) { throw "MSVC 14.50 is not installed after the installer ran." }
+            Write-Host "Using MSVC $($msvc.Name), cached for the next runs"
+            # Real copies, not junctions, so the cache holds the files.
+            New-Item -ItemType Directory -Force -Path "$cached\lib" | Out-Null
+            Copy-Item -Recurse "$($msvc.FullName)\include" "$cached\include"
+            Copy-Item -Recurse "$($msvc.FullName)\lib\x64" "$cached\lib\x64"
+            $msvcRoot = (Resolve-Path $cached).Path
+          }
 
           $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
           $root = ".cache\toolchain\windows-msvc\$pin"
@@ -76,8 +95,8 @@ jobs:
             if (-not (Test-Path $target)) { throw "Missing $target" }
             New-Item -ItemType Junction -Path $path -Target $target | Out-Null
           }
-          Link "$root\msvc\include" "$($msvc.FullName)\include"
-          Link "$root\msvc\lib\x64" "$($msvc.FullName)\lib\x64"
+          Link "$root\msvc\include" "$msvcRoot\include"
+          Link "$root\msvc\lib\x64" "$msvcRoot\lib\x64"
           foreach ($dir in 'ucrt', 'um', 'shared', 'winrt', 'cppwinrt') {
             Link "$root\winsdk\include\$dir" "$kits\Include\$sdkVersion\$dir"
           }
@@ -89,10 +108,13 @@ jobs:
           STFC_WINDOWS_TOOLCHAIN_URL: ${{ vars.STFC_WINDOWS_TOOLCHAIN_URL }}
         run: |
           if ($env:STFC_WINDOWS_TOOLCHAIN_URL) { zig build fetch-toolchains }
+      # NGO: spielwiese runs only the mod's own tests; main and dev run them all.
       - name: Build and test
         shell: pwsh
         run: |
-          zig build install test-toolchains test-codegen test-deps test-il2cpp test-mod test-sync test-spud `
+          $tests = if ('${{ github.ref }}' -eq 'refs/heads/spielwiese') { @('test-mod') } else {
+            @('test-toolchains', 'test-codegen', 'test-deps', 'test-il2cpp', 'test-mod', 'test-sync', 'test-spud') }
+          zig build install @tests `
             -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug `
             "-Dread-tests=${{ env.NGO_READ_TESTS }}" `
             "-Dstfc_source_state_id=git:${{ github.sha }}" `
@@ -201,7 +223,9 @@ jobs:
         run: rm -rf .zig-cache
 
   # The native fixtures need no SDK, so they run on Linux too, where they are cheapest.
+  # NGO: not on spielwiese, which only needs the Windows build.
   test-linux:
+    if: github.ref != 'refs/heads/spielwiese'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -217,8 +241,8 @@ jobs:
 
   build-mac:
     name: build-mac (${{ matrix.arch }})
-    # Forks that only need Windows artifacts can set SKIP_MACOS_BUILD.
-    if: vars.SKIP_MACOS_BUILD != 'true'
+    # Forks that only need Windows artifacts can set SKIP_MACOS_BUILD. NGO: never on spielwiese.
+    if: vars.SKIP_MACOS_BUILD != 'true' && github.ref != 'refs/heads/spielwiese'
     strategy:
       fail-fast: false
       matrix:
