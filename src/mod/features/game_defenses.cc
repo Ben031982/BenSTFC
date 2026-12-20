@@ -196,7 +196,8 @@ void GameDefensesDescribeManager(Il2CppClass* klass)
   spdlog::info("[GameDefenses] territory manager methods about names:{}", methods.empty() ? std::string(" none") : methods);
 }
 
-// --- Read test: the territories' names. Removed with the other probes before release 2. ---
+#ifdef NGO_READ_TESTS
+// --- Read test: the territories' names. Built only with NGO_READ_TESTS (spielwiese), never in a release. ---
 // Two ways to the names the zones screens show. A: the systems in each of the alliance's territories, by id, once per
 // territory. B: while the alliance territory's takeover schedule shows, each territory tile once: its territory id,
 // the localizer of its name (identifier, category, arguments, text) and the tile's texts.
@@ -297,6 +298,7 @@ void GameDefensesNamesFromScreen()
   if (!text.empty())
     spdlog::info("[GameDefenses] names read test B: the takeover schedule shows {} tiles; new:{}", shown, text);
 }
+#endif
 
 // --- Territories ---
 
@@ -348,7 +350,9 @@ std::vector<territory_schedule::GameTerritory> GameDefensesTerritories()
       territory.tier = static_cast<int32_t>(GameDefensesInt(data, "tier_").value_or(0));
       GameDefensesDescribe(id, data);
     }
+#ifdef NGO_READ_TESTS
     GameDefensesSystemsOf(manager, id);
+#endif
     il2cpp::Object* period = nullptr;
     uint64_t        when   = 0;
     void*           args[] = {&id, &period, &when};
@@ -459,7 +463,9 @@ void GameDefensesFrame()
 {
   GameDefensesShield();
   GameDefensesReadTerritories();
+#ifdef NGO_READ_TESTS
   GameDefensesNamesFromScreen();
+#endif
 }
 } // namespace
 

@@ -210,14 +210,20 @@ constexpr const Feature* kFeatures[] = {
     &kGameDefenses,
     // session_stats.cc
     &kSessionStats,
-    // battle_stats_probe.cc (temporary read test)
+#ifdef NGO_READ_TESTS
+    // battle_stats_probe.cc (temporary read test, spielwiese only)
     &kBattleStatsProbe,
+#endif
     // daily_reminders.cc
     &kDailyReminders,
-    // daily_probe.cc (temporary read test)
+#ifdef NGO_READ_TESTS
+    // daily_probe.cc (temporary read test, spielwiese only)
     &kDailyProbe,
-    // session_probe.cc (temporary read test)
+#endif
+#ifdef NGO_READ_TESTS
+    // session_probe.cc (temporary read test, spielwiese only)
     &kSessionProbe,
+#endif
     // refinery_all.cc
     &kRefineryAll,
     // officer_tabs.cc

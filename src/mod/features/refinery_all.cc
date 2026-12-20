@@ -642,13 +642,7 @@ int32_t RefineryAllReady(ShopSceneManager* manager, int64_t category)
   return 0;
 }
 
-// --- Read test: what covers the shop while a run waits. Removed with the other probes before release 2. ---
-// A run that waits for the game's display of what was refined or claimed logs which canvases came up since its last
-// purchase and their buttons, to find how that display closes.
-
-// The names of the canvases on screen, taken at each purchase of a run.
-auto& refinery_all_canvases = *new std::set<std::string>;
-
+// The canvases on screen, with their names.
 std::vector<std::pair<CanvasController*, std::string>> RefineryAllVisibleCanvases()
 {
   std::vector<std::pair<CanvasController*, std::string>> visible;
@@ -658,6 +652,14 @@ std::vector<std::pair<CanvasController*, std::string>> RefineryAllVisibleCanvase
         visible.emplace_back(canvas, object->Name());
   return visible;
 }
+
+#ifdef NGO_READ_TESTS
+// --- Read test: what covers the shop while a run waits. Built only with NGO_READ_TESTS, never in a release. ---
+// A run that waits for the game's display of what was refined or claimed logs which canvases came up since its last
+// purchase and their buttons, to find how that display closes.
+
+// The names of the canvases on screen, taken at each purchase of a run.
+auto& refinery_all_canvases = *new std::set<std::string>;
 
 void RefineryAllCanvasSnapshot()
 {
@@ -701,6 +703,7 @@ void RefineryAllCoverProbe(const char* run, RefineryAllClock::duration hidden, b
   spdlog::info("[RefineryAll] cover read test ({} run): canvases up since the last purchase:{}\n  all visible: {}", run,
                added.empty() ? " none" : added, all);
 }
+#endif
 
 // --- The display of what was refined or claimed ---
 // After each purchase of a run the game shows what it gave in ChestSummary_Canvas, over the shop, with the button
@@ -927,7 +930,9 @@ void StepRefineryAll(ShopSceneManager* manager)
     refinery_all_waiting    = true;
     refinery_all_claimed_at = now;
     spdlog::info("[RefineryAll] tab {}: refining {} bundles", category, ready);
+#ifdef NGO_READ_TESTS
     RefineryAllCanvasSnapshot();
+#endif
     ResetRefineryAllDisplay();
     manager->BulkClaim(category);
     return;
@@ -942,10 +947,7 @@ void StopRefineryAll(const char* why, const char* brief)
     FinishRefineryAll(why, brief);
 }
 
-// --- Read test: the faction shop. Removed with the other probes before release 2. ---
-// The faction shop has the same selection header, at its bottom, for one category (Factions) and one faction tab at
-// a time. Nothing is claimed or switched here: it logs what the faction button sees. RefineryAllCategoryValue stays
-// when the read test goes.
+// --- The faction shop's category ---
 
 // The value of the ShopCategory called `name`, or `fallback`.
 int64_t RefineryAllCategoryValue(std::string_view name, int64_t fallback)
@@ -955,6 +957,11 @@ int64_t RefineryAllCategoryValue(std::string_view name, int64_t fallback)
       return value;
   return fallback;
 }
+
+#ifdef NGO_READ_TESTS
+// --- Read test: the faction shop. Built only with NGO_READ_TESTS (spielwiese), never in a release. ---
+// The faction shop has the same selection header, at its bottom, for one category (Factions) and one faction tab at
+// a time. Nothing is claimed or switched here: it logs what the faction button sees.
 
 // An object's instance fields: numbers, flags, enums and strings with their values, other references by class.
 std::string RefineryAllFields(il2cpp::Object* object)
@@ -1078,6 +1085,7 @@ void RefineryAllFactionProbe(SelectionHeaderWidget* header, ShopSceneManager* ma
     spdlog::info("[RefineryAll] tab {} ({}): {} selected, 0 ready; faction shop, the tab on screen", category,
                  RefineryAllCategoryName(category), selected);
 }
+#endif
 
 // --- A run over the factions ---
 // The faction shop shows one faction at a time; its selection and ready bundles are those of the faction on screen,
@@ -1236,7 +1244,9 @@ void StepFactionAll(FactionsStoreViewController* store, ShopSceneManager* manage
     faction_all_phase    = kFactionAllAnswer;
     faction_all_since    = now;
     spdlog::info("[RefineryAll] faction tab {} (\"{}\"): claiming {} bundles", faction_all_index, title, ready);
+#ifdef NGO_READ_TESTS
     RefineryAllCanvasSnapshot();
+#endif
     ResetRefineryAllDisplay();
     manager->BulkClaim(category);
     return;
@@ -1323,7 +1333,9 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
         faction_all_cover_logged = false;
         spdlog::info("[RefineryAll] the faction shop does not show ({}); the run waits", faction_all_hidden_why);
       }
+#ifdef NGO_READ_TESTS
       RefineryAllCoverProbe("faction", now - faction_all_hidden_since, faction_all_cover_logged);
+#endif
       if (error && now - faction_all_hidden_since >= kRefineryAllErrorTime)
         LeaveOutFactionAll("the game closed the faction shop without showing what it gave");
       if (now - faction_all_hidden_since <= kFactionAllAway)
@@ -1341,7 +1353,9 @@ bool FactionAllFrame(SelectionHeaderWidget* header, ShopSceneManager* manager, u
     HideRefineryAll(faction_all_ui);
     return false;
   }
+#ifdef NGO_READ_TESTS
   RefineryAllFactionProbe(header, manager);
+#endif
 
   auto* button = faction_all_ui.button.Get<unity::RectTransform>();
   if (!unity::Alive(button) || faction_all_ui.anchor.Get<unity::RectTransform>() != anchor)
@@ -1447,7 +1461,9 @@ void RefineryAllFrame()
       refinery_all_cover_logged = false;
       spdlog::info("[RefineryAll] the refinery does not show ({}); the run waits", why);
     }
+#ifdef NGO_READ_TESTS
     RefineryAllCoverProbe("refinery", now - refinery_all_hidden_since, refinery_all_cover_logged);
+#endif
     // The game closed the refinery after a purchase without showing what it gave: its error message for a tab it
     // reports ready but cannot refine. The run goes on with the next tab if the refinery shows again in time.
     if (refinery_all_waiting && !refinery_all_display.seen && now - refinery_all_hidden_since >= kRefineryAllErrorTime)

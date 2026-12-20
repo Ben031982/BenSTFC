@@ -291,17 +291,23 @@ std::time_t GameTerritoriesReadAt();
 // session_stats.cc
 extern const Feature kSessionStats;
 
-// battle_stats_probe.cc (temporary read test)
+#ifdef NGO_READ_TESTS
+// battle_stats_probe.cc (temporary read test, spielwiese only)
 extern const Feature kBattleStatsProbe;
+#endif
 
 // daily_reminders.cc
 extern const Feature kDailyReminders;
 
-// daily_probe.cc (temporary read test)
+#ifdef NGO_READ_TESTS
+// daily_probe.cc (temporary read test, spielwiese only)
 extern const Feature kDailyProbe;
+#endif
 
-// session_probe.cc (temporary read test)
+#ifdef NGO_READ_TESTS
+// session_probe.cc (temporary read test, spielwiese only)
 extern const Feature kSessionProbe;
+#endif
 
 // refinery_all.cc
 extern const Feature kRefineryAll;

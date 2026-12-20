@@ -16,6 +16,9 @@ concurrency:
 
 env:
   ZIG_VERSION: "0.17.1"
+  # NGO: the temporary read tests are built for the playground branches only; dev, and so every release, leaves them
+  # out (zig build -Dread-tests).
+  NGO_READ_TESTS: ${{ github.ref == 'refs/heads/spielwiese' || github.ref == 'refs/heads/lesetest-shop' }}
 
 jobs:
   build-win:
@@ -91,6 +94,7 @@ jobs:
         run: |
           zig build install test-toolchains test-codegen test-deps test-il2cpp test-mod test-sync test-spud `
             -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug `
+            "-Dread-tests=${{ env.NGO_READ_TESTS }}" `
             "-Dstfc_source_state_id=git:${{ github.sha }}" `
             "-Dstfc_base_commit=${{ github.sha }}" `
             "-Dstfc_build_invocation_id=github:${{ github.run_id }}:${{ github.run_attempt }}:windows" `
@@ -188,7 +192,8 @@ jobs:
           STFC_WINDOWS_TOOLCHAIN_URL: ${{ vars.STFC_WINDOWS_TOOLCHAIN_URL }}
         run: |
           zig build fetch-toolchains
-          zig build install build-tests -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug
+          zig build install build-tests -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug \
+            "-Dread-tests=${{ env.NGO_READ_TESTS }}"
           python3 scripts/verify-windows-binary.py
       - name: Keep a failed or cancelled run out of the Zig cache
         if: failure() || cancelled()
@@ -240,7 +245,8 @@ jobs:
       - name: Build and test
         run: |
           zig build install launcher test-toolchains test-codegen test-deps test-il2cpp test-mod ${{ matrix.tests }} \
-            -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug --summary all
+            -Dtarget=${{ matrix.target }} -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug --summary all \
+            "-Dread-tests=${{ env.NGO_READ_TESTS }}"
       - name: Verify portable linkage
         run: |
           scripts/check-mac-linkage.sh zig-out/macOSLauncher.app/Contents/MacOS/macOSLauncher \
