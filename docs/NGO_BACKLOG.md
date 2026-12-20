@@ -152,15 +152,28 @@ was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Disc
 - [ ] **Lesetest Krieg** (S) – *gebaut 20.12. (freigegeben), nur Spielwiese*: `war_probe.cc`, Präfix `[WarProbe]`. Rohe
   Serverdaten der Arten Diplomatie, Station, System, Spieler-/Allianzprofil, Gebiete, Kampfberichte; Toasts (Angriff,
   Stationskampf, Diplomatie, Übernahme); Texte in Galaxie- und Systemansicht mit Bildschirmposition.
-- [ ] **Kriegsliste** (S–M): Gegner-Allianzen selbst in der Einstellungsdatei (`war_alliances`, Wunsch Admiral: nicht
-  über den Allianz-Chat); auf Wunsch die Feind-Markierungen aus dem Spiel übernehmen.
+  Ergebnis Runde 1: Feind-Markierungen, Allianz-Tags, Spielerprofile (Name, Stufe, Allianz), Gebiete und Live-Meldungen
+  lesbar. Stations-Scan liefert Schild von–bis (sekundengenau) und die Beute (Schutz schon abgezogen, Zahlen stimmen
+  mit der Anzeige). Runde 2 (gepusht 20.12., `435b9d4`): Scan und Kampfbericht vollständig, Systemnamen beim Zoomen.
+- [ ] **Kriegsmodus an/aus** (M) – *entschieden 20.12.*: eigener Reiter „Kriegsmodus“ in den NGO-Einstellungen
+  (ALT-E). Schalter, Standard aus; aus = verhält sich wie 2.0, die Listen bleiben gespeichert. Gegner-Allianzen (Tag)
+  und gesuchte Spieler (Name) per Eingabefeld hinzufügen/entfernen, gespeichert in der `.toml` (`war_alliances`,
+  `war_watch_players`) – gleiches Prinzip wie das Sync-Token-Feld. Knopf „Aus Diplomatie übernehmen“ (Feind-Markierungen
+  des Spiels). Bei „an“ ein Kriegs-Ladebild statt des NGO-Ladebilds (wirkt ab dem nächsten Start).
+- [ ] **Zielliste / Beute-Rangliste** (M) – *entschieden 20.12.*: jeder Scan wird gemerkt (Spieler, Allianz, System,
+  Schild aus seit … / läuft noch …, Beute, Alter des Scans); oben ohne Schild nach Beute, darunter mit Schild und
+  Countdown. Darstellung noch offen; dazu eine kurze Anzeige an der Station in der Systemansicht (nach Auswertung
+  Runde 2).
+- [x] **Kriegsliste** – aufgegangen im Reiter „Kriegsmodus“.
 - [ ] **Basenkarte** (L): feindliche Stationen, die man gesehen hat, je System gemerkt (Allianz, Stufen, Spielernamen,
   „zuletzt gesehen“); Abzeichen über dem Systemnamen in der Galaxiekarte (⚔ 20), alte Daten verblassen; Liste für
   Discord kopierbar.
-- [ ] **Spieler-Suche** (S): gesuchte Spieler in der Einstellungsdatei (`war_watch_players`), hervorgehoben bzw. gemeldet.
+- [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) hervorgehoben bzw. gemeldet.
 - [ ] **Feind im System** (M): Hinweis im HUD oder per Windows-Meldung; Warnung an der Flottenleiste beim Mining-Schiff.
 - [ ] **Kriegsbilanz** (M): Reiter in der Statistik, nur markierte Allianzen: PvP, Mining-Überfälle, Stationsangriffe,
-  TCs, je Allianz.
+  TCs, je Allianz; dazu die tatsächlich erbeuteten Rohstoffe aus den Kampfberichten (entschieden 20.12.).
+- Zurückgestellt (20.12.): Erinnerung bei Schildende eines gescannten Ziels.
+- Gestrichen (20.12.): Rohstoff-Filter für die Zielliste (meist Parstahl), Vergleich Beute gegen eigene Fracht.
 - [ ] **Angriffsziele** (M): Übernahmefenster feindlicher Gebiete mit Stufe, Countdown und Erinnerung.
 - [ ] **Gegner-Steckbrief** (S, Extra): beim Anklicken eines Feindes die eigene Vorgeschichte mit ihm.
 
