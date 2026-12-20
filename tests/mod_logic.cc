@@ -2828,7 +2828,8 @@ void WarSystems()
   const int64_t now = 10'000'000;
   State         state;
   const auto    station = [](std::string system, std::string user, std::string tag, int64_t seen) {
-    return Station{std::move(system), std::move(user), "Name " + user, std::move(tag), seen};
+    auto name = "Name " + user;
+    return Station{std::move(system), std::move(user), std::move(name), std::move(tag), seen};
   };
   Check(See(state, station("Littledove", "a", "MAD", now - 60)), "a scanned station is kept by its system");
   See(state, station("Littledove", "b", "MAD", now - 120));
@@ -2936,8 +2937,9 @@ void WarBalance()
   Add(cargo, fight(35, 400, Kind::kStation, true, true, "MAD"));
   Add(cargo, fight(36, 410, Kind::kStation, true, true, "SONS"));
   Check(Cargo(cargo, 36, {{kParsteel, 1001}, {743985951, 10}}, 500), "a docking after a raid on an enemy books");
-  Check(cargo.Find(35)->cargo && cargo.Find(35)->loot.at(kParsteel) == 501 && cargo.Find(36)->loot.at(kParsteel) == 500
-            && cargo.Find(36)->loot.at(743985951) == 5 && !cargo.Find(31)->cargo && !cargo.Find(33)->cargo
+  Check(cargo.Find(35)->cargo && cargo.Find(35)->loot.at(kParsteel) == 501
+            && cargo.Find(36)->loot.at(kParsteel) == 500 && cargo.Find(36)->loot.at(743985951) == 5
+            && !cargo.Find(31)->cargo && !cargo.Find(33)->cargo
             && cargo.Find(32)->loot.at(kParsteel) == 50,
         "the cargo is shared among the raids since the last docking without a report");
   Report(*cargo.Find(35), {{kParsteel, 700}});

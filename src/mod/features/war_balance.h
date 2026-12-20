@@ -66,6 +66,8 @@ struct State {
         return &fight;
     return nullptr;
   }
+  const Fight* Find(int64_t id) const
+  { return const_cast<State*>(this)->Find(id); }
 };
 
 // The report's moved resources to the fight: the winner took them. A fight between ships that moved some was a raid
