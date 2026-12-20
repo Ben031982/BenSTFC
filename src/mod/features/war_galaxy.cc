@@ -4,7 +4,8 @@
 // than 24 hours is faded and says how old. The banners hang on a layer of their own on the galaxy view, not on the
 // game's star widgets: the game has 100 of those and passes them between systems as the zoom changes. Instead each
 // banner is placed every frame where the main camera shows its star, so it stays at every zoom and moves with the
-// map. A star off the screen gets a small banner with an arrow at the screen's edge.
+// map. A star off the screen gets a small banner with an arrow at the screen's edge. At the nearest zoom the banner
+// is half as large again, shrinking back over the next two zoom steps (the main camera's height says the zoom).
 // Where a star lies is learnt from the game's star widgets while their system's name shows (and the widget names the
 // same system), and kept with the stations (war_mode.cc). A system never seen near enough for its name has no banner
 // yet. Reads only; nothing is sent to the server.
@@ -51,6 +52,9 @@ constexpr float        kWarGalaxyLine     = 14;
 constexpr float        kWarGalaxyBoxH     = 32;
 constexpr float        kWarGalaxyEdge     = 0.6f;
 constexpr float        kWarGalaxyMargin   = 70;
+constexpr float        kWarGalaxyNear     = 1.5f;
+constexpr float        kWarGalaxyNearY    = 140;
+constexpr float        kWarGalaxyNormalY  = 370;
 constexpr int          kWarGalaxyLogLines = 80;
 constexpr const char*  kWarGalaxyWidget   = "Digit.Prime.Navigation.NavigationStarEntityWidget";
 
@@ -395,7 +399,6 @@ void WarGalaxyLayout(WarGalaxyBanner& banner, int edge)
   banner.edge     = edge;
   const auto size = border->sizeDelta();
   if (edge == 0) {
-    root->SetLocalScale({1, 1, 1});
     line->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0}, {2, kWarGalaxyLine}, {0, 0});
     border->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0}, size, {0, kWarGalaxyLine});
     target->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kWarGalaxyTarget, kWarGalaxyTarget},
@@ -419,6 +422,10 @@ void WarGalaxyFollow(unity::RectTransform* layer)
   const auto height = static_cast<float>(unity::Screen::height());
   if (!main || width <= 0 || height <= 0 || area.width <= 0 || area.height <= 0)
     return;
+  // Half as large again at the nearest zoom, back to its size two zoom steps out.
+  const auto height_y = main->Position().y;
+  const auto near     = std::clamp((kWarGalaxyNormalY - height_y) / (kWarGalaxyNormalY - kWarGalaxyNearY), 0.0f, 1.0f);
+  const auto scale    = 1 + (kWarGalaxyNear - 1) * near;
   for (auto& [key, banner] : war_galaxy_banners) {
     auto* root = WarGalaxyRect(banner.root);
     if (!root)
@@ -434,6 +441,7 @@ void WarGalaxyFollow(unity::RectTransform* layer)
     WarGalaxyLayout(banner, inside ? 0 : 1);
     if (inside) {
       root->SetAnchoredPosition({x, y});
+      root->SetLocalScale({scale, scale, 1});
       continue;
     }
     // At the edge: the reticle inside the screen, the arrow from it toward the star.
