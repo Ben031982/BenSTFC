@@ -223,6 +223,8 @@ constexpr const Feature* kFeatures[] = {
 #ifdef NGO_READ_TESTS
     // session_probe.cc (temporary read test, spielwiese only)
     &kSessionProbe,
+    // store_probe.cc (store read test for the STFC Planner export, read tests only)
+    &kStoreProbe,
 #endif
 #ifdef NGO_WAR
 #ifdef NGO_READ_TESTS

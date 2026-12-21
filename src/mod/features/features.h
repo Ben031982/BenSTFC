@@ -310,6 +310,8 @@ extern const Feature kDailyProbe;
 #ifdef NGO_READ_TESTS
 // session_probe.cc (temporary read test, spielwiese only)
 extern const Feature kSessionProbe;
+// store_probe.cc (store read test for the STFC Planner export, read tests only)
+extern const Feature kStoreProbe;
 #endif
 
 // settings_panel.cc: writes `key` = `value` (TOML) into [ngo] of the settings file and reloads it; `what` is said in
