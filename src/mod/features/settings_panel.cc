@@ -220,6 +220,7 @@ enum class SettingsAction : uint8_t {
   kWarAddAlliance,
   kWarRemoveAlliance,
   kWarFromDiplomacy,
+  kWarCopyBases,
   kWarAddPlayer,
   kWarRemovePlayer,
   kRaidEnemiesOnly,
@@ -855,6 +856,9 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kWarFromDiplomacy:
     WarFromDiplomacy();
     break;
+  case SettingsAction::kWarCopyBases:
+    SetSettingsStatus(WarCopyBaseList(), std::chrono::seconds(8));
+    break;
   case SettingsAction::kRaidEnemiesOnly:
     if (Config::Get().ui.war_raid_enemies_only != (control.index == 1))
       WriteSetting("war_raid_enemies_only", control.index == 1 ? "true" : "false",
@@ -1294,6 +1298,12 @@ float BuildWar(SettingsBuilder& b, const Config& config)
     b.Text(x, y, left, 26, "Noch keine Gegner eingetragen", kSettingsText, kSettingsGrey);
     y += 30;
   }
+  y += 6;
+  b.Button(x, y, 360, 30, "Basenliste für Discord kopieren", kWarTab, kWarRemoveText, SettingsAction::kWarCopyBases);
+  y += 34;
+  b.Text(x, y, left, 22, "Systeme mit Gegner-Stationen als Bild, in Discord mit Strg+V einfügen",
+         kSettingsText * 0.75f, kSettingsGrey);
+  y += 28;
   const float left_bottom = y;
 
   y = WarSection(b, right, lists, column, "Gesuchte Spieler");

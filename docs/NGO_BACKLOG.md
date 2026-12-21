@@ -190,7 +190,9 @@ Feind im System und Spieler-Suche erledigt 21.12.):
   stärksten Allianz („82 MAD“), nach 24 h verblasst mit „vor 2 Tg“. Sternpositionen gelernt, sobald der Name auf der
   Karte stand, in derselben Datei. Bild: `assets/war_banner_target.png` (`tools/draw_war_banner.py`). Im Spiel
   getestet 20.12.: Zoom, Verschieben und Randpfeil passen (Banner auf 1 Pixel beim Stern-Symbol). Danach ganz nah
-  gezoomt 1,5-fach, über zwei Stufen zurück (Test steht aus). Offen: Liste für Discord kopierbar.
+  gezoomt 1,5-fach, über zwei Stufen zurück (Test steht aus). Liste für Discord gebaut 21.12. (als Bild, entschieden
+  21.12.): Knopf „Basenliste für Discord kopieren“ im Reiter „Kriegsmodus“, je System eine Zeile (höchstens 25),
+  Test im Spiel steht aus.
 - [x] **Spieler-Suche** (S) – *gebaut und im Spiel getestet 21.12.*: gesuchte Spieler (Liste im Reiter „Kriegsmodus“)
   im Streifen der Systemansicht („Gesucht: Binser17 (Station)“, ohne Feindschiffe „GESUCHT · …“), Schiffe live, und im
   Reiter unter jedem Namen „zuletzt: Schiff in …, vor 12 Min · Station in …“ bzw. „noch nirgends gesehen“.

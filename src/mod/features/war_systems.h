@@ -187,6 +187,47 @@ inline std::string BannerText(const Badge& badge, int64_t now)
   return text;
 }
 
+// The base list for Discord: a row per system with enemy stations, the most first, at most `kMaxBaseRows`; and how
+// many systems and stations there are in all.
+inline constexpr size_t kMaxBaseRows = 25;
+
+struct BaseRow {
+  std::string system;
+  int32_t     total = 0;
+  std::string tags;  // "12 MAD · 3 KLG"
+  std::string age;   // "vor 2 Tg" once older than 24 hours, else empty
+};
+
+struct BaseList {
+  std::vector<BaseRow> rows;
+  size_t               systems  = 0;
+  int32_t              stations = 0;
+};
+
+template <typename Enemy> BaseList Bases(const State& state, const Enemy& enemy, int64_t now)
+{
+  auto badges = Badges(state, enemy);
+  std::ranges::stable_sort(badges, [](const auto& a, const auto& b) {
+    return a.second.total != b.second.total ? a.second.total > b.second.total : a.first < b.first;
+  });
+  BaseList list;
+  list.systems = badges.size();
+  for (const auto& [system, badge] : badges) {
+    list.stations += badge.total;
+    if (list.rows.size() >= kMaxBaseRows)
+      continue;
+    BaseRow row{system, badge.total, {}, {}};
+    for (const auto& [tag, count] : badge.tags)
+      row.tags += std::format("{}{} {}", row.tags.empty() ? "" : " · ", count, tag);
+    if (!badge.Fresh(now)) {
+      const auto age = now - badge.newest;
+      row.age = age >= 2 * 86400 ? std::format("vor {} Tg", age / 86400) : std::format("vor {} Std", age / 3600);
+    }
+    list.rows.push_back(std::move(row));
+  }
+  return list;
+}
+
 inline toml::table ToToml(const State& state)
 {
   toml::array stations;

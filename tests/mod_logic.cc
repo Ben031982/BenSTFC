@@ -2906,6 +2906,26 @@ std::string WarListNode(uint64_t id, const std::vector<std::string>& users)
   return WarListField(1, WarListVarint(1 << 3) + WarListVarint(id) + WarListField(2, places));
 }
 
+void WarBaseList()
+{
+  using namespace war_systems;
+  State state;
+  for (int i = 0; i < 3; ++i)
+    state.stations.push_back({"Axo'Tae", "a" + std::to_string(i), "", i < 2 ? "MAD" : "KLG", 1000});
+  for (int i = 0; i < 4; ++i)
+    state.stations.push_back({"Littledove", "b" + std::to_string(i), "", "MAD", 1000});
+  state.stations.push_back({"Thosz Beta", "c", "", "MAD", 1000 - 3 * 86400});
+  state.stations.push_back({"Thosz Beta", "d", "", "SONS", 1000});
+  state.stations.push_back({"Eeli", "e", "", "NGO", 1000});
+  const auto enemy = [](const std::string& tag) { return tag != "NGO"; };
+  const auto list  = Bases(state, enemy, 1000 + 3600);
+  Check(list.systems == 3 && list.stations == 9 && list.rows.size() == 3 && list.rows[0].system == "Littledove"
+            && list.rows[0].total == 4 && list.rows[1].tags == "2 MAD · 1 KLG" && list.rows[2].system == "Thosz Beta"
+            && list.rows[2].age.empty(),
+        "the base list has a row per system with enemy stations, the most first, other alliances left out");
+  Check(Bases(state, enemy, 1000 + 2 * 86400).rows[0].age == "vor 2 Tg", "an old row says how old");
+}
+
 void WarSystemLists()
 {
   using namespace war_systems;
@@ -3151,6 +3171,7 @@ int main()
   WarBalance();
   WarSystems();
   WarSystemLists();
+  WarBaseList();
   WarFleets();
   NgoSettingsFile();
   SyncTokenSettings();

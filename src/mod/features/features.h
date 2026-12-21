@@ -379,6 +379,10 @@ std::string WarModeCurrentSystem();
 // war_galaxy.cc
 extern const Feature kWarGalaxy;
 
+// war_bases.cc
+// Copies the systems with enemy stations to the clipboard as an image for Discord; the panel's status text.
+std::string WarCopyBaseList();
+
 // war_card.cc
 extern const Feature kWarCard;
 

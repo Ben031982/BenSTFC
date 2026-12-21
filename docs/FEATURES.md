@@ -170,8 +170,10 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   the enemy alliances gets a banner over its star: a red target reticle with crossed swords and, under it, the
   strongest enemy alliance's stations ("82 MAD"); after 24 hours it is faded and says how old. The banner stays at
   every zoom and moves with the map; a star off the screen gets a small banner with an arrow at the screen's edge.
-  Where each star lies is learnt once its name was seen on the map, and kept in the same file. No extra requests.
-  German text. Always installed.
+  Where each star lies is learnt once its name was seen on the map, and kept in the same file. The war mode tab's
+  button "Basenliste für Discord kopieren" puts these systems on the clipboard as an image to paste into Discord: a
+  row per system, the most enemy stations first (at most 25), with the alliances; old rows faded with their age
+  (Windows only). No extra requests. German text. Always installed.
 - See enemy ships in a system while war mode is on: in the system view, a strip at the top of the screen, right of the
   chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM · 2 MAD-Schiffe"), mining
   ships left out. The count is live, from the ships the system view shows (arriving ships count at once, docked or
