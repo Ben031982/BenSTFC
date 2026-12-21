@@ -2999,6 +2999,12 @@ void WarFleets()
   Check(Expire(state, 1300 + kKeepSeconds) && state.fleets.size() == 3 && Expire(state, 1301 + kKeepSeconds)
             && state.fleets.empty(),
         "fleets unseen for half an hour go");
+  Check(state.last.at("e").system == kAxo && state.last.at("e").seen == 1300 && state.last.at("d").system == 7,
+        "where each player's ship was seen last stays after the fleets went");
+  Check(WatchedText({{"Lumi", 1, false, 0}}) == "Lumi (Schiff)"
+            && WatchedText({{"Anna", 2, true, 0}, {"Lumi", 0, true, 0}, {"Bert", 1, false, 0}})
+                   == "Anna (2 Schiffe, Station) · Lumi (Station) · +1 weitere",
+        "the players looked for in a system, at most two by name");
   Check(AgeText(1000, 1059) == "gerade eben" && AgeText(1000, 1180) == "vor 3 Min"
             && AgeText(1000, 8300) == "vor 2 Std",
         "the age of the count");

@@ -191,7 +191,9 @@ Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit 
   Karte stand, in derselben Datei. Bild: `assets/war_banner_target.png` (`tools/draw_war_banner.py`). Im Spiel
   getestet 20.12.: Zoom, Verschieben und Randpfeil passen (Banner auf 1 Pixel beim Stern-Symbol). Danach ganz nah
   gezoomt 1,5-fach, über zwei Stufen zurück (Test steht aus). Offen: Liste für Discord kopierbar.
-- [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) hervorgehoben bzw. gemeldet.
+- [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) im Streifen der Systemansicht
+  („Gesucht: Lumi (Schiff)“ bzw. „GESUCHT · …“) und im Reiter „zuletzt: Schiff in …, Station in …“. Gebaut, noch
+  nicht im Spiel getestet.
 - [ ] **Feind im System** (M): Streifen oben rechts neben dem Chatfenster mit den Schiffen der Gegner-Allianzen (ohne
   Mining-Schiffe) aus der Flottenliste beim Betreten; Lesetest 21.12.: die Liste hat alle Spielerflotten mit Besitzer
   und Mining-Schalter. Gebaut, noch nicht im Spiel getestet. Danach: Windows-Meldung, wenn ein eigenes Schiff oder die

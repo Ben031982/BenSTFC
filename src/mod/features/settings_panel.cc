@@ -1314,6 +1314,12 @@ float BuildWar(SettingsBuilder& b, const Config& config)
     b.Button(right + column - 100, y + 2, 100, 24, "Entfernen", kWarDim, kWarRemoveText,
              SettingsAction::kWarRemovePlayer, static_cast<int32_t>(index));
     y += 30;
+    // Where the war mode saw them: their ship in a system entered, their station.
+    const auto seen = WarWatchedSeen(name);
+    b.Text(right + 12, y - 4, column - 12, 22,
+           seen.empty() ? "noch nirgends gesehen" : "zuletzt: " + announcements::detail::NoParse(seen),
+           kSettingsText * 0.72f, kSettingsGrey);
+    y += 22;
   }
   if (players.empty()) {
     b.Text(right, y, column, 26, "Noch keine Spieler eingetragen", kSettingsText, kSettingsGrey);

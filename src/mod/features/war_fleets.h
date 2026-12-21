@@ -83,8 +83,15 @@ inline std::vector<Fleet> DecodeFleets(std::span<const uint8_t> data, int64_t no
   return fleets;
 }
 
+// Where a player's ship was seen last: kept for the session, for the players looked for.
+struct Sighting {
+  uint64_t system = 0;
+  int64_t  seen   = 0;
+};
+
 struct State {
-  std::map<uint64_t, Fleet> fleets;
+  std::map<uint64_t, Fleet>       fleets;
+  std::map<std::string, Sighting> last; // by user id
 };
 
 // A fleet list: its systems' fleets known before go, its fleets come in (moved when they were elsewhere).
@@ -94,9 +101,12 @@ inline void Apply(State& state, const std::vector<Fleet>& list)
   for (const auto& fleet : list)
     systems.insert(fleet.system);
   std::erase_if(state.fleets, [&](const auto& entry) { return systems.contains(entry.second.system); });
-  for (const auto& fleet : list)
+  for (const auto& fleet : list) {
     if (state.fleets.size() < kMaxFleets || state.fleets.contains(fleet.id))
       state.fleets[fleet.id] = fleet;
+    if (state.last.size() < kMaxFleets || state.last.contains(fleet.user))
+      state.last[fleet.user] = {fleet.system, fleet.seen};
+  }
 }
 
 // Drops fleets unseen for `kKeepSeconds`; true when one went.
@@ -143,6 +153,32 @@ inline std::string ShipsText(const Count& count)
       rest += tags[at].second;
   if (rest > 0)
     text += std::format(" · +{} weitere", rest);
+  return text;
+}
+
+// A player looked for who is in the system: their ships there, whether their station is, and when seen newest.
+struct Watched {
+  std::string name;
+  int32_t     ships   = 0;
+  bool        station = false;
+  int64_t     seen    = 0;
+};
+
+// "Lumi (Schiff) · Anna (2 Schiffe, Station) · +1 weitere": at most two players.
+inline std::string WatchedText(const std::vector<Watched>& found)
+{
+  std::string text;
+  for (size_t at = 0; at < found.size() && at < 2; ++at) {
+    const auto& player = found[at];
+    std::string what;
+    if (player.ships > 0)
+      what = player.ships == 1 ? "Schiff" : std::format("{} Schiffe", player.ships);
+    if (player.station)
+      what += what.empty() ? "Station" : ", Station";
+    text += std::format("{}{} ({})", text.empty() ? "" : " · ", player.name, what);
+  }
+  if (found.size() > 2)
+    text += std::format(" · +{} weitere", found.size() - 2);
   return text;
 }
 

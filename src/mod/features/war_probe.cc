@@ -774,9 +774,38 @@ void WarProbe_ProcessResultInternal_Hook(auto original, void* _this, void* parsi
 
 // --- Toasts ---
 
+std::string WarProbeFieldsOf(il2cpp::Object* object, int depth);
+
+// Round 6 (21.12.), for a notification when the player is attacked: every attack banner (incoming attack, faction
+// attack, fleet battle, station battle, armada attack) as it comes, with its data's fields; at most 40, the other
+// banners as before.
+constexpr int kWarProbeAttackToasts = 40;
+int           war_probe_attack_toasts = 0;
+
+bool WarProbeAttackToast(ToastState state)
+{
+  return state == ToastState::IncomingAttack || state == ToastState::IncomingAttackFaction
+         || state == ToastState::FleetBattle || state == ToastState::StationBattle
+         || state == ToastState::ArmadaIncomingAttack;
+}
+
 void WarProbe_EnqueueToast_Hook(auto original, ToastObserver* _this, Toast* toast)
 {
-  if (toast && war_probe_toasts < kWarProbeToasts) {
+  const bool attack = toast && WarProbeAttackToast(toast->State());
+  if (attack && war_probe_attack_toasts < kWarProbeAttackToasts) {
+    ++war_probe_attack_toasts;
+    std::string line = std::format("[WarProbe] attack banner, state {} at {}, section {}:",
+                                   static_cast<int32_t>(toast->State()), WarProbeLocal(WarProbeNow()),
+                                   static_cast<int32_t>(Hub::CurrentSection()));
+    if (auto* parameters = toast->TextParameters())
+      for (auto* parameter : il2cpp::Items(parameters))
+        if (parameter && il2cpp::ClassName(parameter->klass).ends_with("String"))
+          line += " \"" + il2cpp::ToUtf8(reinterpret_cast<Il2CppString*>(parameter)) + "\"";
+    spdlog::info("{}", line);
+    auto* data = toast->Data();
+    spdlog::info("[WarProbe]   its data {}: {}", data ? il2cpp::ClassName(data->klass) : std::string("none"),
+                 WarProbeFieldsOf(data, 2));
+  } else if (toast && !attack && war_probe_toasts < kWarProbeToasts) {
     ++war_probe_toasts;
     auto*       data = toast->Data();
     std::string line = std::format("[WarProbe] toast state {}, data {}", static_cast<int32_t>(toast->State()),

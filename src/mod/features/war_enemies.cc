@@ -9,6 +9,7 @@
 #include "features/features.h"
 #include "features/war_fleets.h"
 #include "features/war_mode.h"
+#include "features/war_systems.h"
 #include "game/app.h"
 #include "game/hud.h"
 #include "game/navigation.h"
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -60,6 +62,9 @@ auto& war_enemies_low   = *new il2cpp::GcHandle;
 auto& war_enemies_label = *new il2cpp::GcHandle;
 auto& war_enemies_shown = *new std::string;
 auto& war_enemies_said  = *new std::string;
+// The systems' names by id, learnt in the system view, for where a player looked for was seen.
+auto& war_enemies_names = *new std::map<uint64_t, std::string>;
+auto& war_enemies_found = *new std::string;
 int      war_enemies_lines  = 0;
 int64_t  war_enemies_system = 0;
 std::chrono::steady_clock::time_point war_enemies_ticked{};
@@ -254,6 +259,36 @@ void WarEnemiesTake()
   war_fleets::Expire(war_enemies_state, WarEnemiesNow());
 }
 
+// The players looked for who are in `system` (named `name`): their ships there and their stations, as far as the
+// profiles came.
+std::vector<war_fleets::Watched> WarEnemiesWatched(uint64_t system, const std::string& name)
+{
+  std::vector<war_fleets::Watched> found;
+  const auto                       wanted = war_mode::ParseList(Config::Get().ui.war_watch_players, false);
+  if (wanted.empty())
+    return found;
+  const auto entry = [&](const std::string& player) -> war_fleets::Watched* {
+    const auto same = [&](const auto& want) { return war_mode::SameEntry(want, player); };
+    if (player.empty() || !std::ranges::any_of(wanted, same))
+      return nullptr;
+    const auto at = std::ranges::find_if(found, [&](const auto& watched) { return watched.name == player; });
+    return at != found.end() ? &*at : &found.emplace_back(war_fleets::Watched{player});
+  };
+  for (const auto& [id, fleet] : war_enemies_state.fleets)
+    if (fleet.system == system)
+      if (auto* watched = entry(WarUserName(fleet.user))) {
+        ++watched->ships;
+        watched->seen = std::max(watched->seen, fleet.seen);
+      }
+  for (const auto& station : WarSystems().stations)
+    if (station.system == name)
+      if (auto* watched = entry(station.name)) {
+        watched->station = true;
+        watched->seen    = std::max(watched->seen, station.seen);
+      }
+  return found;
+}
+
 void WarEnemiesFrame()
 {
   if (!Config::Get().ui.war_mode) {
@@ -268,8 +303,11 @@ void WarEnemiesFrame()
   WarEnemiesTake();
   auto* label = Hub::CurrentSection() == SectionID::Navigation_System ? WarEnemiesLabel() : nullptr;
   const auto system = label ? WarEnemiesSystem() : 0;
+  const auto hud    = WarModeCurrentSystem();
   if (system != war_enemies_system && system != 0)
-    WarEnemiesLog("system view of '{}': system {}", WarModeCurrentSystem(), system);
+    WarEnemiesLog("system view of '{}': system {}", hud, system);
+  if (system != 0 && !hud.empty() && war_enemies_names.size() < 2000)
+    war_enemies_names[static_cast<uint64_t>(system)] = hud;
   war_enemies_system = system;
   if (!label || system == 0) {
     WarEnemiesHide();
@@ -286,19 +324,38 @@ void WarEnemiesFrame()
                                            });
                                            return enemy ? tag : std::nullopt;
                                          });
-  if (count.tags.empty()) {
+  const auto watched = WarEnemiesWatched(static_cast<uint64_t>(system), hud);
+  const auto found   = war_fleets::WatchedText(watched);
+  if (found != war_enemies_found) {
+    war_enemies_found = found;
+    if (!found.empty())
+      WarEnemiesLog("players looked for in '{}': {}", hud, found);
+  }
+  if (count.tags.empty() && watched.empty()) {
     if (!war_enemies_said.empty())
-      WarEnemiesLog("no enemy ships in '{}' now", WarModeCurrentSystem());
+      WarEnemiesLog("no enemy ships in '{}' now", hud);
     war_enemies_said.clear();
     WarEnemiesHide();
     return;
   }
-  const auto ships = war_fleets::ShipsText(count);
-  const auto top   = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + ships + "</b>";
-  const auto low   = war_fleets::AgeText(count.seen, WarEnemiesNow());
-  if (war_enemies_said != ships) {
-    war_enemies_said = ships;
-    WarEnemiesLog("'{}': {} ({})", WarModeCurrentSystem(), ships, low);
+  int64_t seen = count.seen;
+  for (const auto& player : watched)
+    seen = std::max(seen, player.seen);
+  const auto age = war_fleets::AgeText(seen, WarEnemiesNow());
+  std::string top;
+  std::string low;
+  if (!count.tags.empty()) {
+    const auto ships = war_fleets::ShipsText(count);
+    top = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + ships + "</b>";
+    low = found.empty() ? age : "Gesucht: " + found + "  ·  " + age;
+    if (war_enemies_said != ships) {
+      war_enemies_said = ships;
+      WarEnemiesLog("'{}': {} ({})", hud, ships, age);
+    }
+  } else {
+    war_enemies_said.clear();
+    top = "<b><color=#FF3B30>GESUCHT</color>  ·  " + found + "</b>";
+    low = age;
   }
   WarEnemiesShow(label, top, low);
 }
@@ -321,3 +378,23 @@ void WarFleetsReceived(std::span<const uint8_t> data)
 }
 
 const Feature kWarEnemies{"WarEnemies", nullptr, nullptr, WarEnemiesFrame, ResetWarEnemies};
+
+std::string WarWatchedSeen(std::string_view name)
+{
+  std::string ship;
+  int64_t     newest = 0;
+  for (const auto& [user, sighting] : war_enemies_state.last)
+    if (sighting.seen > newest && war_mode::SameEntry(WarUserName(user), name)) {
+      newest           = sighting.seen;
+      const auto at    = war_enemies_names.find(sighting.system);
+      const auto where = at != war_enemies_names.end() ? at->second : std::string("unbekanntem System");
+      ship = std::format("Schiff in {}, {}", where, war_fleets::AgeText(sighting.seen, WarEnemiesNow()));
+    }
+  std::string station;
+  for (const auto& entry : WarSystems().stations)
+    if (!entry.name.empty() && war_mode::SameEntry(entry.name, name))
+      station = "Station in " + entry.system;
+  if (ship.empty() || station.empty())
+    return ship + station;
+  return ship + "  ·  " + station;
+}

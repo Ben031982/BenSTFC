@@ -854,6 +854,14 @@ std::optional<std::string> WarUserAlliance(std::string_view user)
   return entry.tag;
 }
 
+std::string WarUserName(std::string_view user)
+{
+  raid_list::Entry entry;
+  entry.user = std::string(user);
+  std::scoped_lock lock(war_mode_mutex);
+  return WarModeName(entry) ? entry.name : std::string();
+}
+
 std::string WarPlayerAlliance(std::string_view name)
 {
   std::scoped_lock lock(war_mode_mutex);

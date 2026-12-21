@@ -351,6 +351,8 @@ std::optional<int32_t> WarDiplomacyStatus(std::string_view tag);
 std::string WarPlayerAlliance(std::string_view name);
 // The alliance tag of the player with this user id: empty without an alliance, none while the profile is not there.
 std::optional<std::string> WarUserAlliance(std::string_view user);
+// The name of the player with this user id, from the profiles the game loaded; empty while it is not there.
+std::string WarUserName(std::string_view user);
 // The raid list (raid_list.h) of the scans made while the war mode is on; game thread only. The version changes
 // with every change, for the panel to show it again.
 const raid_list::State& RaidList();
@@ -384,6 +386,9 @@ extern const Feature kWarCard;
 extern const Feature kWarEnemies;
 // A fleet list the server sent (DeployedFleets), for the enemy ships in the system view; from any thread.
 void WarFleetsReceived(std::span<const uint8_t> data);
+// Where the player looked for with this name was seen: "Schiff in Axo'Tae, vor 12 Min · Station in Littledove";
+// empty when nowhere yet. Game thread only.
+std::string WarWatchedSeen(std::string_view name);
 
 // refinery_all.cc
 extern const Feature kRefineryAll;
