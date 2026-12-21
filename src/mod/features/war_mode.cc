@@ -268,6 +268,10 @@ void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsin
         if (Config::Get().ui.war_mode)
           WarModeLists(bytes->Span());
         break;
+      case EntityGroup::Kind::DeployedFleets:
+        if (Config::Get().ui.war_mode)
+          WarFleetsReceived(bytes->Span());
+        break;
       default:
         break;
       }
@@ -838,6 +842,16 @@ std::optional<int32_t> WarDiplomacyStatus(std::string_view tag)
         return status->second;
     }
   return std::nullopt;
+}
+
+std::optional<std::string> WarUserAlliance(std::string_view user)
+{
+  raid_list::Entry entry;
+  entry.user = std::string(user);
+  std::scoped_lock lock(war_mode_mutex);
+  if (!WarModeName(entry))
+    return std::nullopt;
+  return entry.tag;
 }
 
 std::string WarPlayerAlliance(std::string_view name)

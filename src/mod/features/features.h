@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -348,6 +349,8 @@ std::string            WarAllianceName(std::string_view tag);
 std::optional<int32_t> WarDiplomacyStatus(std::string_view tag);
 // The alliance tag of the player with this name, from the player profiles the game loaded; empty when unknown.
 std::string WarPlayerAlliance(std::string_view name);
+// The alliance tag of the player with this user id: empty without an alliance, none while the profile is not there.
+std::optional<std::string> WarUserAlliance(std::string_view user);
 // The raid list (raid_list.h) of the scans made while the war mode is on; game thread only. The version changes
 // with every change, for the panel to show it again.
 const raid_list::State& RaidList();
@@ -376,6 +379,11 @@ extern const Feature kWarGalaxy;
 
 // war_card.cc
 extern const Feature kWarCard;
+
+// war_enemies.cc
+extern const Feature kWarEnemies;
+// A fleet list the server sent (DeployedFleets), for the enemy ships in the system view; from any thread.
+void WarFleetsReceived(std::span<const uint8_t> data);
 
 // refinery_all.cc
 extern const Feature kRefineryAll;

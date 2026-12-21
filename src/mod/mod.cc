@@ -234,6 +234,8 @@ constexpr const Feature* kFeatures[] = {
     &kWarCard,
     // war_galaxy.cc
     &kWarGalaxy,
+    // war_enemies.cc
+    &kWarEnemies,
     // refinery_all.cc
     &kRefineryAll,
     // officer_tabs.cc

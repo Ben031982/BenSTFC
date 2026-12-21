@@ -23,6 +23,7 @@
 #include "features/officer_tabs.h"
 #include "features/raid_list.h"
 #include "features/war_balance.h"
+#include "features/war_fleets.h"
 #include "features/war_systems.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
@@ -2944,6 +2945,63 @@ void WarSystemLists()
         "a player list without a system goes after a while");
 }
 
+std::string WarFleetEntry(uint64_t id, const std::string& user, uint64_t system, uint64_t kind, uint64_t state,
+                          bool mining)
+{
+  auto fleet = WarListField(1, user) + WarListVarint(2 << 3) + WarListVarint(state)
+               + WarListField(5, WarListVarint(2 << 3) + WarListVarint(system)) + WarListVarint(6 << 3)
+               + WarListVarint(kind);
+  if (mining)
+    fleet += WarListVarint(42 << 3) + WarListVarint(1);
+  return WarListField(1, WarListVarint(1 << 3) + WarListVarint(id) + WarListField(2, fleet));
+}
+
+void WarFleets()
+{
+  using namespace war_fleets;
+  constexpr uint64_t kAxo     = 925162490;
+  const auto         message = WarFleetEntry(11, "a", kAxo, 1, 0, false) + WarFleetEntry(12, "mar_6", kAxo, 2, 0, false)
+                       + WarFleetEntry(13, "b", kAxo, 1, 0, true) + WarFleetEntry(14, "c", kAxo, 1, 5, false)
+                       + WarFleetEntry(15, "d", kAxo, 1, 0, false);
+  const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(message.data()), message.size());
+  const auto                     list = DecodeFleets(bytes, 1000);
+  Check(list.size() == 4 && list[0].id == 11 && list[0].user == "a" && list[0].system == kAxo
+            && !list[0].mining && list[1].mining && list[2].mining && list[3].seen == 1000,
+        "a fleet list gives the players' fleets with system and mining flag; the game's own fleets left out");
+  Check(DecodeFleets(bytes.first(bytes.size() - 2), 1000).size() == 3, "a cut fleet list gives what it can read");
+
+  const auto enemy = [](const std::string& user) -> std::optional<std::string> {
+    if (user == "a" || user == "b" || user == "c")
+      return "MAD";
+    if (user == "e")
+      return "KLG";
+    return std::nullopt;
+  };
+  State state;
+  Apply(state, list);
+  auto count = CountIn(state, kAxo, enemy);
+  Check(count.tags.size() == 1 && count.tags.at("MAD") == 1 && count.seen == 1000,
+        "the enemy ships of a system leave out mining fleets and other alliances");
+  Check(ShipsText(count) == "1 MAD-Schiff", "one enemy ship is named in the singular");
+
+  Apply(state, {{15, "d", 7, false, 1100}, {16, "e", kAxo, false, 1100}, {17, "e", kAxo, false, 1100}});
+  count = CountIn(state, kAxo, enemy);
+  Check(count.tags.size() == 1 && count.tags.at("KLG") == 2 && state.fleets.at(15).system == 7,
+        "a new list of a system replaces its fleets known before; a fleet seen elsewhere moved");
+  Apply(state, {{11, "a", kAxo, false, 1200}});
+  count = CountIn(state, kAxo, enemy);
+  Check(ShipsText(count) == "1 MAD-Schiff" && count.seen == 1200, "the newest list of a system counts");
+  Apply(state, {{16, "e", kAxo, false, 1300}, {17, "e", kAxo, false, 1300}, {11, "a", kAxo, false, 1300}});
+  Check(ShipsText(CountIn(state, kAxo, enemy)) == "2 KLG-Schiffe · 1 MAD-Schiff",
+        "the alliance with the most ships comes first");
+  Check(Expire(state, 1300 + kKeepSeconds) && state.fleets.size() == 3 && Expire(state, 1301 + kKeepSeconds)
+            && state.fleets.empty(),
+        "fleets unseen for half an hour go");
+  Check(AgeText(1000, 1059) == "gerade eben" && AgeText(1000, 1180) == "vor 3 Min"
+            && AgeText(1000, 8300) == "vor 2 Std",
+        "the age of the count");
+}
+
 void WarBalance()
 {
   using namespace war_balance;
@@ -3076,6 +3134,7 @@ int main()
   WarBalance();
   WarSystems();
   WarSystemLists();
+  WarFleets();
   NgoSettingsFile();
   SyncTokenSettings();
   NgoSettingsTemplate();
