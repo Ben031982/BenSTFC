@@ -1,6 +1,6 @@
-// The NGO War Edition's enemy ships in a system, while the war mode is on: in the system view, a large strip at the
-// top of the screen, under the chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM ·
-// 2 MAD-Schiffe"), mining ones left out, and how old the count is. It hangs on a layer of its own over the HUD's
+// The NGO War Edition's enemy ships in a system, while the war mode is on: in the system view, a strip at the top of
+// the screen, right of the chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM ·
+// 2 MAD-Schiffe"), mining ones left out, and how old the count is. It hangs on a layer of its own in the HUD's
 // canvas. The count comes from the fleet lists the game receives on entering a system (war_fleets.h, by way of
 // war_mode.cc); without enemy ships there is no strip. Ships arriving or leaving after the list are not seen, so the
 // strip says when the list came. Reads only; nothing is sent to the server.
@@ -42,7 +42,12 @@ constexpr unity::Color kWarEnemiesSmall{0.72f, 0.78f, 0.84f, 1};
 constexpr unity::Color kWarEnemiesGlow{1, 0.23f, 0.19f, 0.28f};
 constexpr float        kWarEnemiesHeight = 104;
 constexpr float        kWarEnemiesIcon   = 88;
-constexpr float        kWarEnemiesTop    = 240;
+// The strip's left edge right of the screen's centre and its top under the screen's top edge, in the HUD canvas's
+// units: the chat preview sits in the middle, its button ending about 140 pixels right of the centre; the strip
+// keeps about 40 pixels from it. At three quarters, the strip is about a fifth taller than the chat preview.
+constexpr float        kWarEnemiesLeft   = 300;
+constexpr float        kWarEnemiesTop    = 12;
+constexpr float        kWarEnemiesScale  = 0.75f;
 constexpr int          kWarEnemiesLines  = 60;
 
 auto& war_enemies_mutex = *new std::mutex;
@@ -182,8 +187,9 @@ bool WarEnemiesBuild(unity::Component* label)
     unity::Destroy(layer->gameObject());
     return false;
   }
-  glow->transform()->As<unity::RectTransform>()->Place({0.5f, 1}, {0.5f, 1}, {0.5f, 1}, {600, kWarEnemiesHeight + 16},
-                                                       {0, -kWarEnemiesTop + 8});
+  auto* strip = glow->transform()->As<unity::RectTransform>();
+  strip->Place({0.5f, 1}, {0.5f, 1}, {0, 1}, {600, kWarEnemiesHeight + 16}, {kWarEnemiesLeft, -kWarEnemiesTop});
+  strip->SetLocalScale({kWarEnemiesScale, kWarEnemiesScale, 1});
   edge->transform()->As<unity::RectTransform>()->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-16, -16}, {0, 0});
   back->transform()->As<unity::RectTransform>()->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-6, -6}, {0, 0});
   mark->transform()->As<unity::RectTransform>()->Place({0, 0.5f}, {0, 0.5f}, {0, 0.5f},

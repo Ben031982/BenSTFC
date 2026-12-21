@@ -172,8 +172,8 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   every zoom and moves with the map; a star off the screen gets a small banner with an arrow at the screen's edge.
   Where each star lies is learnt once its name was seen on the map, and kept in the same file. No extra requests.
   German text. Always installed.
-- See enemy ships in a system while war mode is on: in the system view, a large strip at the top of the screen, under
-  the chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM · 2 MAD-Schiffe"), mining ships left out, and how
+- See enemy ships in a system while war mode is on: in the system view, a strip at the top of the screen, right of the
+  chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM · 2 MAD-Schiffe"), mining ships left out, and how
   old the count is. It comes from the fleet list the game receives on entering a system; ships that arrive or leave
   afterwards are not seen until the next list. Without enemy ships there is no strip. No extra requests. German
   text. Always installed.
