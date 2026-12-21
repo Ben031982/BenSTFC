@@ -192,7 +192,7 @@ Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit 
   getestet 20.12.: Zoom, Verschieben und Randpfeil passen (Banner auf 1 Pixel beim Stern-Symbol). Danach ganz nah
   gezoomt 1,5-fach, über zwei Stufen zurück (Test steht aus). Offen: Liste für Discord kopierbar.
 - [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) hervorgehoben bzw. gemeldet.
-- [ ] **Feind im System** (M): Streifen unter dem Systemnamen mit den Schiffen der Gegner-Allianzen (ohne
+- [ ] **Feind im System** (M): großer Streifen oben unter dem Chatfenster mit den Schiffen der Gegner-Allianzen (ohne
   Mining-Schiffe) aus der Flottenliste beim Betreten; Lesetest 21.12.: die Liste hat alle Spielerflotten mit Besitzer
   und Mining-Schalter. Gebaut, noch nicht im Spiel getestet. Danach: Windows-Meldung, wenn ein eigenes Schiff oder die
   Station angegriffen wird.

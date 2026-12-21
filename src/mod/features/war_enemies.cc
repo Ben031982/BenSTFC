@@ -1,8 +1,9 @@
-// The NGO War Edition's enemy ships in a system, while the war mode is on: in the system view, a strip under the
-// system's name says how many ships of the enemy alliances are there ("FEIND IM SYSTEM · 2 MAD-Schiffe"), mining ones
-// left out, and how old that is. The count comes from the fleet lists the game receives on entering a system
-// (war_fleets.h, by way of war_mode.cc); without enemy ships there is no strip. Ships arriving or leaving after the
-// list are not seen, so the strip says when the list came. Reads only; nothing is sent to the server.
+// The NGO War Edition's enemy ships in a system, while the war mode is on: in the system view, a large strip at the
+// top of the screen, under the chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM ·
+// 2 MAD-Schiffe"), mining ones left out, and how old the count is. It hangs on a layer of its own over the HUD's
+// canvas. The count comes from the fleet lists the game receives on entering a system (war_fleets.h, by way of
+// war_mode.cc); without enemy ships there is no strip. Ships arriving or leaving after the list are not seen, so the
+// strip says when the list came. Reads only; nothing is sent to the server.
 
 #include "config.h"
 #include "features/features.h"
@@ -38,8 +39,10 @@ namespace
 constexpr unity::Color kWarEnemiesRed{1, 0.23f, 0.19f, 1};
 constexpr unity::Color kWarEnemiesBack{0.04f, 0.04f, 0.06f, 0.92f};
 constexpr unity::Color kWarEnemiesSmall{0.72f, 0.78f, 0.84f, 1};
-constexpr float        kWarEnemiesHeight = 46;
-constexpr float        kWarEnemiesIcon   = 38;
+constexpr unity::Color kWarEnemiesGlow{1, 0.23f, 0.19f, 0.28f};
+constexpr float        kWarEnemiesHeight = 104;
+constexpr float        kWarEnemiesIcon   = 88;
+constexpr float        kWarEnemiesTop    = 96;
 constexpr int          kWarEnemiesLines  = 60;
 
 auto& war_enemies_mutex = *new std::mutex;
@@ -89,8 +92,8 @@ int64_t WarEnemiesSystem()
 
 void WarEnemiesDestroy()
 {
-  if (auto* root = war_enemies_root.Get<unity::GameObject>(); unity::Alive(root))
-    unity::Destroy(root);
+  if (auto* layer = war_enemies_root.Get<unity::GameObject>(); unity::Alive(layer))
+    unity::Destroy(layer);
   war_enemies_root.Reset();
   war_enemies_top.Reset();
   war_enemies_low.Reset();
@@ -100,8 +103,8 @@ void WarEnemiesDestroy()
 
 void WarEnemiesHide()
 {
-  if (auto* root = war_enemies_root.Get<unity::GameObject>(); unity::Alive(root))
-    root->SetActive(false);
+  if (auto* layer = war_enemies_root.Get<unity::GameObject>(); unity::Alive(layer))
+    layer->SetActive(false);
   war_enemies_shown.clear();
 }
 
@@ -131,7 +134,7 @@ unity::TMP_Text* WarEnemiesText(const char* name, unity::Transform* parent, il2c
   auto*            text = rect ? rect->gameObject()->AddComponent<unity::TextMeshProUGUI>() : nullptr;
   if (!text)
     return nullptr;
-  rect->Place({0, 1}, {1, 1}, {0, 1}, {-(kWarEnemiesIcon + 18), height}, {kWarEnemiesIcon + 10, -top});
+  rect->Place({0, 1}, {1, 1}, {0, 1}, {-(kWarEnemiesIcon + 40), height}, {kWarEnemiesIcon + 22, -top});
   text->SetFont(font);
   text->SetFontSize(size);
   text->SetAlignment(unity::TMP_Text::Alignment::Left);
@@ -142,71 +145,86 @@ unity::TMP_Text* WarEnemiesText(const char* name, unity::Transform* parent, il2c
   return text;
 }
 
-// The strip under the system name label: a red edge, a dark box, the target reticle and two lines.
+// The HUD's canvas: the outermost UI object above the system name label.
+unity::RectTransform* WarEnemiesCanvas(unity::Component* label)
+{
+  unity::RectTransform* canvas = nullptr;
+  for (auto* at = label->transform(); at; at = at->parent())
+    if (auto* rect = at->As<unity::RectTransform>())
+      canvas = rect;
+  return canvas;
+}
+
+// The layer over the HUD's canvas and, at its top centre, the strip: a red glow and edge, a dark box, the target
+// reticle and two lines.
 bool WarEnemiesBuild(unity::Component* label)
 {
   WarEnemiesDestroy();
-  auto* name = label->gameObject()->GetComponent<unity::TextMeshProUGUI>();
-  auto* font = name ? name->font() : nullptr;
-  auto* icon = war_enemies_icon.Load(g_embeddedWarTargetImage, g_embeddedWarTargetImage_SIZE, true)
-                   ? war_enemies_icon.Sprite()
-                   : nullptr;
-  if (!font || !icon)
+  auto* name   = label->gameObject()->GetComponent<unity::TextMeshProUGUI>();
+  auto* font   = name ? name->font() : nullptr;
+  auto* canvas = WarEnemiesCanvas(label);
+  auto* icon   = war_enemies_icon.Load(g_embeddedWarTargetImage, g_embeddedWarTargetImage_SIZE, true)
+                     ? war_enemies_icon.Sprite()
+                     : nullptr;
+  if (!font || !icon || !canvas)
     return false;
   il2cpp::GcHandle root;
-  auto*            rect = unity::CreateUiObject("NgoWarEnemies", label->transform(), root);
-  if (!rect)
+  auto*            layer = unity::CreateUiObject("NgoWarEnemiesLayer", canvas, root);
+  if (!layer)
     return false;
-  rect->Place({0, 0}, {0, 0}, {0, 1}, {300, kWarEnemiesHeight}, {0, -6});
-  auto* edge = rect->gameObject()->AddComponent<unity::Image>();
-  auto* back = WarEnemiesImage("NgoWarEnemiesBack", rect, kWarEnemiesBack, nullptr);
-  auto* mark = WarEnemiesImage("NgoWarEnemiesIcon", rect, {1, 1, 1, 1}, icon);
-  auto* top  = WarEnemiesText("NgoWarEnemiesTop", rect, font, 3, 22, 18);
-  auto* low  = WarEnemiesText("NgoWarEnemiesLow", rect, font, 25, 17, 13);
-  if (!edge || !back || !mark || !top || !low) {
-    unity::Destroy(rect->gameObject());
+  layer->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {0, 0}, {0, 0});
+  layer->SetAsLastSibling();
+  auto* glow = WarEnemiesImage("NgoWarEnemies", layer, kWarEnemiesGlow, nullptr);
+  auto* edge = glow ? WarEnemiesImage("NgoWarEnemiesEdge", glow->transform(), kWarEnemiesRed, nullptr) : nullptr;
+  auto* back = edge ? WarEnemiesImage("NgoWarEnemiesBack", edge->transform(), kWarEnemiesBack, nullptr) : nullptr;
+  auto* mark = edge ? WarEnemiesImage("NgoWarEnemiesIcon", edge->transform(), {1, 1, 1, 1}, icon) : nullptr;
+  auto* top  = edge ? WarEnemiesText("NgoWarEnemiesTop", edge->transform(), font, 10, 52, 46) : nullptr;
+  auto* low  = edge ? WarEnemiesText("NgoWarEnemiesLow", edge->transform(), font, 62, 32, 26) : nullptr;
+  if (!glow || !edge || !back || !mark || !top || !low) {
+    unity::Destroy(layer->gameObject());
     return false;
   }
-  edge->SetRaycastTarget(false);
-  edge->SetColor(kWarEnemiesRed);
-  back->transform()->As<unity::RectTransform>()->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-4, -4}, {0, 0});
+  glow->transform()->As<unity::RectTransform>()->Place({0.5f, 1}, {0.5f, 1}, {0.5f, 1}, {600, kWarEnemiesHeight + 16},
+                                                       {0, -kWarEnemiesTop + 8});
+  edge->transform()->As<unity::RectTransform>()->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-16, -16}, {0, 0});
+  back->transform()->As<unity::RectTransform>()->Place({0, 0}, {1, 1}, {0.5f, 0.5f}, {-6, -6}, {0, 0});
   mark->transform()->As<unity::RectTransform>()->Place({0, 0.5f}, {0, 0.5f}, {0, 0.5f},
-                                                       {kWarEnemiesIcon, kWarEnemiesIcon}, {5, 0});
+                                                       {kWarEnemiesIcon, kWarEnemiesIcon}, {10, 0});
   low->SetColor(kWarEnemiesSmall);
-  rect->gameObject()->SetActive(true);
+  layer->gameObject()->SetActive(true);
   war_enemies_root  = std::move(root);
   war_enemies_top   = il2cpp::GcHandle::Strong(top);
   war_enemies_low   = il2cpp::GcHandle::Strong(low);
   war_enemies_label = il2cpp::GcHandle::Weak(label);
-  if (auto* area = label->transform()->As<unity::RectTransform>()) {
-    const auto size = area->sizeDelta();
-    WarEnemiesLog("strip built under the system name (label size {:.0f} x {:.0f})", size.x, size.y);
-  }
+  const auto area = layer->rect();
+  WarEnemiesLog("strip built at the top of the HUD canvas (layer {:.0f} x {:.0f})", area.width, area.height);
   return true;
 }
 
 // Shows `top` and `low` in the strip, sized to the longer line.
 void WarEnemiesShow(unity::Component* label, const std::string& top, const std::string& low)
 {
-  if (war_enemies_label.Get<unity::Component>() != label || !war_enemies_root.Get<unity::GameObject>()
-      || !unity::Alive(war_enemies_root.Get<unity::GameObject>()))
+  auto* layer = war_enemies_root.Get<unity::GameObject>();
+  if (war_enemies_label.Get<unity::Component>() != label || !unity::Alive(layer)) {
     if (!WarEnemiesBuild(label))
       return;
-  auto* root      = war_enemies_root.Get<unity::GameObject>();
-  auto* top_text  = war_enemies_top.Get<unity::TMP_Text>();
-  auto* low_text  = war_enemies_low.Get<unity::TMP_Text>();
-  const auto shown = top + "\n" + low;
-  if (!unity::Alive(top_text) || !unity::Alive(low_text))
+    layer = war_enemies_root.Get<unity::GameObject>();
+  }
+  auto*      top_text = war_enemies_top.Get<unity::TMP_Text>();
+  auto*      low_text = war_enemies_low.Get<unity::TMP_Text>();
+  const auto shown    = top + "\n" + low;
+  if (!unity::Alive(layer) || !unity::Alive(top_text) || !unity::Alive(low_text))
     return;
-  root->SetActive(true);
+  layer->SetActive(true);
   if (war_enemies_shown == shown)
     return;
   war_enemies_shown = shown;
   top_text->SetText(top);
   low_text->SetText(low);
   const auto width = std::max(top_text->preferredWidth(), low_text->preferredWidth());
-  if (auto* rect = root->transform()->As<unity::RectTransform>())
-    rect->SetSizeDelta({width + kWarEnemiesIcon + 26, kWarEnemiesHeight});
+  auto*      glow  = top_text->transform()->parent()->parent();
+  if (auto* rect = glow ? glow->As<unity::RectTransform>() : nullptr)
+    rect->SetSizeDelta({width + kWarEnemiesIcon + 64, kWarEnemiesHeight + 16});
 }
 
 // The fleet lists that came, into the known fleets; the lists' systems replace what was known there.
@@ -268,8 +286,8 @@ void WarEnemiesFrame()
     return;
   }
   const auto ships = war_fleets::ShipsText(count);
-  const auto top   = "<b><color=#FF3B30>FEIND IM SYSTEM</color></b>  ·  " + ships;
-  const auto low   = "beim Betreten gezählt, " + war_fleets::AgeText(count.seen, WarEnemiesNow());
+  const auto top   = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + ships + "</b>";
+  const auto low   = war_fleets::AgeText(count.seen, WarEnemiesNow());
   if (war_enemies_said != ships) {
     war_enemies_said = ships;
     WarEnemiesLog("'{}': {} ({})", WarModeCurrentSystem(), ships, low);
