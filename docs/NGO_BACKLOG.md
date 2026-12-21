@@ -149,16 +149,14 @@ Release 2.0 veröffentlicht 20.12.2026 als `v1.1.11.2-ngo.1`. Für 2.5 besproche
 Allianzen – PvP der Kampfschiffe, Mining-Überfälle, Stationsangriffe, Gebiete und gestohlene TCs. Nur Anzeige aus dem,
 was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Discord-Bild `NGO/ngo-war-edition-2.5.png`.
 
-Reihenfolge der offenen Punkte (festgelegt 20.12.):
-1. **Schildzeit auf der Spielerkarte** – zuerst kleiner Lesetest, ob die Karte das Schildende ohne Scan bekommt.
-2. **Zielliste / Beute-Rangliste** – nutzt dieselben Scan- und Schilddaten; Darstellung per Mockup entscheiden.
-3. **Feind im System** – baut auf den Spielerlisten beim Betreten eines Systems auf (Schritt 4).
-4. **Spieler-Suche** – dieselbe Erkennung wie 3, nur für die gesuchten Namen.
-5. **Basenkarte: Liste für Discord** – klein, Abschluss der Basenkarte.
-6. **Kriegsbilanz: Gebiete und TCs** und 7. **Angriffsziele** – zusammen, beide brauchen die Gebietsdaten
+Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit und Zielliste waren schon gebaut):
+1. **Feind im System** – baut auf den Spielerlisten beim Betreten eines Systems auf (Schritt 4).
+2. **Spieler-Suche** – dieselbe Erkennung wie 1, nur für die gesuchten Namen.
+3. **Basenkarte: Liste für Discord** – klein, Abschluss der Basenkarte.
+4. **Kriegsbilanz: Gebiete und TCs** und 5. **Angriffsziele** – zusammen, beide brauchen die Gebietsdaten
    (Lesetest dazu).
-8. **Gegner-Steckbrief** (Extra), wenn Zeit bleibt.
-9. Vor dem Release: Diagnosezeilen `[WarGalaxy]` kürzen, Lesetest-Schalter in der CI prüfen, Gesamttest, Release.
+6. **Gegner-Steckbrief** (Extra), wenn Zeit bleibt.
+7. Vor dem Release: Diagnosezeilen `[WarGalaxy]` kürzen, Lesetest-Schalter in der CI prüfen, Gesamttest, Release.
 
 - [ ] **Lesetest Krieg** (S) – *gebaut 20.12. (freigegeben), nur Spielwiese*: `war_probe.cc`, Präfix `[WarProbe]`. Rohe
   Serverdaten der Arten Diplomatie, Station, System, Spieler-/Allianzprofil, Gebiete, Kampfberichte; Toasts (Angriff,
@@ -174,15 +172,16 @@ Reihenfolge der offenen Punkte (festgelegt 20.12.):
   `war_watch_players`) – gleiches Prinzip wie das Sync-Token-Feld. Knopf „Aus Diplomatie übernehmen“ (Feind-Markierungen
   des Spiels). Bei „an“ ein Kriegs-Ladebild statt des NGO-Ladebilds (wirkt ab dem nächsten Start; gebaut mit
   Schritt 4, `assets/loadingscreen_war.png`).
-- [ ] **Zielliste / Beute-Rangliste** (M) – *entschieden 20.12.*: jeder Scan wird gemerkt (Spieler, Allianz, System,
+- [x] **Zielliste / Beute-Rangliste** (M) – *gebaut als Reiter „Raidliste“ (Schritt 2)*: jeder Scan wird gemerkt (Spieler, Allianz, System,
   Schild aus seit … / läuft noch …, Beute, Alter des Scans); oben ohne Schild nach Beute, darunter mit Schild und
   Countdown. Darstellung noch offen; dazu eine kurze Anzeige an der Station in der Systemansicht (nach Auswertung
   Runde 2).
-- [ ] **Schildzeit auf der Spielerkarte** (M) – *Idee Admiral 20.12.*: im Kriegsmodus statt „GESCHÜTZT“ auf der
+- [x] **Schildzeit auf der Spielerkarte** (M) – *Idee Admiral 20.12., gebaut in Schritt 2 (`war_card.cc`)*: im Kriegsmodus statt „GESCHÜTZT“ auf der
   Karte einer fremden Station „Schild bis 18:27 · noch 2 h 53 min“ bzw. „Schild aus seit 14:15 · seit 1 h 19 min“;
   ohne bekannte Zeit „Schildzeit: erst scannen“. Kriegsmodus aus = Karte wie im Spiel. Schildende laut Runde 2 aus
-  dem Scan sekundengenau (gegengeprüft bei Solray). Offen (kleiner Lesetest): ob die Karte schon ohne Scan das
-  Schildende bekommt – sie zeigt „GESCHÜTZT“ ja ohne Scan.
+  dem Scan sekundengenau (gegengeprüft bei Solray). Im Spiel getestet 21.12.: Das Schildende kommt auch ohne Scan
+  aus den Daten der Karte (sekundengenau); bei einer Station ohne Schild kennt das Spiel das Ende des letzten Schilds
+  und ist damit aktueller als ein alter Scan (in der ersten Sekunde steht kurz noch der Wert aus dem Scan).
 - [x] **Kriegsliste** – aufgegangen im Reiter „Kriegsmodus“.
 - [ ] **Basenkarte** (L) – *Schritt 4 gebaut 20.12., Banner (Variante C, Fadenkreuz mit Schwertern) freigegeben
   20.12.*: jede gesehene Station 7 Tage je System gemerkt (`community_patch_war_systems.toml`), gescannt oder aus
