@@ -174,6 +174,12 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   button "Basenliste für Discord kopieren" puts these systems on the clipboard as an image to paste into Discord: a
   row per system, the most enemy stations first (at most 25), with the alliances; old rows faded with their age
   (Windows only). No extra requests. German text. Always installed.
+- See the enemy's next territory defense while war mode is on: a red panel under the own defense panel (top right,
+  under the Help All / Engage / Claim drawer) names the territory of an enemy alliance whose takeover window comes
+  next, with its tier, day, time and countdown ("Gegner [MAD]: Abilakk (Stufe 2)", "Di 12:00 Uhr, in 1 T 3 Std");
+  while the window runs it is brighter and says how long it still runs. From the territory plans and owners the game
+  receives at start. Alliance tags written with Cyrillic letters that look Latin ("GОLD") count as the Latin tag.
+  No extra requests. German text. Installed with `galacticanomalytimerhooks`.
 - See enemy ships in a system while war mode is on: in the system view, a strip at the top of the screen, right of the
   chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM · 2 MAD-Schiffe"), mining
   ships left out. The count is live, from the ships the system view shows (arriving ships count at once, docked or

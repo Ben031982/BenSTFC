@@ -25,6 +25,7 @@
 #include "features/war_balance.h"
 #include "features/war_fleets.h"
 #include "features/war_systems.h"
+#include "features/war_territories.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
 #include "features/window_placement.h"
@@ -2397,6 +2398,9 @@ void WarModeLists()
             && ParseList("", false).empty(),
         "a war list keeps each entry once, ignoring case");
   Check(JoinList(ParseList(" SONS ,TNIT", true)) == "SONS, TNIT", "a war list is written back comma-separated");
+  Check(SameEntry("GOLD", "G\xD0\x9ELD") && SameEntry("gold", "G\xD0\x9ELD") && !SameEntry("GOLD", "GOLF")
+            && SameEntry("Ännä", "Ännä") && !SameEntry("Ä", "ä"),
+        "a tag with a Cyrillic letter that looks Latin is the same tag");
   std::vector<std::string> list{"SONS"};
   Check(Add(list, "sons", true) == Added::kKnown && Add(list, " ", true) == Added::kEmpty
             && Add(list, "[TNIT]", true) == Added::kAdded && list.back() == "TNIT",
@@ -2906,6 +2910,31 @@ std::string WarListNode(uint64_t id, const std::vector<std::string>& users)
   return WarListField(1, WarListVarint(1 << 3) + WarListVarint(id) + WarListField(2, places));
 }
 
+void WarTerritories()
+{
+  using namespace war_territories;
+  // Monday 28.12.2026 08:29 UTC; Abilakk: Tuesday 11:00 UTC for 45 minutes (read test of 21.12.).
+  const int64_t now = 1798446540;
+  Check(NextStart({2, 11, 45}, now) == 1798542000, "the next window is the plan's weekday and UTC hour");
+  Check(NextStart({1, 8, 30}, now) == 1798444800, "a window that has begun but not ended is the next one");
+  Check(NextStart({1, 7, 30}, now) == 1798444800 - 3600 + 7 * 86400, "an ended window comes again a week later");
+  Check(NextStart({7, 8, 30}, now) == 0 && NextStart({1, 8, 0}, now) == 0, "an impossible plan has no window");
+  const std::map<int64_t, Territory> territories{{1, {2, {{2, 11, 45}}}}, {2, {1, {{1, 9, 30}}}},
+                                                  {3, {3, {{0, 17, 60}}}}};
+  const std::map<int64_t, int64_t> owners{{1, 50}, {2, 60}, {3, 50}, {4, 50}};
+  const auto enemy = [](int64_t alliance) { return alliance == 50; };
+  const auto next  = NextEnemy(territories, owners, enemy, now);
+  Check(next && next->territory == 1 && next->alliance == 50 && next->tier == 2 && next->end == 1798542000 + 2700,
+        "the next enemy defense is the enemy territory whose window comes first, others left out");
+  Check(!NextEnemy(territories, owners, [](int64_t) { return false; }, now), "no enemy territory, no panel");
+  Check(PanelText(*next, "MAD", "Abilakk", 1798542000 + 1320)
+            == "Gegner [MAD]: Abilakk (Stufe 2)\nläuft gerade, noch 23 Min",
+        "a running window says how long it still runs");
+  const auto text = PanelText(*next, "MAD", "", now);
+  Check(text.starts_with("Gegner [MAD]: 1 (Stufe 2)\nDi ") && text.ends_with(", in 1 T 2 Std"),
+        "the panel names the day, the time and the countdown");
+}
+
 void WarBaseList()
 {
   using namespace war_systems;
@@ -3172,6 +3201,7 @@ int main()
   WarSystems();
   WarSystemLists();
   WarBaseList();
+  WarTerritories();
   WarFleets();
   NgoSettingsFile();
   SyncTokenSettings();

@@ -5,7 +5,9 @@
 // while the war mode is off. The logic without the game, so it can be tested; war_mode.cc reads the game's diplomacy
 // and the settings panel shows the tab.
 
+#include <algorithm>
 #include <cstddef>
+#include <iterator>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -55,16 +57,43 @@ inline const char* DiplomacyText(int32_t status)
 inline char WarLower(char c)
 { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
 
-// Two entries are the same when they differ only in ASCII case.
-inline bool SameEntry(std::string_view a, std::string_view b)
+// An entry for comparing: ASCII lower case, and the Cyrillic letters that look like Latin ones as those (tags such as
+// "GОLD" are written with a Cyrillic О, read test of 21.12.).
+inline std::string Folded(std::string_view text)
 {
-  if (a.size() != b.size())
-    return false;
-  for (size_t i = 0; i < a.size(); ++i)
-    if (WarLower(a[i]) != WarLower(b[i]))
-      return false;
-  return true;
+  // Cyrillic capitals and small letters (UTF-8 lead byte, second byte) to the Latin letter they look like.
+  struct Lookalike {
+    unsigned char lead, second;
+    char          latin;
+  };
+  static constexpr Lookalike kLookalikes[] = {
+      {0xD0, 0x90, 'a'}, {0xD0, 0x92, 'b'}, {0xD0, 0x95, 'e'}, {0xD0, 0x9A, 'k'}, {0xD0, 0x9C, 'm'},
+      {0xD0, 0x9D, 'h'}, {0xD0, 0x9E, 'o'}, {0xD0, 0xA0, 'p'}, {0xD0, 0xA1, 'c'}, {0xD0, 0xA2, 't'},
+      {0xD0, 0xA5, 'x'}, {0xD0, 0xB0, 'a'}, {0xD0, 0xB5, 'e'}, {0xD0, 0xBE, 'o'}, {0xD1, 0x80, 'p'},
+      {0xD1, 0x81, 'c'}, {0xD1, 0x85, 'x'}, {0xD1, 0x83, 'y'}, {0xD0, 0xA3, 'y'},
+  };
+  std::string folded;
+  folded.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    const auto lead = static_cast<unsigned char>(text[i]);
+    if ((lead == 0xD0 || lead == 0xD1) && i + 1 < text.size()) {
+      const auto second = static_cast<unsigned char>(text[i + 1]);
+      const auto found  = std::ranges::find_if(
+          kLookalikes, [&](const Lookalike& entry) { return entry.lead == lead && entry.second == second; });
+      if (found != std::end(kLookalikes)) {
+        folded += found->latin;
+        ++i;
+        continue;
+      }
+    }
+    folded += WarLower(text[i]);
+  }
+  return folded;
 }
+
+// Two entries are the same when they differ only in ASCII case or in Cyrillic letters that look like Latin ones.
+inline bool SameEntry(std::string_view a, std::string_view b)
+{ return Folded(a) == Folded(b); }
 
 // An entry as typed, made safe for the list: no commas, quotes, backslashes or control characters, spaces trimmed,
 // a tag's brackets dropped ("[MAD]" is MAD), cut to its length on a character boundary.

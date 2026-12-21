@@ -1,8 +1,9 @@
 // [graphics] galactic_anomaly_timer: a countdown for the active galactic anomaly in the viewed system, under the HUD's
 // Help All / Engage / Claim drawer. [graphics] mirror_space_timer shows the earliest fleet countdown in the viewed
 // Mirror system in the same panel. [graphics] defense_timer shows the next of loader_defenses in a panel below it, and
-// [ui] defense_reminders sends Windows notifications before each defense. All Unity work runs on the frame tick;
-// there are no detours of its own.
+// [ui] defense_reminders sends Windows notifications before each defense. While the NGO War Edition's war mode is on,
+// a red panel below it shows the next takeover window of an enemy alliance's territory (WarEnemyDefenseNext). All
+// Unity work runs on the frame tick; there are no detours of its own.
 
 #include "config.h"
 #include "features/defense_schedule.h"
@@ -50,11 +51,11 @@ unity::Sprite* NativeBackgroundSprite(HudNavigationViewController* nav)
   return sprite ? sprite : image->sprite();
 }
 
-void AddPanelImage(unity::GameObject* object, unity::Color tint, unity::Sprite* sprite)
+unity::Image* AddPanelImage(unity::GameObject* object, unity::Color tint, unity::Sprite* sprite)
 {
   auto* image = object->AddComponent<unity::Image>();
   if (!image)
-    return;
+    return nullptr;
   image->SetColor(tint);
   image->SetRaycastTarget(false);
   if (sprite && sprite->pixelsPerUnit() > 0) {
@@ -64,6 +65,7 @@ void AddPanelImage(unity::GameObject* object, unity::Color tint, unity::Sprite* 
     // whatever the localized artwork's density is.
     image->SetPixelsPerUnitMultiplier(100 / sprite->pixelsPerUnit());
   }
+  return image;
 }
 
 int64_t AnomalyRemainingTicks(HudNavigationViewController* nav)
@@ -201,6 +203,8 @@ auto&       defense_panel = *new il2cpp::GcHandle;
 std::string defense_shown_text;
 bool        defense_below_anomaly = false;
 float       defense_placed_scale  = 0;
+// Whether the defense panel shows this tick, for the enemy panel below it.
+bool        defense_panel_shown = false;
 
 constexpr float kDefensePanelWidth  = 270;
 constexpr float kDefensePanelHeight = 52;
@@ -216,9 +220,19 @@ unity::Transform* DefenseDrawerParent()
   return chest ? chest->parent() : nullptr;
 }
 
-// Builds the defense panel in the drawer's own font, with the native rounded sprite when the system HUD is up to
-// lend it. Null while no text in the drawer has a font yet; the next tick tries again.
-unity::TMP_Text* CreateDefensePanel(unity::Transform* parent)
+// The look of a panel under the drawer: its object name, edge, fill and text colour.
+struct DefensePanelLook {
+  const char*  name;
+  unity::Color edge;
+  unity::Color fill;
+  unity::Color text;
+};
+
+// Builds a panel under the drawer in the drawer's own font, with the native rounded sprite when the system HUD is up
+// to lend it; keeps its label, panel and fill image in the handles. Null while no text in the drawer has a font yet;
+// the next tick tries again.
+unity::TMP_Text* BuildDefensePanel(unity::Transform* parent, const DefensePanelLook& look, il2cpp::GcHandle& label_out,
+                                   il2cpp::GcHandle& panel_out, il2cpp::GcHandle& fill_out)
 {
   auto* object = parent->gameObject();
   auto* source = object ? object->GetComponentInChildren<unity::TextMeshProUGUI>() : nullptr;
@@ -229,15 +243,15 @@ unity::TMP_Text* CreateDefensePanel(unity::Transform* parent)
   auto* rounded = nav ? NativeBackgroundSprite(nav) : nullptr;
 
   il2cpp::GcHandle panel, fill, text;
-  auto*            panel_rect = unity::CreateUiObject("CommunityMod_DefenseTimer", parent, panel);
+  auto*            panel_rect = unity::CreateUiObject(look.name, parent, panel);
   if (!panel_rect)
     return nullptr;
-  AddPanelImage(panel.Get<unity::GameObject>(), {0.30f, 0.52f, 0.78f, 0.85f}, rounded);
+  AddPanelImage(panel.Get<unity::GameObject>(), look.edge, rounded);
 
   auto* fill_rect = unity::CreateUiObject("DefenseFill", panel_rect, fill);
   if (!fill_rect)
     return nullptr;
-  AddPanelImage(fill.Get<unity::GameObject>(), {0.06f, 0.10f, 0.14f, 0.96f}, rounded);
+  auto* fill_image = AddPanelImage(fill.Get<unity::GameObject>(), look.fill, rounded);
   fill_rect->Place({0.5f, 0.5f}, {0.5f, 0.5f}, {0.5f, 0.5f}, {kDefensePanelWidth - 4, kDefensePanelHeight - 4}, {0, 0});
   fill.Get<unity::GameObject>()->SetActive(true);
 
@@ -250,12 +264,27 @@ unity::TMP_Text* CreateDefensePanel(unity::Transform* parent)
   label->SetFont(font);
   label->SetFontSize(16);
   label->SetAlignment(unity::TMP_Text::Alignment::Center);
-  label->SetColor({0.86f, 0.92f, 1, 1});
+  label->SetColor(look.text);
   label->SetRaycastTarget(false);
   label->SetEnableWordWrapping(false);
   text.Get<unity::GameObject>()->SetActive(true);
-  defense_label = il2cpp::GcHandle::Strong(label);
-  defense_panel = il2cpp::GcHandle::Strong(panel_rect);
+  label_out = il2cpp::GcHandle::Strong(label);
+  panel_out = il2cpp::GcHandle::Strong(panel_rect);
+  fill_out  = fill_image ? il2cpp::GcHandle::Strong(fill_image) : il2cpp::GcHandle{};
+  return label;
+}
+
+unity::TMP_Text* CreateDefensePanel(unity::Transform* parent)
+{
+  static auto& fill  = *new il2cpp::GcHandle;
+  auto*        label = BuildDefensePanel(parent,
+                                         {"CommunityMod_DefenseTimer",
+                                          {0.30f, 0.52f, 0.78f, 0.85f},
+                                          {0.06f, 0.10f, 0.14f, 0.96f},
+                                          {0.86f, 0.92f, 1, 1}},
+                                         defense_label, defense_panel, fill);
+  if (!label)
+    return nullptr;
   defense_shown_text.clear();
   // Forces the first placement below.
   defense_below_anomaly = !anomaly_panel_shown;
@@ -275,6 +304,7 @@ void DefensePanelFrame()
   if (!unity::Alive(label) || !unity::Alive(panel))
     label = nullptr;
   // Hidden without a defense or a drawer, and left behind when the HUD builds a new drawer.
+  defense_panel_shown = false;
   if (label && (!parent || panel->parent() != parent)) {
     if (auto* object = label->ParentObject())
       object->SetActive(false);
@@ -285,6 +315,7 @@ void DefensePanelFrame()
     return;
   if (!label && !(label = CreateDefensePanel(parent)))
     return;
+  defense_panel_shown = true;
   panel = defense_panel.Get<unity::RectTransform>();
 
   if (*text != defense_shown_text) {
@@ -299,6 +330,77 @@ void DefensePanelFrame()
   // Scaled around its top right corner: the gap to the panel above and to the screen edge stays.
   if (const float scale = graphics.defense_timer_scale; scale != defense_placed_scale) {
     defense_placed_scale = scale;
+    panel->SetLocalScale({scale, scale, 1});
+  }
+  if (auto* object = label->ParentObject())
+    object->SetActive(true);
+}
+
+// --- The enemy's next defense (NGO War Edition) ---
+
+// While the war mode is on: the next takeover window of an enemy alliance's territory, in a red panel under the own
+// defense panel, or in its place when that one does not show. Brighter while the window runs.
+auto&       enemy_defense_label = *new il2cpp::GcHandle;
+auto&       enemy_defense_panel = *new il2cpp::GcHandle;
+auto&       enemy_defense_fill  = *new il2cpp::GcHandle;
+std::string enemy_defense_shown_text;
+float       enemy_defense_placed_y     = 1;
+float       enemy_defense_placed_scale = 0;
+int         enemy_defense_running      = -1;
+
+const unity::Color kEnemyDefenseFill{0.13f, 0.06f, 0.07f, 0.96f};
+const unity::Color kEnemyDefenseRunning{0.30f, 0.06f, 0.08f, 0.96f};
+
+void EnemyDefensePanelFrame()
+{
+  const auto next   = WarEnemyDefenseNext();
+  auto*      parent = next ? DefenseDrawerParent() : nullptr;
+  auto*      label  = enemy_defense_label.Get<unity::TMP_Text>();
+  auto*      panel  = enemy_defense_panel.Get<unity::RectTransform>();
+  if (!unity::Alive(label) || !unity::Alive(panel))
+    label = nullptr;
+  if (label && (!parent || panel->parent() != parent)) {
+    if (auto* object = label->ParentObject())
+      object->SetActive(false);
+    if (parent)
+      label = nullptr;
+  }
+  if (!parent)
+    return;
+  if (!label) {
+    label = BuildDefensePanel(parent,
+                              {"CommunityMod_EnemyDefense", {1, 0.23f, 0.19f, 0.90f}, kEnemyDefenseFill,
+                               {1, 0.88f, 0.86f, 1}},
+                              enemy_defense_label, enemy_defense_panel, enemy_defense_fill);
+    if (!label)
+      return;
+    enemy_defense_shown_text.clear();
+    enemy_defense_placed_y     = 1;
+    enemy_defense_placed_scale = 0;
+    enemy_defense_running      = -1;
+  }
+  panel = enemy_defense_panel.Get<unity::RectTransform>();
+
+  if (next->text != enemy_defense_shown_text) {
+    enemy_defense_shown_text = next->text;
+    label->SetText(enemy_defense_shown_text);
+  }
+  if (const int running = next->running ? 1 : 0; running != enemy_defense_running) {
+    enemy_defense_running = running;
+    if (auto* fill = enemy_defense_fill.Get<unity::Image>(); unity::Alive(fill))
+      fill->SetColor(next->running ? kEnemyDefenseRunning : kEnemyDefenseFill);
+  }
+  // Below the defense panel (6 units apart at its scale), or where that one would be.
+  const float scale = Config::Get().graphics.defense_timer_scale;
+  const float top   = anomaly_panel_shown ? -84.0f : -40.0f;
+  const float y     = defense_panel_shown ? top - (kDefensePanelHeight + 6) * scale : top;
+  if (y != enemy_defense_placed_y) {
+    enemy_defense_placed_y = y;
+    panel->Place({0.5f, 0}, {0.5f, 0}, {1, 1}, {kDefensePanelWidth, kDefensePanelHeight},
+                 {kDefensePanelWidth / 2 - kDefensePanelInset, y});
+  }
+  if (scale != enemy_defense_placed_scale) {
+    enemy_defense_placed_scale = scale;
     panel->SetLocalScale({scale, scale, 1});
   }
   if (auto* object = label->ParentObject())
@@ -339,6 +441,7 @@ void AnomalyTimerFrame()
     return;
   AnomalyPanelFrame();
   DefensePanelFrame();
+  EnemyDefensePanelFrame();
 #if _WIN32
   DefenseRemindersFrame();
 #endif

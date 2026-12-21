@@ -9,6 +9,8 @@
 // community_patch_war_balance.toml on this PC only; the statistics' "Krieg" tab shows it.
 // The scanned stations are also kept per system for 7 days (war_systems.h, community_patch_war_systems.toml) for the
 // galaxy map's badges, from scans and from the player lists the game receives when entering a system.
+// The territories' tiers, weekly takeover plans and owners (war_territories.h) are kept in memory for the HUD panel
+// with the next defense of an enemy territory.
 
 #include "config.h"
 #include "features/battle_stats.h"
@@ -17,6 +19,7 @@
 #include "features/war_balance.h"
 #include "features/war_mode.h"
 #include "features/war_systems.h"
+#include "features/war_territories.h"
 #include "file.h"
 #include "game/app.h"
 #include "game/battle.h"
@@ -239,6 +242,58 @@ void WarModeReport(std::span<const uint8_t> span)
   war_mode_reports_wait = true;
 }
 
+// --- Territories ---
+
+// Tier and plan by territory, and the owning alliance; under war_mode_mutex.
+auto& war_territories_plan   = *new std::map<int64_t, war_territories::Territory>;
+auto& war_territories_owners = *new std::map<int64_t, int64_t>;
+
+void WarTerritoriesPlan(std::span<const uint8_t> span)
+{
+  war_mode_pb::TerritoriesStaticDataResponse message;
+  if (!message.ParseFromArray(span.data(), static_cast<int>(span.size())))
+    return;
+  std::scoped_lock lock(war_mode_mutex);
+  for (const auto& [id, territory] : message.territories()) {
+    auto& plan = war_territories_plan[id];
+    plan.tier  = territory.tier();
+    plan.windows.clear();
+    for (const auto& period : territory.takeoverperiods())
+      plan.windows.push_back({period.weekday(), period.starthour(), period.duration()});
+  }
+}
+
+// A TerritoryOwner (not among the generated messages): the territory (1) and the owning alliance (2), 0 for none.
+void WarTerritoriesOwner(std::span<const uint8_t> bytes)
+{
+  int64_t territory = 0, owner = 0;
+  for (const auto& field : war_systems::RawFields(bytes)) {
+    if (field.number == 1 && field.wire == 0)
+      territory = static_cast<int64_t>(field.value);
+    if (field.number == 2 && field.wire == 0)
+      owner = static_cast<int64_t>(field.value);
+  }
+  if (territory != 0)
+    war_territories_owners[territory] = owner;
+}
+
+// TerritoryAllOwners: field 1 per territory with the owner in its value (2); TerritoryOwner: the owner (1).
+void WarTerritoriesOwners(std::span<const uint8_t> span, bool all)
+{
+  std::scoped_lock lock(war_mode_mutex);
+  for (const auto& entry : war_systems::RawFields(span)) {
+    if (entry.number != 1 || entry.wire != 2)
+      continue;
+    if (!all) {
+      WarTerritoriesOwner(entry.bytes);
+      continue;
+    }
+    for (const auto& value : war_systems::RawFields(entry.bytes))
+      if (value.number == 2 && value.wire == 2)
+        WarTerritoriesOwner(value.bytes);
+  }
+}
+
 void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsing_context,
                                         ServiceResponse* service_response, MethodInfo* method)
 {
@@ -271,6 +326,16 @@ void WarMode_ProcessResultInternal_Hook(auto original, void* _this, void* parsin
       case EntityGroup::Kind::DeployedFleets:
         if (Config::Get().ui.war_mode)
           WarFleetsReceived(bytes->Span());
+        break;
+      // Kept while the war mode is off too: the game sends them only at start.
+      case EntityGroup::Kind::TerritoryStaticData:
+        WarTerritoriesPlan(bytes->Span());
+        break;
+      case EntityGroup::Kind::TerritoryAllOwners:
+        WarTerritoriesOwners(bytes->Span(), true);
+        break;
+      case EntityGroup::Kind::TerritoryOwner:
+        WarTerritoriesOwners(bytes->Span(), false);
         break;
       default:
         break;
@@ -740,6 +805,51 @@ const war_systems::State& WarSystems()
 
 std::string WarModeCurrentSystem()
 { return raid_list::SystemName(WarModeSystemName()); }
+
+std::optional<WarEnemyDefense> WarEnemyDefenseNext()
+{
+  const auto& config = Config::Get();
+  if (!config.ui.war_mode)
+    return std::nullopt;
+  const auto enemies = war_mode::ParseList(config.ui.war_alliances, true);
+  if (enemies.empty())
+    return std::nullopt;
+  const auto                         now = WarModeNow();
+  std::optional<war_territories::Next> next;
+  std::string                        tag;
+  {
+    std::scoped_lock lock(war_mode_mutex);
+    const auto       enemy = [&](int64_t alliance) {
+      const auto found = war_mode_alliances.find(alliance);
+      if (found == war_mode_alliances.end())
+        return false;
+      const auto& tag = found->second.tag;
+      return std::ranges::any_of(enemies, [&](const std::string& name) { return war_mode::SameEntry(name, tag); });
+    };
+    next = war_territories::NextEnemy(war_territories_plan, war_territories_owners, enemy, now);
+    if (next)
+      tag = war_mode_alliances[next->alliance].tag;
+  }
+  if (!next)
+    return std::nullopt;
+  // The name the game's zones screens show: "title_{id}" in the category "entity"; looked up once per territory.
+  static auto& names = *new std::map<int64_t, std::string>;
+  auto [name, added] = names.try_emplace(next->territory);
+  if (added) {
+    const auto identifier = "title_" + std::to_string(next->territory);
+    auto*      context    = LocaleTextContext::New(identifier, "entity");
+    auto       text       = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
+    name->second          = text == identifier ? std::string() : text;
+  }
+  static int64_t logged = 0;
+  if (logged != next->territory * 1000003 + next->start) {
+    logged = next->territory * 1000003 + next->start;
+    spdlog::info("[WarMode] next enemy defense: {} ({}) of [{}], tier {}, {} {} for {} min", name->second,
+                 next->territory, tag, next->tier, defense_schedule::Day(static_cast<std::time_t>(next->start)),
+                 defense_schedule::Clock(static_cast<std::time_t>(next->start)), (next->end - next->start) / 60);
+  }
+  return WarEnemyDefense{war_territories::PanelText(*next, tag, name->second, now), next->start <= now};
+}
 
 uint64_t WarSystemsVersion()
 { return war_systems_version; }

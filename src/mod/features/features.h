@@ -375,6 +375,13 @@ uint64_t                  WarSystemsVersion();
 void WarSystemsPlaces(const std::vector<war_systems::Place>& places);
 // The system the HUD names, without its number; empty outside the system view.
 std::string WarModeCurrentSystem();
+// The next takeover window of a territory of the enemy alliances, for the HUD panel under the own defense: its two
+// lines and whether it runs now. Nothing while the war mode is off or no enemy holds a territory; game thread only.
+struct WarEnemyDefense {
+  std::string text;
+  bool        running = false;
+};
+std::optional<WarEnemyDefense> WarEnemyDefenseNext();
 
 // war_galaxy.cc
 extern const Feature kWarGalaxy;

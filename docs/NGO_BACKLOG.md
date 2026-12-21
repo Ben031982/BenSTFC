@@ -208,7 +208,13 @@ Feind im System und Spieler-Suche erledigt 21.12.):
   Fracht beim nächsten Andocken („(Fracht)“). Offen: Gebiete/TCs.
 - Zurückgestellt (20.12.): Erinnerung bei Schildende eines gescannten Ziels.
 - Gestrichen (20.12.): Rohstoff-Filter für die Zielliste (meist Parstahl), Vergleich Beute gegen eigene Fracht.
-- [ ] **Angriffsziele** (M): Übernahmefenster feindlicher Gebiete mit Stufe, Countdown und Erinnerung.
+- [ ] **Angriffsziele** (M) – *entschieden und gebaut 21.12., Test im Spiel steht aus*: kein eigener Reiter, keine
+  Erinnerung (wir greifen deren Verteidigungen derzeit nicht an): ein rotes Panel unter dem eigenen
+  Verteidigungs-Panel mit der nächsten Verteidigung der Gegner-Allianzen aus dem Kriegsmodus („Gegner [MAD]: Abilakk
+  (Stufe 2)“, „Di 12:00 Uhr, in 1 T 3 Std“; läuft das Fenster: „läuft gerade, noch 23 Min“). Lesetest Runde 8
+  (21.12.): Plan (Wochentag ab Sonntag, Stunde UTC, Dauer), Stufe und Besitzer aller 56 Gebiete kommen beim Start;
+  das errechnete nächste Fenster stimmte minutengenau mit dem Bildschirm „Allianzgebiet“. Tags mit kyrillischen
+  Buchstaben („GОLD“) zählen wie lateinische. Offen: Tag einer Allianz ohne geladenes Profil (REKS) fehlt.
 - [ ] **Gegner-Steckbrief** (S, Extra): beim Anklicken eines Feindes die eigene Vorgeschichte mit ihm.
 
 ## Geparkt – vielleicht später
