@@ -36,6 +36,9 @@
 // Round 4b: the data a star widget holds for its system (its context and cached name), and at each zoom change for a
 // few shown systems where their star lies: the widget's screen point cast from the main camera onto the planes z=0
 // and y=0. The plane on which a system keeps its place at every zoom is the galaxy's.
+// Round 7 (21.12.), for a live count of the enemy ships: the game's fleet widgets in the system view, each second:
+// which player fleets appear and go (docking, warping away, arriving), with owner, state and mining flag; every 10 s
+// how many there are. At most 150 lines.
 // Round 5 (21.12.), for the enemy ships in a system: the fleet lists the game receives (DeployedFleets): per list the
 // fleets by kind, and each player fleet with its owner, kind, state, system, hulls (with the hull type where the
 // game's specs are known) and its small numbers (to find the mining flag); 5 s later the players by alliance. At most
@@ -44,6 +47,7 @@
 #include "features/features.h"
 #include "game/app.h"
 #include "game/fleet.h"
+#include "game/navigation.h"
 #include "game/server.h"
 #include "game/ui.h"
 
@@ -52,6 +56,7 @@
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
+#include <unity/tracker.h>
 #include <unity/ui.h>
 
 #include <algorithm>
@@ -1266,6 +1271,69 @@ void WarProbeGalaxy(WarProbeClock::time_point now)
   }
 }
 
+// --- Fleets shown in the system view (round 7) ---
+
+struct WarProbeShown {
+  std::string user;
+  int32_t     state  = 0;
+  bool        mining = false;
+};
+
+constexpr int kWarProbeShownLines = 150;
+int           war_probe_shown_lines = 0;
+auto&         war_probe_shown       = *new std::map<int64_t, WarProbeShown>;
+WarProbeClock::time_point war_probe_shown_at{};
+WarProbeClock::time_point war_probe_shown_summary{};
+
+template <typename... A> void WarProbeShownLog(std::format_string<A...> format, A&&... args)
+{
+  if (war_probe_shown_lines >= kWarProbeShownLines)
+    return;
+  ++war_probe_shown_lines;
+  spdlog::info("[WarProbe] {}", std::format(format, std::forward<A>(args)...));
+}
+
+void WarProbeFleetsShown(WarProbeClock::time_point now, bool system)
+{
+  if (now - war_probe_shown_at < std::chrono::seconds(1))
+    return;
+  war_probe_shown_at = now;
+  std::map<int64_t, WarProbeShown> shown;
+  int                              widgets = 0;
+  if (system)
+    for (auto* widget : unity::Instances<NavigationFleetWidget>()) {
+      if (!unity::Alive(widget) || !widget->isActiveAndEnabled())
+        continue;
+      auto* fleet = widget->Context();
+      if (!fleet)
+        continue;
+      ++widgets;
+      if (fleet->FleetType() != DeployedFleetType::Player)
+        continue;
+      shown[fleet->Id()] = {il2cpp::ToUtf8(fleet->Get<"UserId", Il2CppString*>()),
+                            static_cast<int32_t>(fleet->CurrentState()), fleet->Get<"IsMining", bool>()};
+    }
+  const auto hud = WarProbeHud();
+  for (const auto& [id, fleet] : shown) {
+    const auto before = war_probe_shown.find(id);
+    if (before == war_probe_shown.end())
+      WarProbeShownLog("  shown in '{}': fleet {} of {}, state {}, mining {}", hud, id, WarProbeWho(fleet.user),
+                       fleet.state, fleet.mining);
+    else if (before->second.state != fleet.state || before->second.mining != fleet.mining)
+      WarProbeShownLog("  changed in '{}': fleet {} of {}, state {} -> {}, mining {}", hud, id,
+                       WarProbeWho(fleet.user), before->second.state, fleet.state, fleet.mining);
+  }
+  for (const auto& [id, fleet] : war_probe_shown)
+    if (!shown.contains(id))
+      WarProbeShownLog("  gone from '{}': fleet {} of {}, last state {}", hud, id, WarProbeWho(fleet.user),
+                       fleet.state);
+  war_probe_shown = std::move(shown);
+  if (system && now - war_probe_shown_summary >= std::chrono::seconds(10)) {
+    war_probe_shown_summary = now;
+    WarProbeShownLog("fleet widgets in '{}': {} shown, {} of players", hud, widgets, war_probe_shown.size());
+  }
+}
+
 void WarProbeFrame()
 {
   const auto now = WarProbeClock::now();
@@ -1290,6 +1358,7 @@ void WarProbeFrame()
     war_probe_counted = now;
   }
   const auto section = Hub::CurrentSection();
+  WarProbeFleetsShown(now, section == SectionID::Navigation_System);
   if (section == SectionID::Navigation_Galaxy)
     WarProbeGalaxy(now);
   if (section != SectionID::Navigation_Galaxy && section != SectionID::Navigation_System)
@@ -1313,6 +1382,7 @@ void WarProbeFrame()
 
 bool InstallWarProbe()
 {
+  unity::Track<NavigationFleetWidget>();
   il2cpp::HookSet hooks("WarProbe");
   IL2CPP_STAGE(hooks, GameServerModelRegistry::Method("ProcessResultInternal"), WarProbe_ProcessResultInternal_Hook);
   IL2CPP_STAGE(hooks, ToastObserver::Class::Method("EnqueueToast"), WarProbe_EnqueueToast_Hook);
