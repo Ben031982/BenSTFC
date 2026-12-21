@@ -43,6 +43,14 @@
 // fleets by kind, and each player fleet with its owner, kind, state, system, hulls (with the hull type where the
 // game's specs are known) and its small numbers (to find the mining flag); 5 s later the players by alliance. At most
 // 60 fleet lines.
+// Round 8 (21.12.), for the war balance's territories and the attack targets: the territory data the game receives at
+// start, decoded (TerritoriesStaticData, AllTerritoryOwners, AllTerritoryTakeovers): once all three came and 20 s
+// later (for the alliance tags), a table of every territory with its name (the game's "title_{id}"), tier, owner
+// alliance, systems, weekly takeover plan (weekday, hour, minutes, region, type) with the next window worked out from
+// it (weekday 0 = Sunday, hour in UTC, a guess to check against the game's "Allianzgebiet" screen), and the last
+// takeover the server lists. Logged again when the lists come anew, at most 3 times. Live, each takeover update
+// (TerritoryTakeover: window and score by alliance) and each owner change (TerritoryOwner: from and to). At most 120
+// live lines.
 
 #include "features/features.h"
 #include "game/app.h"
@@ -330,6 +338,8 @@ void WarProbeProfiles(std::span<const uint8_t> span)
   }
 }
 
+void WarProbeTerritoryTags(const war_pb::GetAllianceProfilesResponse& message);
+
 void WarProbeAlliances(std::span<const uint8_t> span)
 {
   war_pb::GetAllianceProfilesResponse message;
@@ -337,6 +347,7 @@ void WarProbeAlliances(std::span<const uint8_t> span)
     return;
   for (const auto& alliance : message.allianceprofiles())
     war_probe_alliances[alliance.id()] = alliance.tag();
+  WarProbeTerritoryTags(message);
 }
 
 void WarProbeScan(std::span<const uint8_t> span)
@@ -498,6 +509,242 @@ std::vector<WarProbeField> WarProbeFields(std::span<const uint8_t> data)
 
 std::string WarProbeText(std::span<const uint8_t> bytes)
 { return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()); }
+
+// --- Territories (round 8) ---
+
+struct WarProbeTerritory {
+  int32_t                                tier = 0;
+  std::vector<int64_t>                   systems;
+  std::vector<war_pb::TerritoryTakeoverPeriod> periods;
+};
+struct WarProbeTakeover {
+  int64_t                             start = 0;
+  int64_t                             end   = 0;
+  std::vector<std::pair<int64_t, int32_t>> scores;
+};
+struct WarProbeTerritoryEvent {
+  int64_t          territory = 0;
+  bool             owner     = false;
+  int64_t          from      = 0;
+  int64_t          to        = 0;
+  WarProbeTakeover takeover;
+};
+// Filled by the server answers, logged by the frame (the names need the game thread).
+auto& war_probe_territory_mutex = *new std::mutex;
+auto& war_probe_territories     = *new std::map<int64_t, WarProbeTerritory>;
+auto& war_probe_owners          = *new std::map<int64_t, int64_t>;
+auto& war_probe_takeovers       = *new std::map<int64_t, WarProbeTakeover>;
+auto& war_probe_owner_tags      = *new std::map<int64_t, std::string>;
+auto& war_probe_territory_events = *new std::vector<WarProbeTerritoryEvent>;
+bool  war_probe_territory_fresh  = false;
+WarProbeClock::time_point war_probe_territory_ready{};
+int   war_probe_territory_tables = 0;
+int   war_probe_territory_lines  = 0;
+
+void WarProbeTerritoryTags(const war_pb::GetAllianceProfilesResponse& message)
+{
+  std::scoped_lock lock(war_probe_territory_mutex);
+  for (const auto& alliance : message.allianceprofiles())
+    if (!alliance.tag().empty())
+      war_probe_owner_tags[alliance.id()] = alliance.tag();
+}
+
+WarProbeTakeover WarProbeTakeoverOf(const war_pb::TerritoryTakeover& takeover)
+{
+  WarProbeTakeover result{takeover.starttime().seconds(), takeover.endtime().seconds(), {}};
+  for (const auto& [alliance, score] : takeover.scores())
+    result.scores.emplace_back(alliance, score);
+  std::ranges::sort(result.scores, [](const auto& a, const auto& b) { return a.second > b.second; });
+  return result;
+}
+
+// A TerritoryOwner's territory (1) and owning alliance (2); 0 for none.
+std::pair<int64_t, int64_t> WarProbeOwnerOf(std::span<const uint8_t> bytes)
+{
+  std::pair<int64_t, int64_t> result{};
+  for (const auto& field : WarProbeFields(bytes)) {
+    if (field.number == 1 && field.wire == 0)
+      result.first = static_cast<int64_t>(field.value);
+    if (field.number == 2 && field.wire == 0)
+      result.second = static_cast<int64_t>(field.value);
+  }
+  return result;
+}
+
+// The territory kinds 96 to 100.
+void WarProbeTerritoryData(int32_t kind, std::span<const uint8_t> span)
+{
+  std::scoped_lock lock(war_probe_territory_mutex);
+  if (kind == 96) {
+    war_pb::TerritoriesStaticDataResponse message;
+    if (!WarProbeParse(span, message))
+      return;
+    for (const auto& [id, territory] : message.territories()) {
+      auto& entry = war_probe_territories[id];
+      entry.tier  = territory.tier();
+      entry.systems.assign(territory.nodeids().begin(), territory.nodeids().end());
+      entry.periods.assign(territory.takeoverperiods().begin(), territory.takeoverperiods().end());
+    }
+  } else if (kind == 97) {
+    // AllTerritoryOwnersResponse, not among the generated messages: field 1 per territory, its owner (2) with the
+    // territory (1) and the owning alliance (2).
+    for (const auto& entry : WarProbeFields(span)) {
+      if (entry.number != 1 || entry.wire != 2)
+        continue;
+      for (const auto& value : WarProbeFields(entry.bytes))
+        if (value.number == 2 && value.wire == 2) {
+          const auto [territory, owner] = WarProbeOwnerOf(value.bytes);
+          if (territory != 0)
+            war_probe_owners[territory] = owner;
+        }
+    }
+  } else if (kind == 99) {
+    war_pb::AllTerritoryTakeoversResponse message;
+    if (!WarProbeParse(span, message))
+      return;
+    for (const auto& [id, takeover] : message.territorytakeovers())
+      war_probe_takeovers[id] = WarProbeTakeoverOf(takeover);
+  } else if (kind == 98) {
+    // TerritoryOwnerResponse, not generated either: the owner (1) with the territory (1) and the alliance (2).
+    for (const auto& entry : WarProbeFields(span)) {
+      if (entry.number != 1 || entry.wire != 2)
+        continue;
+      const auto [territory, owner] = WarProbeOwnerOf(entry.bytes);
+      if (territory == 0)
+        continue;
+      auto& known = war_probe_owners[territory];
+      war_probe_territory_events.push_back({territory, true, known, owner, {}});
+      known = owner;
+    }
+    return;
+  } else if (kind == 100) {
+    war_pb::TerritoryTakeoverResponse message;
+    if (!WarProbeParse(span, message) || !message.has_territorytakeover())
+      return;
+    const auto& takeover = message.territorytakeover();
+    war_probe_territory_events.push_back(
+        {takeover.territoryid(), false, 0, 0, WarProbeTakeoverOf(takeover)});
+    war_probe_takeovers[takeover.territoryid()] = WarProbeTakeoverOf(takeover);
+    return;
+  } else {
+    return;
+  }
+  war_probe_territory_fresh = true;
+  war_probe_territory_ready = WarProbeClock::now();
+}
+
+std::string WarProbeTerritoryName(int64_t id)
+{
+  const auto identifier = "title_" + std::to_string(id);
+  auto*      context    = LocaleTextContext::New(identifier, "entity");
+  auto       name       = context ? il2cpp::ToUtf8(Localizer::Localise(context)) : std::string();
+  return name.empty() || name == identifier ? std::to_string(id) : name;
+}
+
+// "[MAD]", the id while the tag is unknown, "none" for no owner; under the lock.
+std::string WarProbeOwnerTag(int64_t alliance)
+{
+  if (alliance == 0)
+    return "none";
+  const auto found = war_probe_owner_tags.find(alliance);
+  return found != war_probe_owner_tags.end() ? "[" + found->second + "]" : "alliance " + std::to_string(alliance);
+}
+
+// "in 5 h 20 min" / "13 h 5 min ago".
+std::string WarProbeFromNow(int64_t at, int64_t now)
+{
+  const auto span = at >= now ? at - now : now - at;
+  const auto text = span >= 86400 ? std::format("{} d {} h", span / 86400, span % 86400 / 3600)
+                                  : std::format("{} h {} min", span / 3600, span % 3600 / 60);
+  return at >= now ? "in " + text : text + " ago";
+}
+
+// The next window of a weekly plan: weekday 0 = Sunday, hour in UTC (a guess), until its end has passed.
+int64_t WarProbeNextWindow(const war_pb::TerritoryTakeoverPeriod& period, int64_t now)
+{
+  const int64_t today = now / 86400;
+  for (int64_t day = today - 1; day <= today + 7; ++day) {
+    const int64_t start = day * 86400 + static_cast<int64_t>(period.starthour()) * 3600;
+    if ((day + 4) % 7 == period.weekday() && start + static_cast<int64_t>(period.duration()) * 60 > now)
+      return start;
+  }
+  return 0;
+}
+
+std::string WarProbeScores(const WarProbeTakeover& takeover)
+{
+  std::string text;
+  for (const auto& [alliance, score] : takeover.scores)
+    text += std::format(" {}={}", WarProbeOwnerTag(alliance), score);
+  return text.empty() ? " none" : text;
+}
+
+constexpr const char* kWarProbeWeekdays[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
+
+// Each frame: the table once the lists are 20 s old, and the live updates.
+void WarProbeTerritoryFrame(WarProbeClock::time_point now)
+{
+  std::scoped_lock lock(war_probe_territory_mutex);
+  const auto       unix_now = WarProbeNow();
+  for (const auto& event : war_probe_territory_events) {
+    if (war_probe_territory_lines >= 120)
+      break;
+    ++war_probe_territory_lines;
+    const auto name = WarProbeTerritoryName(event.territory);
+    if (event.owner)
+      spdlog::info("[WarProbe] territory '{}' ({}) changes owner: from {} to {}", name, event.territory,
+                   WarProbeOwnerTag(event.from), WarProbeOwnerTag(event.to));
+    else
+      spdlog::info("[WarProbe] territory '{}' ({}) takeover {} to {} ({}), score:{}", name, event.territory,
+                   WarProbeLocal(event.takeover.start), WarProbeLocal(event.takeover.end),
+                   WarProbeFromNow(event.takeover.start, unix_now), WarProbeScores(event.takeover));
+  }
+  war_probe_territory_events.clear();
+  if (!war_probe_territory_fresh || war_probe_territory_tables >= 3 || war_probe_territories.empty()
+      || war_probe_owners.empty() || war_probe_takeovers.empty()
+      || now - war_probe_territory_ready < std::chrono::seconds(20))
+    return;
+  war_probe_territory_fresh = false;
+  ++war_probe_territory_tables;
+  std::vector<std::pair<int64_t, std::string>> order;
+  for (const auto& [id, territory] : war_probe_territories)
+    order.emplace_back(id, WarProbeTerritoryName(id));
+  std::ranges::sort(order, [&](const auto& a, const auto& b) {
+    const auto ta = war_probe_territories[a.first].tier, tb = war_probe_territories[b.first].tier;
+    return ta != tb ? ta < tb : a.second < b.second;
+  });
+  int unknown = 0;
+  for (const auto& [id, owner] : war_probe_owners)
+    unknown += owner != 0 && !war_probe_owner_tags.contains(owner) ? 1 : 0;
+  spdlog::info("[WarProbe] territories, table {}: {} territories, {} owners ({} without a known tag), {} takeovers",
+               war_probe_territory_tables, war_probe_territories.size(), war_probe_owners.size(), unknown,
+               war_probe_takeovers.size());
+  for (const auto& [id, name] : order) {
+    const auto& territory = war_probe_territories[id];
+    std::string systems;
+    for (const auto system : territory.systems)
+      systems += (systems.empty() ? "" : ",") + std::to_string(system);
+    std::string plan;
+    int64_t     next = 0;
+    for (const auto& period : territory.periods) {
+      plan += std::format("{}{} {:02}:00 UTC {} min (region {}, type {})", plan.empty() ? "" : "; ",
+                          period.weekday() >= 0 && period.weekday() < 7 ? kWarProbeWeekdays[period.weekday()] : "?",
+                          period.starthour(), period.duration(), period.region(), period.type());
+      if (const auto window = WarProbeNextWindow(period, unix_now); window && (!next || window < next))
+        next = window;
+    }
+    const auto  owner    = war_probe_owners.find(id);
+    const auto  takeover = war_probe_takeovers.find(id);
+    spdlog::info("[WarProbe]   '{}' ({}) tier {}, owner {}, systems {}; plan {}; next {} ({}); last listed {}",
+                 name, id, territory.tier, WarProbeOwnerTag(owner != war_probe_owners.end() ? owner->second : 0),
+                 systems.empty() ? "none" : systems, plan.empty() ? "none" : plan, WarProbeLocal(next),
+                 next ? WarProbeFromNow(next, unix_now) : "-",
+                 takeover != war_probe_takeovers.end()
+                     ? WarProbeLocal(takeover->second.start) + " to " + WarProbeLocal(takeover->second.end)
+                           + " score" + WarProbeScores(takeover->second)
+                     : std::string("none"));
+  }
+}
 
 // The name of the system whose message holds `node` as a number; the system id itself when that is one.
 std::string WarProbeSystemOf(uint64_t node)
@@ -753,6 +1000,13 @@ void WarProbeGroup(EntityGroup* entity_group)
     break;
   case 248:
     WarProbeFleets(span);
+    break;
+  case 96:
+  case 97:
+  case 98:
+  case 99:
+  case 100:
+    WarProbeTerritoryData(number, span);
     break;
   default:
     break;
@@ -1357,6 +1611,7 @@ void WarProbeFrame()
     }
     war_probe_counted = now;
   }
+  WarProbeTerritoryFrame(now);
   const auto section = Hub::CurrentSection();
   WarProbeFleetsShown(now, section == SectionID::Navigation_System);
   if (section == SectionID::Navigation_Galaxy)
