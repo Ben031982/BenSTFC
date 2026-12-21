@@ -36,9 +36,14 @@
 // Round 4b: the data a star widget holds for its system (its context and cached name), and at each zoom change for a
 // few shown systems where their star lies: the widget's screen point cast from the main camera onto the planes z=0
 // and y=0. The plane on which a system keeps its place at every zoom is the galaxy's.
+// Round 5 (21.12.), for the enemy ships in a system: the fleet lists the game receives (DeployedFleets): per list the
+// fleets by kind, and each player fleet with its owner, kind, state, system, hulls (with the hull type where the
+// game's specs are known) and its small numbers (to find the mining flag); 5 s later the players by alliance. At most
+// 60 fleet lines.
 
 #include "features/features.h"
 #include "game/app.h"
+#include "game/fleet.h"
 #include "game/server.h"
 #include "game/ui.h"
 
@@ -412,6 +417,7 @@ std::string WarProbeHud()
 // Player lists waiting 5 seconds for their profiles; with the server answers only.
 struct WarProbePending {
   uint64_t                  node = 0;
+  std::string               what;
   std::string               hud;
   std::vector<std::string>  players;
   WarProbeClock::time_point at;
@@ -439,10 +445,10 @@ void WarProbePendingCheck()
     std::string line;
     for (const auto& [tag, count] : tags)
       line += std::format("{}{} {}", line.empty() ? "" : ", ", count, tag);
-    spdlog::info("[WarProbe] 5 s later, node {} (HUD then '{}', now '{}'): {} players, by alliance: {}; {} without "
+    spdlog::info("[WarProbe] 5 s later, {} (HUD then '{}', now '{}'): {} players, by alliance: {}; {} without "
                  "a profile",
-                 pending.node, pending.hud, WarProbeHud(), pending.players.size(), line.empty() ? "none" : line,
-                 missing);
+                 pending.what.empty() ? std::format("node {}", pending.node) : pending.what, pending.hud,
+                 WarProbeHud(), pending.players.size(), line.empty() ? "none" : line, missing);
     return true;
   });
 }
@@ -590,8 +596,110 @@ void WarProbeContainers(std::span<const uint8_t> span)
     spdlog::info("[WarProbe] players at node {} (system {}, HUD '{}'): {} of {} places: {}", node,
                  WarProbeSystemOf(node), hud, players.size(), players.size() + empty, who);
     if (war_probe_pending.size() < 40)
-      war_probe_pending.push_back({node, hud, std::move(players), WarProbeClock::now()});
+      war_probe_pending.push_back({node, {}, hud, std::move(players), WarProbeClock::now()});
   }
+}
+
+// --- Fleets in a system (round 5) ---
+
+constexpr int kWarProbeFleetLines = 60;
+int           war_probe_fleet_lines = 0;
+int           war_probe_fleet_lists = 0;
+WarProbeClock::time_point war_probe_hulls_at{};
+
+// The hull types by hull id, filled on the game thread from the own fleets' specs as far as they are known.
+auto& war_probe_hull_mutex = *new std::mutex;
+auto& war_probe_hull_types = *new std::map<int64_t, int32_t>;
+
+std::string WarProbeHullOf(int64_t hull)
+{
+  static constexpr const char* kTypes[] = {"interceptor", "survey", "explorer", "battleship", "defense", "armada"};
+  std::scoped_lock lock(war_probe_hull_mutex);
+  const auto       found = war_probe_hull_types.find(hull);
+  if (found == war_probe_hull_types.end() || found->second < 0 || found->second > 5)
+    return std::to_string(hull);
+  return std::format("{} {}", hull, kTypes[found->second]);
+}
+
+// A fleet list: the fleets by kind, and each player fleet with what it holds.
+void WarProbeFleets(std::span<const uint8_t> span)
+{
+  std::map<uint64_t, int>  kinds;
+  std::vector<std::string> players;
+  int                      total = 0;
+  const auto               hud   = WarProbeHud();
+  for (const auto& entry : WarProbeFields(span)) {
+    if (entry.number != 1 || entry.wire != 2)
+      continue;
+    for (const auto& value : WarProbeFields(entry.bytes)) {
+      if (value.number != 2 || value.wire != 2)
+        continue;
+      ++total;
+      std::string           user;
+      uint64_t              kind = 0, state = 0, system = 0;
+      std::vector<uint64_t> hulls;
+      std::string           numbers;
+      for (const auto& field : WarProbeFields(value.bytes)) {
+        if (field.number == 1 && field.wire == 2)
+          user = WarProbeText(field.bytes);
+        else if (field.number == 2 && field.wire == 0)
+          state = field.value;
+        else if (field.number == 6 && field.wire == 0)
+          kind = field.value;
+        else if (field.number == 5 && field.wire == 2) {
+          for (const auto& part : WarProbeFields(field.bytes))
+            if (part.number == 2 && part.wire == 0)
+              system = part.value;
+        } else if (field.number == 12 && field.wire == 2) {
+          size_t at = 0;
+          for (uint64_t hull = 0; at < field.bytes.size() && WarProbeVarint(field.bytes, at, hull);)
+            hulls.push_back(hull);
+        } else if (field.wire == 0 && field.value < 100000 && field.number != 2 && field.number != 6) {
+          numbers += std::format(" {}:{}", field.number, field.value);
+        }
+      }
+      ++kinds[kind];
+      // Players' fleets carry their owner's user id; the game's own (hostiles, marauders) a short key.
+      const bool player = user.size() >= 30 && user.find('_') == std::string::npos;
+      if (!player)
+        continue;
+      players.push_back(user);
+      if (war_probe_fleet_lines >= kWarProbeFleetLines)
+        continue;
+      ++war_probe_fleet_lines;
+      std::string hull_text;
+      for (const auto hull : hulls)
+        hull_text += (hull_text.empty() ? "" : ", ") + WarProbeHullOf(static_cast<int64_t>(hull));
+      spdlog::info("[WarProbe]   fleet of {}: kind {}, state {}, system {}, hulls [{}], numbers{}", WarProbeWho(user),
+                   kind, state, system, hull_text, numbers);
+    }
+  }
+  std::string by_kind;
+  for (const auto& [kind, count] : kinds)
+    by_kind += std::format(" {}:{}", kind, count);
+  if (war_probe_fleet_lists++ < 30)
+    spdlog::info("[WarProbe] fleet list ({} bytes, HUD '{}'): {} fleets, by kind{}; {} of players", span.size(), hud,
+                 total, by_kind, players.size());
+  if (!players.empty() && war_probe_pending.size() < 40)
+    war_probe_pending.push_back({0, std::format("fleet list of {} player fleets", players.size()), hud,
+                                 std::move(players), WarProbeClock::now()});
+}
+
+// The own fleets' hull types, so the fleet lines can name the type of hulls the player has too.
+void WarProbeOwnHulls()
+{
+  auto* manager = FleetsManager::Existing();
+  if (!manager || !manager->HasFleetService())
+    return;
+  std::map<int64_t, int32_t> found;
+  for (int32_t index = 0; index < 10; ++index) {
+    auto* fleet = manager->GetFleetPlayerData(index);
+    auto* hull  = fleet ? fleet->Hull() : nullptr;
+    if (hull)
+      found[hull->id()] = static_cast<int32_t>(hull->Type());
+  }
+  std::scoped_lock lock(war_probe_hull_mutex);
+  war_probe_hull_types.insert(found.begin(), found.end());
 }
 
 // --- Server data ---
@@ -637,6 +745,9 @@ void WarProbeGroup(EntityGroup* entity_group)
     break;
   case 244:
     WarProbeContainers(span);
+    break;
+  case 248:
+    WarProbeFleets(span);
     break;
   default:
     break;
@@ -1134,6 +1245,10 @@ void WarProbeFrame()
     auto             hud = WarModeCurrentSystem();
     std::scoped_lock lock(war_probe_hud_mutex);
     war_probe_hud = std::move(hud);
+  }
+  if (now - war_probe_hulls_at >= std::chrono::seconds(10)) {
+    war_probe_hulls_at = now;
+    WarProbeOwnHulls();
   }
   if (now - war_probe_counted >= kWarProbeCountPeriod) {
     if (war_probe_counted != WarProbeClock::time_point{} && !war_probe_counts.empty()) {
