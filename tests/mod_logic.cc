@@ -3005,6 +3005,15 @@ void WarFleets()
             && WatchedText({{"Anna", 2, true, 0}, {"Lumi", 0, true, 0}, {"Bert", 1, false, 0}})
                    == "Anna (2 Schiffe, Station) · Lumi (Station) · +1 weitere",
         "the players looked for in a system, at most two by name");
+  State live;
+  Apply(live, {{21, "a", kAxo, false, 2000}, {22, "b", kAxo, false, 2000}, {23, "c", 9, false, 2000}});
+  Live(live, kAxo, {{22, "b", kAxo, false, 2010}, {24, "e", kAxo, false, 2010}});
+  Check(live.fleets.size() == 3 && !live.fleets.contains(21) && live.fleets.at(24).seen == 2010
+            && live.fleets.contains(23) && live.last.at("e").system == kAxo,
+        "the fleets the system view shows replace that system's fleets, other systems stay");
+  Live(live, kAxo, {});
+  Check(live.fleets.size() == 1 && GoneText(2010, 2050) == "zuletzt gesehen vor 40 s",
+        "a system view without fleets empties that system");
   Check(AgeText(1000, 1059) == "gerade eben" && AgeText(1000, 1180) == "vor 3 Min"
             && AgeText(1000, 8300) == "vor 2 Std",
         "the age of the count");

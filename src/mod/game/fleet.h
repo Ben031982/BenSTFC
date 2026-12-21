@@ -79,6 +79,11 @@ struct FleetDeployedData : il2cpp::Object {
   { return Get<"RemovalReason", FleetRemovalReason>(); }
   bool IsDestroyed()
   { return Get<"IsDestroyed", bool>(); }
+  bool IsMining()
+  { return Get<"IsMining", bool>(); }
+  // The owner's user id; empty for fleets of the game's own.
+  Il2CppString* UserId()
+  { return Get<"UserId", Il2CppString*>(); }
   bool CurrentlyBattling()
   { return Get<"CurrentlyBattling", bool>(); }
   bool IsPlanningRecallCourse()

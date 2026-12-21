@@ -25,6 +25,8 @@ namespace war_fleets
 {
 // A fleet unseen for this long is no longer counted.
 inline constexpr int64_t kKeepSeconds = 30 * 60;
+// The strip stays this long after the last enemy ship left the system view.
+inline constexpr int64_t kGraceSeconds = 60;
 inline constexpr size_t  kMaxFleets   = 3000;
 
 // DeployedFleet: the owner's user id (1), state (2), node address (5, the system in 2), kind (6, 1 for a player's
@@ -108,6 +110,22 @@ inline void Apply(State& state, const std::vector<Fleet>& list)
       state.last[fleet.user] = {fleet.system, fleet.seen};
   }
 }
+
+// The fleets the system view shows now (`live`, all in `system`): they replace what was known there.
+inline void Live(State& state, uint64_t system, const std::vector<Fleet>& live)
+{
+  std::erase_if(state.fleets, [&](const auto& entry) { return entry.second.system == system; });
+  for (const auto& fleet : live) {
+    if (state.fleets.size() < kMaxFleets || state.fleets.contains(fleet.id))
+      state.fleets[fleet.id] = fleet;
+    if (state.last.size() < kMaxFleets || state.last.contains(fleet.user))
+      state.last[fleet.user] = {fleet.system, fleet.seen};
+  }
+}
+
+// "zuletzt gesehen vor 40 s": the strip's second line once the enemy ships left.
+inline std::string GoneText(int64_t since, int64_t now)
+{ return std::format("zuletzt gesehen vor {} s", std::max<int64_t>(0, now - since)); }
 
 // Drops fleets unseen for `kKeepSeconds`; true when one went.
 inline bool Expire(State& state, int64_t now)

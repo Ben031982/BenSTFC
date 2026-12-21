@@ -1,9 +1,11 @@
 // The NGO War Edition's enemy ships in a system, while the war mode is on: in the system view, a strip at the top of
 // the screen, right of the chat preview, says how many ships of the enemy alliances are there ("FEIND IM SYSTEM ·
-// 2 MAD-Schiffe"), mining ones left out, and how old the count is. It hangs on a layer of its own in the HUD's
-// canvas. The count comes from the fleet lists the game receives on entering a system (war_fleets.h, by way of
-// war_mode.cc); without enemy ships there is no strip. Ships arriving or leaving after the list are not seen, so the
-// strip says when the list came. Reads only; nothing is sent to the server.
+// 2 MAD-Schiffe"), mining ones left out. It hangs on a layer of its own in the HUD's canvas. The count is live: each
+// second, the fleets the game's fleet widgets show in the system view (arriving ships come at once, docked or
+// departed ones go); until the view shows any, the fleet list the game receives on entering (war_fleets.h, by way of
+// war_mode.cc). Once the enemy ships left, the strip stays a minute with when they were seen last. The players
+// looked for (the war mode tab's list) are named by their ships there and their stations. Reads only; nothing is
+// sent to the server.
 
 #include "config.h"
 #include "features/features.h"
@@ -18,6 +20,7 @@
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
+#include <unity/tracker.h>
 #include <unity/ui.h>
 
 #include <algorithm>
@@ -68,6 +71,10 @@ auto& war_enemies_found = *new std::string;
 int      war_enemies_lines  = 0;
 int64_t  war_enemies_system = 0;
 std::chrono::steady_clock::time_point war_enemies_ticked{};
+// The enemy ships shown last, kept for `kGraceSeconds` after they left: the system, the text and when.
+auto&    war_enemies_last_ships  = *new std::string;
+uint64_t war_enemies_last_system = 0;
+int64_t  war_enemies_last_at     = 0;
 
 int64_t WarEnemiesNow()
 {
@@ -289,6 +296,32 @@ std::vector<war_fleets::Watched> WarEnemiesWatched(uint64_t system, const std::s
   return found;
 }
 
+// The player fleets the system view shows now, from the game's fleet widgets; none when it shows no fleet at all
+// (the view is still loading, or the system is empty: then the fleet list counts).
+std::optional<std::vector<war_fleets::Fleet>> WarEnemiesLive(uint64_t system, int64_t now)
+{
+  std::vector<war_fleets::Fleet> live;
+  int                            widgets = 0;
+  for (auto* widget : unity::Instances<NavigationFleetWidget>()) {
+    if (!unity::Alive(widget) || !widget->isActiveAndEnabled())
+      continue;
+    auto* fleet = widget->Context();
+    if (!fleet)
+      continue;
+    ++widgets;
+    if (fleet->FleetType() != DeployedFleetType::Player)
+      continue;
+    const auto user = il2cpp::ToUtf8(fleet->UserId());
+    if (user.empty())
+      continue;
+    const bool mining = fleet->IsMining() || static_cast<uint64_t>(fleet->CurrentState()) == war_fleets::kMiningState;
+    live.push_back({static_cast<uint64_t>(fleet->Id()), user, system, mining, now});
+  }
+  if (widgets == 0)
+    return std::nullopt;
+  return live;
+}
+
 void WarEnemiesFrame()
 {
   if (!Config::Get().ui.war_mode) {
@@ -313,6 +346,10 @@ void WarEnemiesFrame()
     WarEnemiesHide();
     return;
   }
+  const auto now  = WarEnemiesNow();
+  const auto live = WarEnemiesLive(static_cast<uint64_t>(system), now);
+  if (live)
+    war_fleets::Live(war_enemies_state, static_cast<uint64_t>(system), *live);
   const auto enemies = war_mode::ParseList(Config::Get().ui.war_alliances, true);
   const auto count   = war_fleets::CountIn(war_enemies_state, static_cast<uint64_t>(system),
                                          [&](const std::string& user) -> std::optional<std::string> {
@@ -331,29 +368,41 @@ void WarEnemiesFrame()
     if (!found.empty())
       WarEnemiesLog("players looked for in '{}': {}", hud, found);
   }
-  if (count.tags.empty() && watched.empty()) {
-    if (!war_enemies_said.empty())
-      WarEnemiesLog("no enemy ships in '{}' now", hud);
+  // Once the enemy ships left, the strip stays a minute with when they were seen last.
+  const bool grace = count.tags.empty() && war_enemies_last_system == static_cast<uint64_t>(system)
+                     && !war_enemies_last_ships.empty() && now - war_enemies_last_at < war_fleets::kGraceSeconds;
+  if (count.tags.empty() && !war_enemies_said.empty())
+    WarEnemiesLog("no enemy ships in '{}' now", hud);
+  if (count.tags.empty())
     war_enemies_said.clear();
+  if (count.tags.empty() && watched.empty() && !grace) {
     WarEnemiesHide();
     return;
   }
   int64_t seen = count.seen;
   for (const auto& player : watched)
     seen = std::max(seen, player.seen);
-  const auto age = war_fleets::AgeText(seen, WarEnemiesNow());
+  const auto  age  = live ? std::string("live") : war_fleets::AgeText(seen, now);
+  const auto  with = [&](const std::string& tail) {
+    return found.empty() ? tail : "Gesucht: " + found + "  ·  " + tail;
+  };
   std::string top;
   std::string low;
   if (!count.tags.empty()) {
     const auto ships = war_fleets::ShipsText(count);
-    top = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + ships + "</b>";
-    low = found.empty() ? age : "Gesucht: " + found + "  ·  " + age;
+    war_enemies_last_ships  = ships;
+    war_enemies_last_system = static_cast<uint64_t>(system);
+    war_enemies_last_at     = now;
+    top                     = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + ships + "</b>";
+    low                     = with(age);
     if (war_enemies_said != ships) {
       war_enemies_said = ships;
       WarEnemiesLog("'{}': {} ({})", hud, ships, age);
     }
+  } else if (grace) {
+    top = "<b><color=#FF3B30>FEIND IM SYSTEM</color>  ·  " + war_enemies_last_ships + "</b>";
+    low = with(war_fleets::GoneText(war_enemies_last_at, now));
   } else {
-    war_enemies_said.clear();
     top = "<b><color=#FF3B30>GESUCHT</color>  ·  " + found + "</b>";
     low = age;
   }
@@ -364,6 +413,14 @@ void ResetWarEnemies()
 {
   WarEnemiesDestroy();
   war_enemies_system = 0;
+  war_enemies_last_ships.clear();
+}
+
+bool InstallWarEnemies()
+{
+  // The fleet widgets of the system view, for the live count.
+  unity::Track<NavigationFleetWidget>();
+  return true;
 }
 } // namespace
 
@@ -377,7 +434,7 @@ void WarFleetsReceived(std::span<const uint8_t> data)
     war_enemies_new.push_back(std::move(list));
 }
 
-const Feature kWarEnemies{"WarEnemies", nullptr, nullptr, WarEnemiesFrame, ResetWarEnemies};
+const Feature kWarEnemies{"WarEnemies", nullptr, InstallWarEnemies, WarEnemiesFrame, ResetWarEnemies};
 
 std::string WarWatchedSeen(std::string_view name)
 {
