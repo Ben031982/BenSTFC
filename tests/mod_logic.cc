@@ -25,6 +25,7 @@
 #include "features/war_balance.h"
 #include "features/war_fleets.h"
 #include "features/war_systems.h"
+#include "features/war_status.h"
 #include "features/war_territories.h"
 #include "features/war_mode.h"
 #include "features/update_check.h"
@@ -2492,6 +2493,9 @@ void RaidList()
             && !Config::Parse(toml::parse("[ngo]\nwar_raid_enemies_only = false"), effective, false)
                     ->ui.war_raid_enemies_only,
         "[ngo] war_raid_enemies_only, on by default");
+  Check(Config::Parse(toml::table{}, effective, false)->ui.war_status_shown
+            && !Config::Parse(toml::parse("[ngo]\nwar_status_shown = false"), effective, false)->ui.war_status_shown,
+        "[ngo] war_status_shown, open by default");
 }
 
 void ShortcutEditing()
@@ -2910,6 +2914,44 @@ std::string WarListNode(uint64_t id, const std::vector<std::string>& users)
   return WarListField(1, WarListVarint(1 << 3) + WarListVarint(id) + WarListField(2, places));
 }
 
+void WarStatus()
+{
+  using namespace war_status;
+  war_balance::State balance;
+  const auto fight = [&](std::string user, int64_t time, bool won, std::map<int64_t, int64_t> loot) {
+    war_balance::Fight entry;
+    entry.id   = static_cast<int64_t>(balance.fights.size()) + 1;
+    entry.time = time;
+    entry.won  = won;
+    entry.user = std::move(user);
+    entry.loot = std::move(loot);
+    balance.fights.push_back(std::move(entry));
+  };
+  const int64_t day = 1798000000;
+  fight("lumi", day, true,
+        {{raid_list::kParsteel, 1200000}, {raid_list::kTritanium, 300000}, {raid_list::kDilithium, 5}});
+  fight("lumi", day + 3600, false, {{raid_list::kParsteel, 900000}});
+  fight("lumi", day + 7200, true, {{raid_list::kDilithium, 1000}});
+  fight("anna", day + 9000, true, {{raid_list::kParsteel, 5}});
+  raid_list::Entry scan;
+  scan.user    = "lumi";
+  scan.system  = "Littledove";
+  scan.scanned = day + 7200;
+  const auto status = Of(balance, &scan, "lumi", day + 14400);
+  Check(status && status->fights == "3 · 2 gewonnen · 1 verloren · zuletzt " + LocalDay(day + 7200),
+        "the status counts the fights with the player either way, won and lost");
+  Check(status && status->loot == "1,2 Mio. Parstahl · 300 Tsd. Tritanium",
+        "the status sums the loot of the won fights, the two largest");
+  Check(status && status->station == "Littledove · gescannt vor 2 Std 0 Min", "the status says where the station was");
+  const auto unscanned = Of(balance, nullptr, "anna", day + 14400);
+  Check(unscanned && unscanned->station == "noch nicht gescannt" && unscanned->loot == "5 Parstahl",
+        "without a scan the station says so");
+  const auto no_fights = Of(war_balance::State{}, &scan, "lumi", day + 14400);
+  Check(no_fights && no_fights->fights == "noch keine" && no_fights->loot == "noch keine",
+        "a scanned player without fights has none");
+  Check(!Of(balance, nullptr, "nobody", day) && !Of(balance, nullptr, "", day), "no fights and no scan, no status");
+}
+
 void WarTerritories()
 {
   using namespace war_territories;
@@ -3202,6 +3244,7 @@ int main()
   WarSystemLists();
   WarBaseList();
   WarTerritories();
+  WarStatus();
   WarFleets();
   NgoSettingsFile();
   SyncTokenSettings();

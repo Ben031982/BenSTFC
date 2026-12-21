@@ -386,6 +386,10 @@ std::optional<WarEnemyDefense> WarEnemyDefenseNext();
 // war_galaxy.cc
 extern const Feature kWarGalaxy;
 
+// settings_panel.cc: writes `key` = `value` (TOML) into [ngo] of the settings file and reloads it; `what` is said in
+// the panel's status line. False when it could not be written.
+bool SettingsWriteNgo(std::string_view key, std::string_view value, std::string_view what);
+
 // war_bases.cc
 // Copies the systems with enemy stations to the clipboard as an image for Discord; the panel's status text.
 std::string WarCopyBaseList();

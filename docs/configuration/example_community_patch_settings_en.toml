@@ -408,6 +408,10 @@ war_watch_players = ""
 # scans are kept in community_patch_raid_list.toml, on this PC only. German text.
 war_raid_enemies_only = true
 
+# The "Aktueller Stand" beside an enemy station's card (while war mode is on) is open, or a small tab when false: the
+# fights with that player, the loot and the station. Its own button switches it. German text.
+war_status_shown = true
+
 # Subgroup: Territory defense
 # ---------------------------
 

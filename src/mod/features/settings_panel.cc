@@ -510,6 +510,13 @@ bool WriteSetting(std::string_view key, std::string_view value, std::string_view
   return true;
 }
 
+} // namespace
+
+bool SettingsWriteNgo(std::string_view key, std::string_view value, std::string_view what)
+{ return WriteSetting(key, value, what); }
+
+namespace
+{
 // The next.spocks.club target in the settings file; the built-in name when the file cannot be read.
 ngo_settings::SpocksTarget SettingsSpocksTarget(const std::string& text)
 {

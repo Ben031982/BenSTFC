@@ -176,6 +176,10 @@ war_watch_players = ""
 # liegen in community_patch_raid_list.toml, nur auf diesem PC.
 war_raid_enemies_only = true
 
+# "Aktueller Stand" neben der Karte einer Gegner-Station (nur bei Kriegsmodus an): aufgeklappt oder als kleiner
+# Reiter. Der Knopf am Fenster stellt das selbst um.
+war_status_shown = true
+
 # --- Mod-Updates ---
 
 # Beim Spielstart und alle 6 Stunden auf GitHub nach einer neueren NGO-Version schauen und im Panel (ALT-E)

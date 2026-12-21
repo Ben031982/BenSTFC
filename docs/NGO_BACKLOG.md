@@ -215,7 +215,11 @@ Feind im System und Spieler-Suche erledigt 21.12.):
   (21.12.): Plan (Wochentag ab Sonntag, Stunde UTC, Dauer), Stufe und Besitzer aller 56 Gebiete kommen beim Start;
   das errechnete nächste Fenster stimmte minutengenau mit dem Bildschirm „Allianzgebiet“. Tags mit kyrillischen
   Buchstaben („GОLD“) zählen wie lateinische. Offen: Tag einer Allianz ohne geladenes Profil (REKS) fehlt.
-- [ ] **Gegner-Steckbrief** (S, Extra): beim Anklicken eines Feindes die eigene Vorgeschichte mit ihm.
+- [ ] **Gegner-Steckbrief** (S, Extra) – *entschieden und gebaut 21.12. als „Aktueller Stand“, Test im Spiel steht
+  aus*: kleines rotes Fenster rechts neben der Karte einer Station der Gegner-Allianzen (Variante B; nur
+  Gegner-Allianzen, ohne Kämpfe und Scan nichts): Kämpfe (beide Richtungen, gewonnen/verloren, zuletzt), Beute (die
+  zwei größten von Parstahl, Tritanium, Dilithium), Station (System, gescannt vor …). „–“ klappt es zu einem Reiter
+  „AKTUELLER STAND ▸“ zusammen, gemerkt in `[ngo] war_status_shown`. Offen: Karte eines fremden Schiffs.
 
 ## Geparkt – vielleicht später
 - **Missionssuche** (M–L, Kandidat Release 3): Wunsch des Beta-Spielers 07.12. – Suche im Missionsbildschirm; ein Klick auf eine Meilenstein-Aufgabe springt direkt zur Mission.

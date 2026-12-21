@@ -512,6 +512,9 @@ public:
     std::string war_watch_players;
     // The raid list shows only stations of the enemy alliances.
     bool war_raid_enemies_only = true;
+    // The "Aktueller Stand" beside an enemy station's card is open; collapsed it is a small tab. Its own button
+    // writes it.
+    bool war_status_shown = true;
   } ui;
 
   struct Sync {

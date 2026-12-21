@@ -151,7 +151,12 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   second click. On a player station's card, war mode replaces the game's "GESCHÜTZT" with the shield's end and time
   left ("erst scannen" when unknown) and puts "SCHILD AUS" above the buttons of a station without a shield, with
   since when when that is known (with the date when not today).
-  The time comes from the card's own data (the shield's time left) or from the scan. German text. Always installed.
+  The time comes from the card's own data (the shield's time left) or from the scan. Beside the card of an enemy
+  alliance's station, a small window "Aktueller Stand" says what war mode knows of that player: the fights with them
+  either way (won, lost, the last), the loot taken from them (the two largest of parsteel, tritanium and dilithium)
+  and their station (system and when scanned); nothing when it knows neither fights nor a scan. Its "–" folds it into
+  a tab beside the card, and the tab opens it again; `[ngo] war_status_shown` keeps that. German text. Always
+  installed.
 - Keep a war balance while war mode is on: every fight against an enemy alliance since the war began (the start of
   the game day, at `battle_stats_reset_hour`, on which war mode was first switched on) is kept in
   `community_patch_war_balance.toml`, on this PC only: station attacks both ways, fights between ships and raids on
