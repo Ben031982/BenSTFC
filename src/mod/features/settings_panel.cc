@@ -2,11 +2,11 @@
 // views.
 // Its first tab switches and steps the [ngo] settings for what the mod shows, its second the Windows notifications and
 // reminders, its third edits the territory defenses and, for the admiral and a commodore, posts the alliance
-// announcement, its fourth takes the next.spocks.club sync token, its fifth is the War Edition's war mode: the
-// switch, the enemy alliances and the players looked for. While the war mode is on, a sixth tab shows the raid list
-// of the stations scanned. Every change
-// rewrites only its own setting in the settings file, keeping the rest as the player wrote it, and applies it at once. The panel reads its own
-// clicks each frame; Unity work runs on the frame tick.
+// announcement, its fourth takes the next.spocks.club sync token. Built with the War Edition (NGO_WAR), its fifth is
+// the war mode: the switch, the enemy alliances and the players looked for; while the war mode is on, a sixth tab
+// shows the raid list of the stations scanned. Every change rewrites only its own setting in the settings file,
+// keeping the rest as the player wrote it, and applies it at once. The panel reads its own clicks each frame; Unity
+// work runs on the frame tick.
 
 #include "config.h"
 #include "features/announcements.h"
@@ -15,9 +15,11 @@
 #include "features/ngo_settings.h"
 #include "features/overlay_host.h"
 #include "features/territory_schedule.h"
-#include "features/raid_list.h"
 #include "features/update_check.h"
+#ifdef NGO_WAR
+#include "features/raid_list.h"
 #include "features/war_mode.h"
+#endif
 #include "file.h"
 #include "shortcuts.h"
 #include "text.h"
@@ -669,6 +671,7 @@ void OpenReleasePage()
 #endif
 }
 
+#ifdef NGO_WAR
 // A war mode list, written back as comma-separated text.
 void WriteWarList(std::string_view key, const std::vector<std::string>& list, std::string_view what)
 { WriteSetting(key, ngo_settings::Quoted(war_mode::JoinList(list)), what); }
@@ -742,6 +745,7 @@ void WarFromDiplomacy()
                               : std::string("Alle Feinde aus der Diplomatie stehen schon drin"),
                     std::chrono::seconds(8));
 }
+#endif // NGO_WAR
 
 // The command waits in the alliance input until PollAnnouncementPost sends it; ShowAnnouncementPost reports how.
 void PostAnnouncement(std::string command)
@@ -847,6 +851,7 @@ void RunSettingsAction(const SettingsControl& control)
     WriteSetting("defenses_from_game", Config::Get().ui.defenses_from_game ? "false" : "true",
                  Config::Get().ui.defenses_from_game ? "Zeiten aus dem Spiel aus" : "Zeiten aus dem Spiel an");
     break;
+#ifdef NGO_WAR
   case SettingsAction::kWarSwitch:
     if (Config::Get().ui.war_mode != (control.index == 1))
       WriteSetting("war_mode", control.index == 1 ? "true" : "false",
@@ -888,6 +893,7 @@ void RunSettingsAction(const SettingsControl& control)
       settings_rebuild = true;
     }
     break;
+#endif // NGO_WAR
   case SettingsAction::kNameGame: {
     // A game territory without a name gets an own defense on its day and time, whose name the player then types.
     const auto entries = DefenseEntries();
@@ -1230,6 +1236,7 @@ float BuildSync(SettingsBuilder& b)
   return y + 36;
 }
 
+#ifdef NGO_WAR
 // A section head in the war mode's tab.
 float WarSection(SettingsBuilder& b, float x, float y, float width, std::string_view title)
 {
@@ -1510,6 +1517,29 @@ float BuildRaid(SettingsBuilder& b, const Config& config)
   }
   return y + 12;
 }
+#endif // NGO_WAR
+
+// Whether the War Edition's war mode is on; always off when it is not built in.
+bool SettingsWarOn(const Config& config)
+{
+#ifdef NGO_WAR
+  return config.ui.war_mode;
+#else
+  (void)config;
+  return false;
+#endif
+}
+
+// The war mode's tab (4) or the raid list's (5); never asked for without the War Edition.
+float BuildWarTab(SettingsBuilder& b, const Config& config, int32_t tab)
+{
+#ifdef NGO_WAR
+  return tab == 4 ? BuildWar(b, config) : BuildRaid(b, config);
+#else
+  (void)b, (void)config, (void)tab;
+  return 0;
+#endif
+}
 
 void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
 {
@@ -1542,13 +1572,21 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   SettingsBuilder b{content, font, scale};
   const auto&     config = Config::Get();
   settings_built_from    = &config;
-  // The raid list's tab is there only while the war mode is on.
+  // The war mode's tab is there only with the War Edition built in, the raid list's only while the war mode is on.
   constexpr int32_t kRaidTabIndex = 5;
-  if (settings_tab == kRaidTabIndex && !config.ui.war_mode)
+#ifdef NGO_WAR
+  constexpr bool kWarBuilt = true;
+#else
+  constexpr bool kWarBuilt = false;
+#endif
+  const bool war_on = SettingsWarOn(config);
+  if (settings_tab >= 4 && !kWarBuilt)
+    settings_tab = 0;
+  if (settings_tab == kRaidTabIndex && !war_on)
     settings_tab = 4;
   b.Text(kSettingsPadding, 22, 600, 34, "<b>NGO-Einstellungen</b>", 26, kSettingsWhite);
   // While the war mode is on, every tab says so next to the title.
-  if (config.ui.war_mode) {
+  if (war_on) {
     b.Box(kSettingsPadding + 290, 27, 220, 26, kWarRed);
     b.Text(kSettingsPadding + 290, 27, 220, 26, "<b>KRIEGSMODUS AKTIV</b>", kSettingsText * 0.8f, kSettingsWhite,
            true);
@@ -1572,19 +1610,22 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   // The tabs, by index: 0 general, 1 notifications, 2 alliance, 3 sync, 4 war mode. The war mode's tab is always
   // red, full while the war mode is on.
   constexpr int32_t kWarTabIndex = 4;
-  const std::array<std::pair<const char*, float>, 6> tabs{{{"Allgemein", 120},
-                                                           {"Benachrichtigungen", 200},
-                                                           {"Allianz", 120},
-                                                           {"Sync", 120},
-                                                           {"Kriegsmodus", 150},
-                                                           {"Raidliste", 130}}};
-  const int32_t tab_count = config.ui.war_mode ? 6 : 5;
+  const std::array tabs{std::pair<const char*, float>{"Allgemein", 120},
+                        std::pair<const char*, float>{"Benachrichtigungen", 200},
+                        std::pair<const char*, float>{"Allianz", 120},
+                        std::pair<const char*, float>{"Sync", 120},
+#ifdef NGO_WAR
+                        std::pair<const char*, float>{"Kriegsmodus", 150},
+                        std::pair<const char*, float>{"Raidliste", 130},
+#endif
+  };
+  const int32_t tab_count = !kWarBuilt ? 4 : war_on ? 6 : 5;
   float         tab_x     = kSettingsPadding;
   for (int32_t tab = 0; tab < tab_count; ++tab) {
     const auto [name, width] = tabs[static_cast<size_t>(tab)];
     const bool chosen        = settings_tab == tab;
     if (tab >= kWarTabIndex) {
-      const bool on = config.ui.war_mode;
+      const bool on = war_on;
       b.Button(tab_x, 92, width, 36, name, chosen ? (on ? kWarRed : kWarDim) : kWarTab,
                chosen ? kSettingsWhite : (on ? kWarText : kWarSoft), SettingsAction::kTab, tab);
     } else {
@@ -1601,11 +1642,10 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   {
     SettingsBuilder measure{content, font, scale, b.shift, true};
     for (const int32_t tab : {0, 1, 2, kWarTabIndex, kRaidTabIndex})
-      if (tab != settings_tab && (tab != kRaidTabIndex || config.ui.war_mode))
-        tallest = std::max(tallest, tab <= 1              ? BuildSettingItems(measure, config, tab == 1)
-                                    : tab == 2            ? BuildAlliance(measure, config)
-                                    : tab == kWarTabIndex ? BuildWar(measure, config)
-                                                          : BuildRaid(measure, config));
+      if (tab != settings_tab && tab < tab_count)
+        tallest = std::max(tallest, tab <= 1   ? BuildSettingItems(measure, config, tab == 1)
+                                    : tab == 2 ? BuildAlliance(measure, config)
+                                               : BuildWarTab(measure, config, tab));
   }
   // Measuring the alliance and war tabs touched their fields' handles; the tab built below sets its own.
   settings_names.clear();
@@ -1616,8 +1656,7 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
   float bottom = settings_tab <= 1   ? BuildSettingItems(b, config, settings_tab == 1)
                  : settings_tab == 2 ? BuildAlliance(b, config)
                  : settings_tab == 3 ? BuildSync(b)
-                 : settings_tab == 4 ? BuildWar(b, config)
-                                     : BuildRaid(b, config);
+                                     : BuildWarTab(b, config, settings_tab);
   bottom = std::max(bottom, tallest) + 8;
   b.Text(kSettingsPadding, bottom, 500, 22,
          File::Config() + (settings_tab == 3 ? " · Abschnitt [sync]" : " · Abschnitt [ngo]"), kSettingsText * 0.75f,
@@ -1762,6 +1801,7 @@ void SettingsPanelFrame()
   if (&Config::Get() != settings_built_from)
     settings_rebuild = true;
   // The raid list shows new scans at once and its countdowns by the minute.
+#ifdef NGO_WAR
   if (settings_tab == 5 && !settings_rebuild) {
     const auto minute = std::chrono::duration_cast<std::chrono::minutes>(
                             std::chrono::system_clock::now().time_since_epoch())
@@ -1769,6 +1809,7 @@ void SettingsPanelFrame()
     if (RaidListVersion() != settings_raid_version || minute != settings_raid_minute)
       settings_rebuild = true;
   }
+#endif
   if (settings_rebuild && !typing) {
     settings_rebuild = false;
     if (auto* font = settings_font.Get<il2cpp::Object>(); unity::Alive(font))

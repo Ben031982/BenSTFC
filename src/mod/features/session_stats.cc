@@ -21,15 +21,18 @@
 // of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
 // sessions are counted from the game's list on the next start.
 // A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
-// "Woche", and "Krieg" while the war mode is on (the war balance, war_balance.h, kept by war_mode.cc); on Windows
+// "Woche", and "Krieg" while the war mode is on (the war balance, war_balance.h, kept by war_mode.cc; built with
+// NGO_WAR only); on Windows
 // its "Für Discord kopieren" button puts the open tab, drawn the same way with GDI, on the clipboard as an image.
 // German text.
 
 #include "config.h"
 #include "features/features.h"
 #include "features/session_stats.h"
+#ifdef NGO_WAR
 #include "features/war_balance.h"
 #include "features/war_mode.h"
+#endif
 #include "file.h"
 
 #include "game/battle.h"
@@ -492,9 +495,11 @@ void SessionStatsSettle(bool all = false)
         session_stats_attribution.Settle(all ? (std::numeric_limits<int64_t>::max)() : SessionStatsNow(), name);
   }
   for (const auto& list : settled) {
+#ifdef NGO_WAR
     // Raided resources to the war balance, for raids on enemies without a battle report.
     if (list.source == session_stats::Source::kRaid && list.battle != 0)
       WarBalanceCargo(list.battle, list.gains, list.at);
+#endif
     if (session_stats_attributions_logged >= kSessionStatsAttributionLog)
       return;
     if (++session_stats_attributions_logged == kSessionStatsAttributionLog)
@@ -1837,8 +1842,10 @@ std::string_view SessionStatsTabName(SessionStatsTab tab)
     return "SITZUNG";
   case SessionStatsTab::kToday:
     return "HEUTE";
+#ifdef NGO_WAR
   case SessionStatsTab::kWar:
     return "KRIEG";
+#endif
   default:
     return "WOCHE";
   }
@@ -1847,6 +1854,17 @@ std::string_view SessionStatsTabName(SessionStatsTab tab)
 std::string SessionStatsSessionCount(size_t count)
 { return count == 1 ? std::string("1 Sitzung") : std::format("{} Sitzungen", count); }
 
+// Whether the "Krieg" tab shows: the NGO War Edition is built in and its war mode is on.
+bool SessionStatsWarOn()
+{
+#ifdef NGO_WAR
+  return Config::Get().ui.war_mode;
+#else
+  return false;
+#endif
+}
+
+#ifdef NGO_WAR
 // "9 Std", "2 Tg 5 Std" for how long the war runs.
 std::string SessionStatsWarSpan(int64_t seconds)
 {
@@ -1857,6 +1875,7 @@ std::string SessionStatsWarSpan(int64_t seconds)
     return std::format("{} Std", seconds / 3600);
   return std::format("{} Tg {} Std", seconds / 86400, seconds % 86400 / 3600);
 }
+#endif
 
 // The top bar: the title, the tabs, what the tab covers, and the buttons; the image names the tab in the title and
 // leaves the buttons out.
@@ -1865,7 +1884,7 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   constexpr float w = kSessionStatsWidth;
   b.Box(0, 0, w, 64, kSessionStatsTop);
   b.Box(0, 63, w, 1, kSessionStatsBorder);
-  const bool war  = Config::Get().ui.war_mode;
+  const bool war  = SessionStatsWarOn();
   float      live = war ? 730 : 600;
   float      wide = 560;
   if (b.Drawing()) {
@@ -1873,25 +1892,32 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
     live = 410;
   } else {
     b.Text(22, 12, 170, 40, "STATISTIK", 27, kSessionStatsWhite);
-    constexpr std::array<std::pair<std::string_view, SessionStatsAction>, 4> kTabs{{
-        {"Sitzung", SessionStatsAction::kSession},
-        {"Heute", SessionStatsAction::kToday},
-        {"Woche", SessionStatsAction::kWeek},
-        {"Krieg", SessionStatsAction::kWar},
-    }};
-    for (size_t i = 0; i < kTabs.size() - (war ? 0 : 1); ++i) {
+    using Tab = std::pair<std::string_view, SessionStatsAction>;
+    constexpr std::array kTabs{
+        Tab{"Sitzung", SessionStatsAction::kSession},
+        Tab{"Heute", SessionStatsAction::kToday},
+        Tab{"Woche", SessionStatsAction::kWeek},
+#ifdef NGO_WAR
+        Tab{"Krieg", SessionStatsAction::kWar},
+#endif
+    };
+    for (size_t i = 0; i < kTabs.size(); ++i) {
+      if (kTabs[i].second == SessionStatsAction::kWar && !war)
+        continue;
       const bool on   = static_cast<size_t>(shown.tab) == i;
       const auto back = kTabs[i].second == SessionStatsAction::kWar ? (on ? kSessionStatsWarOn : kSessionStatsWarOff)
                         : on                                        ? kSessionStatsTabOn
                                                                     : kSessionStatsButton;
       b.Button(200 + static_cast<float>(i) * 128, 12, 120, 40, kTabs[i].first, back, kTabs[i].second);
     }
+#ifdef NGO_WAR
     if (shown.tab == SessionStatsTab::kWar) {
       const bool ask = SessionStatsClock::now() < session_stats_new_war_until;
       b.Button(w - 22 - 48 - 12 - 280 - 12 - 190, 12, 190, 40, ask ? "Wirklich? Nochmal" : "Neuer Krieg",
                ask ? kSessionStatsWarOn : kSessionStatsWarOff, SessionStatsAction::kNewWar);
       wide = w - 22 - 48 - 12 - 280 - 12 - 190 - 12 - live;
     }
+#endif
   }
   std::string text;
   if (shown.tab == SessionStatsTab::kSession) {
@@ -1902,11 +1928,13 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   } else if (shown.tab == SessionStatsTab::kToday) {
     text = std::format("Spieltag {} ab {:02}:00 · {}", session_stats::DayLabel(shown.today), SessionStatsReset(),
                        SessionStatsSessionCount(shown.sum.sessions.size()));
+#ifdef NGO_WAR
   } else if (shown.tab == SessionStatsTab::kWar) {
     const auto started = WarBalance().started;
     text = started > 0 ? std::format("seit {} {} · {}", SessionStatsDate(started).substr(0, 6),
                                      SessionStatsClockOf(started), SessionStatsWarSpan(shown.now - started))
                        : std::string("seit Kriegsbeginn");
+#endif
   } else {
     text = std::format("{} – {} · {}", session_stats::DayLabel(shown.first),
                        session_stats::DayLabel(shown.first + 6), SessionStatsSessionCount(shown.sum.sessions.size()));
@@ -2638,6 +2666,7 @@ void SessionStatsDays(SessionStatsBuilder& b, const SessionStatsShown& shown, fl
                   15, kSessionStatsWhite, shown.reputation_net < 0 ? kSessionStatsRed : kSessionStatsGreen);
 }
 
+#ifdef NGO_WAR
 // --- The war balance ---
 
 std::string SessionStatsWarWhen(int64_t time, int64_t now)
@@ -2887,6 +2916,7 @@ void SessionStatsWar(SessionStatsBuilder& b, const SessionStatsShown& shown)
   SessionStatsWarRecent(b, summary, shown.star, shown.now, SessionStatsX(0), 554, SessionStatsSpan(7), 368);
   SessionStatsWarNotes(b, summary, SessionStatsX(7), 554, SessionStatsSpan(5), 368);
 }
+#endif // NGO_WAR
 
 // The whole panel inside its one-unit edge, for the game and for the image alike.
 void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
@@ -2894,7 +2924,9 @@ void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
   b.Box(1, 1, kSessionStatsWidth - 2, kSessionStatsHeight - 2, kSessionStatsWindow);
   SessionStatsTop(b, shown);
   if (shown.tab == SessionStatsTab::kWar) {
+#ifdef NGO_WAR
     SessionStatsWar(b, shown);
+#endif
     return;
   }
   SessionStatsKpis(b, shown);
@@ -2948,7 +2980,7 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
     unity::UnityObject::Class::Call<"Destroy", void(il2cpp::Object*)>(panel);
   session_stats_controls.clear();
   session_stats_built = SessionStatsClock::now();
-  if (session_stats_tab == SessionStatsTab::kWar && !Config::Get().ui.war_mode)
+  if (session_stats_tab == SessionStatsTab::kWar && !SessionStatsWarOn())
     session_stats_tab = SessionStatsTab::kSession;
 
   const auto  area = space->rect();
@@ -3264,7 +3296,9 @@ void SessionStatsProfileFrame()
         case SessionStatsAction::kNewWar:
           if (SessionStatsClock::now() < session_stats_new_war_until) {
             session_stats_new_war_until = {};
+#ifdef NGO_WAR
             WarBalanceNewWar();
+#endif
           } else {
             session_stats_new_war_until = SessionStatsClock::now() + std::chrono::seconds(5);
           }

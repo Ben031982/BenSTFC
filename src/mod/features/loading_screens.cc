@@ -31,7 +31,9 @@
 // Generated into the Zig build cache from assets/ (or -Dbg_image).
 #include "embedded_cc_logo_image.h"
 #include "embedded_loading_image.h"
+#ifdef NGO_WAR
 #include "embedded_war_image.h"
+#endif
 #include "embedded_logo_image.h"
 
 namespace
@@ -78,9 +80,11 @@ struct ScreenImages {
       if (!data.empty() && LoadScreenImage(background, data.data(), data.size(), "custom loading background"))
         return &background;
     }
+#ifdef NGO_WAR
     if (Config::Get().ui.war_mode
         && LoadScreenImage(background, g_embeddedWarImage, g_embeddedWarImage_SIZE, "war mode loading background"))
       return &background;
+#endif
     return LoadScreenImage(background, g_embeddedLoadingImage, g_embeddedLoadingImage_SIZE,
                            "embedded loading background");
   }

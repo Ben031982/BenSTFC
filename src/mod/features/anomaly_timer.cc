@@ -1,9 +1,9 @@
 // [graphics] galactic_anomaly_timer: a countdown for the active galactic anomaly in the viewed system, under the HUD's
 // Help All / Engage / Claim drawer. [graphics] mirror_space_timer shows the earliest fleet countdown in the viewed
 // Mirror system in the same panel. [graphics] defense_timer shows the next of loader_defenses in a panel below it, and
-// [ui] defense_reminders sends Windows notifications before each defense. While the NGO War Edition's war mode is on,
-// a red panel below it shows the next takeover window of an enemy alliance's territory (WarEnemyDefenseNext). All
-// Unity work runs on the frame tick; there are no detours of its own.
+// [ui] defense_reminders sends Windows notifications before each defense. While the NGO War Edition's war mode is on
+// (built with NGO_WAR only), a red panel below it shows the next takeover window of an enemy alliance's territory
+// (WarEnemyDefenseNext). All Unity work runs on the frame tick; there are no detours of its own.
 
 #include "config.h"
 #include "features/defense_schedule.h"
@@ -336,6 +336,7 @@ void DefensePanelFrame()
     object->SetActive(true);
 }
 
+#ifdef NGO_WAR
 // --- The enemy's next defense (NGO War Edition) ---
 
 // While the war mode is on: the next takeover window of an enemy alliance's territory, in a red panel under the own
@@ -406,6 +407,7 @@ void EnemyDefensePanelFrame()
   if (auto* object = label->ParentObject())
     object->SetActive(true);
 }
+#endif // NGO_WAR
 
 #if _WIN32
 // The smallest reminder lead already sent for each defense, keyed by system and start time.
@@ -441,7 +443,9 @@ void AnomalyTimerFrame()
     return;
   AnomalyPanelFrame();
   DefensePanelFrame();
+#ifdef NGO_WAR
   EnemyDefensePanelFrame();
+#endif
 #if _WIN32
   DefenseRemindersFrame();
 #endif

@@ -393,25 +393,6 @@ refinery_all = true
 # community_patch_officer_presets.toml, on this PC only; nothing is sent to the server. German text.
 officer_tabs = true
 
-# The NGO War Edition's war mode, on or off; in the settings panel (ALT-E) on its "Kriegsmodus" tab. Off, the mod
-# behaves as before and the lists stay. German text.
-war_mode = false
-
-# Enemy alliances by tag, comma-separated, e.g. "SONS, TNIT, MAD". The panel adds and removes them and takes the
-# enemies of the game's alliance diplomacy.
-war_alliances = ""
-
-# Players looked for by name, comma-separated, e.g. "Lumi".
-war_watch_players = ""
-
-# The raid list (its "Raidliste" tab shows while war mode is on) shows only stations of the enemy alliances. The
-# scans are kept in community_patch_raid_list.toml, on this PC only. German text.
-war_raid_enemies_only = true
-
-# The "Aktueller Stand" beside an enemy station's card (while war mode is on) is open, or a small tab when false: the
-# fights with that player, the loot and the station. Its own button switches it. German text.
-war_status_shown = true
-
 # Subgroup: Territory defense
 # ---------------------------
 

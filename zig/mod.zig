@@ -71,6 +71,7 @@ pub fn add(ctx: *const Ctx, libs: []const Lib) void {
     if (ctx.options.moddbg) module.addCMacro("_MODDBG", "1");
     if (ctx.options.use_original_bg) module.addCMacro("_USE_ORIGINAL_BG", "1");
     if (ctx.options.read_tests) module.addCMacro("NGO_READ_TESTS", "1");
+    if (ctx.options.war) module.addCMacro("NGO_WAR", "1");
     for (libs) |lib| lib.includeInto(module);
     embedImages(ctx, module);
     addModSources(ctx, module, flags);
@@ -126,8 +127,11 @@ fn commitHash(b: *std.Build) ?[]const u8 {
 fn addModSources(ctx: *const Ctx, module: *std.Build.Module, flags: []const []const u8) void {
     const b = ctx.b;
     const root = b.path("src/mod");
-    // NGO: the read tests (features/*_probe.cc) are left out unless -Dread-tests is on.
-    const skip: []const []const u8 = if (ctx.options.read_tests) &.{} else &.{"_probe.cc"};
+    // NGO: the read tests (features/*_probe.cc) are left out unless -Dread-tests is on, the War Edition
+    // (features/war_*, its read test included) unless -Dwar is on.
+    const probes: []const []const u8 = if (ctx.options.read_tests) &.{} else &.{"_probe.cc"};
+    const war: []const []const u8 = if (ctx.options.war) &.{} else &.{"features/war_"};
+    const skip = std.mem.concat(b.allocator, []const u8, &.{ probes, war }) catch @panic("OOM");
     if (ctx.isMacos() and ctx.optimize == OptimizeMode.ReleaseFast) {
         // Release builds on macOS spend most of their time parsing game headers. Batches of four features share
         // that work; the heavy sync units stay separate so they keep compiling in parallel.
@@ -201,6 +205,8 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
     };
     for (table) |entry| {
         const header, const symbol, const path = entry;
+        // NGO: without -Dwar the War Edition's images stay out.
+        if (!ctx.options.war and std.mem.startsWith(u8, header, "embedded_war_")) continue;
         const data = compat.readFile(b, path, .limited(64 * 1024 * 1024));
         var out: std.Io.Writer.Allocating = .init(b.allocator);
         // Adjacent string literals of \x escapes. An initializer list of one expression per byte costs Clang far

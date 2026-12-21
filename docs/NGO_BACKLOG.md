@@ -143,7 +143,13 @@ Realistisch passen zwei, höchstens drei davon in Release 2; der Rest geht in Re
 
 ---
 
-## Release 2.5 – NGO War Edition (Planung ab 20.12.)
+## Release 2.5 – NGO War Edition (Planung ab 20.12.) – im Giftschrank seit 21.12.
+
+**Entscheidung 21.12.:** Die War Edition kommt in kein Release, auch nicht die Schildzeit auf der Stationskarte. Sie
+bleibt hinter dem Bauschalter `-Dwar` (aus in jedem Release, lokal `bauen.ps1 -Krieg`) und wird auf `spielwiese` bei
+jedem Build mitgeprüft, damit sie sich jederzeit wieder einschalten lässt, auch für ein eigenes War-Release auf
+späterem Stand. Alles Weitere: `docs/NGO_WAR_EDITION.md`. Discord-Übersicht: `NGO/ngo-war-edition-2.5-funktionen.png`.
+Die offenen Punkte unten ruhen bis dahin.
 
 Release 2.0 veröffentlicht 20.12.2026 als `v1.1.11.2-ngo.1`. Für 2.5 besprochen am 20.12. (Admiral): Krieg mit anderen
 Allianzen – PvP der Kampfschiffe, Mining-Überfälle, Stationsangriffe, Gebiete und gestohlene TCs. Nur Anzeige aus dem,

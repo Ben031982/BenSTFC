@@ -159,27 +159,6 @@ refinery_all = true
 # und Löschen. Gespeichert je Slot in community_patch_officer_presets.toml, nur auf diesem PC; nichts geht an den Server.
 officer_tabs = true
 
-# --- Kriegsmodus (NGO War Edition) ---
-
-# Kriegsmodus an oder aus; im Panel (ALT-E) im Reiter "Kriegsmodus". Aus verhält sich der Mod wie gewohnt, die
-# Listen bleiben gespeichert.
-war_mode = false
-
-# Gegner-Allianzen nach Tag, mit Komma getrennt, z. B. "SONS, TNIT, MAD". Im Panel hinzufügen, entfernen oder die
-# Feinde aus der Diplomatie des Spiels übernehmen.
-war_alliances = ""
-
-# Gesuchte Spieler nach Name, mit Komma getrennt, z. B. "Lumi".
-war_watch_players = ""
-
-# Raidliste (Reiter "Raidliste", nur bei Kriegsmodus an): nur Stationen der Gegner-Allianzen zeigen. Die Scans selbst
-# liegen in community_patch_raid_list.toml, nur auf diesem PC.
-war_raid_enemies_only = true
-
-# "Aktueller Stand" neben der Karte einer Gegner-Station (nur bei Kriegsmodus an): aufgeklappt oder als kleiner
-# Reiter. Der Knopf am Fenster stellt das selbst um.
-war_status_shown = true
-
 # --- Mod-Updates ---
 
 # Beim Spielstart und alle 6 Stunden auf GitHub nach einer neueren NGO-Version schauen und im Panel (ALT-E)

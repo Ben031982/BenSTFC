@@ -312,6 +312,12 @@ extern const Feature kDailyProbe;
 extern const Feature kSessionProbe;
 #endif
 
+// settings_panel.cc: writes `key` = `value` (TOML) into [ngo] of the settings file and reloads it; `what` is said in
+// the panel's status line. False when it could not be written.
+bool SettingsWriteNgo(std::string_view key, std::string_view value, std::string_view what);
+
+// The NGO War Edition: built only with -Dwar (NGO_WAR), so no release carries it.
+#ifdef NGO_WAR
 #ifdef NGO_READ_TESTS
 // war_probe.cc (temporary read test, spielwiese only)
 extern const Feature kWarProbe;
@@ -386,10 +392,6 @@ std::optional<WarEnemyDefense> WarEnemyDefenseNext();
 // war_galaxy.cc
 extern const Feature kWarGalaxy;
 
-// settings_panel.cc: writes `key` = `value` (TOML) into [ngo] of the settings file and reloads it; `what` is said in
-// the panel's status line. False when it could not be written.
-bool SettingsWriteNgo(std::string_view key, std::string_view value, std::string_view what);
-
 // war_bases.cc
 // Copies the systems with enemy stations to the clipboard as an image for Discord; the panel's status text.
 std::string WarCopyBaseList();
@@ -404,6 +406,7 @@ void WarFleetsReceived(std::span<const uint8_t> data);
 // Where the player looked for with this name was seen: "Schiff in Axo'Tae, vor 12 Min · Station in Littledove";
 // empty when nowhere yet. Game thread only.
 std::string WarWatchedSeen(std::string_view name);
+#endif // NGO_WAR
 
 // refinery_all.cc
 extern const Feature kRefineryAll;

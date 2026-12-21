@@ -25,6 +25,9 @@ pub const Options = struct {
     /// NGO: build the temporary read tests (features/*_probe.cc and the code under NGO_READ_TESTS). CI turns it on
     /// for the spielwiese branch only, so a release built from dev never carries them.
     read_tests: bool,
+    /// NGO: build the War Edition (features/war_* and the code under NGO_WAR). Off by default, so no release carries
+    /// it; CI builds it on beside the release build only to keep it compiling.
+    war: bool,
     /// A custom loading screen, relative to the working directory; empty for the built-in one.
     bg_image: []const u8,
     /// Fixture optimization; null keeps assertions and diagnostics in Debug.
@@ -48,6 +51,7 @@ pub const Options = struct {
                 "Use the original game loading background",
             ) orelse false,
             .read_tests = b.option(bool, "read-tests", "Build the NGO read tests (spielwiese only)") orelse false,
+            .war = b.option(bool, "war", "Build the NGO War Edition (off in every release)") orelse false,
             .bg_image = b.option([]const u8, "bg_image", "Custom loading screen image") orelse "",
             .test_optimize = b.option(
                 OptimizeMode,

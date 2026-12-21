@@ -123,6 +123,16 @@ jobs:
             "-Dstfc_build_invocation_id=github:${{ github.run_id }}:${{ github.run_attempt }}:windows" `
             -Dstfc_build_channel=ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # NGO: the War Edition (-Dwar) is in no download and no release. On spielwiese it is built once more, apart
+      # from zig-out, only to keep it compiling; docs/NGO_WAR_EDITION.md says more.
+      - name: "NGO: check that the War Edition still builds"
+        if: github.ref == 'refs/heads/spielwiese'
+        shell: pwsh
+        run: |
+          zig build install --prefix zig-out-war `
+            -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dwar=true `
+            "-Dread-tests=${{ env.NGO_READ_TESTS }}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify proxy binary contract
         run: >-
           python scripts/verify-windows-binary.py --identity

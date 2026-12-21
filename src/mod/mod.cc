@@ -224,6 +224,7 @@ constexpr const Feature* kFeatures[] = {
     // session_probe.cc (temporary read test, spielwiese only)
     &kSessionProbe,
 #endif
+#ifdef NGO_WAR
 #ifdef NGO_READ_TESTS
     // war_probe.cc (temporary read test, spielwiese only)
     &kWarProbe,
@@ -236,6 +237,7 @@ constexpr const Feature* kFeatures[] = {
     &kWarGalaxy,
     // war_enemies.cc
     &kWarEnemies,
+#endif
     // refinery_all.cc
     &kRefineryAll,
     // officer_tabs.cc
