@@ -149,14 +149,14 @@ Release 2.0 veröffentlicht 20.12.2026 als `v1.1.11.2-ngo.1`. Für 2.5 besproche
 Allianzen – PvP der Kampfschiffe, Mining-Überfälle, Stationsangriffe, Gebiete und gestohlene TCs. Nur Anzeige aus dem,
 was der Client ohnehin bekommt; keine eigenen Anfragen, nichts automatisch. Discord-Bild `NGO/ngo-war-edition-2.5.png`.
 
-Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit und Zielliste waren schon gebaut):
-1. **Feind im System** – baut auf den Spielerlisten beim Betreten eines Systems auf (Schritt 4).
-2. **Spieler-Suche** – dieselbe Erkennung wie 1, nur für die gesuchten Namen.
+Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit und Zielliste waren schon gebaut;
+Feind im System und Spieler-Suche erledigt 21.12.):
 3. **Basenkarte: Liste für Discord** – klein, Abschluss der Basenkarte.
 4. **Kriegsbilanz: Gebiete und TCs** und 5. **Angriffsziele** – zusammen, beide brauchen die Gebietsdaten
    (Lesetest dazu).
 6. **Gegner-Steckbrief** (Extra), wenn Zeit bleibt.
-7. Vor dem Release: Diagnosezeilen `[WarGalaxy]` kürzen, Lesetest-Schalter in der CI prüfen, Gesamttest, Release.
+7. Vor dem Release: Diagnosezeilen `[WarGalaxy]` und `[WarEnemies]` kürzen, Lesetest-Runden 5 und 7 (Flottenliste,
+   Live-Liste) herausnehmen, Lesetest-Schalter in der CI prüfen, Gesamttest, Release.
 
 - [ ] **Lesetest Krieg** (S) – *gebaut 20.12. (freigegeben), nur Spielwiese*: `war_probe.cc`, Präfix `[WarProbe]`. Rohe
   Serverdaten der Arten Diplomatie, Station, System, Spieler-/Allianzprofil, Gebiete, Kampfberichte; Toasts (Angriff,
@@ -191,13 +191,15 @@ Reihenfolge der offenen Punkte (festgelegt 20.12., bereinigt 21.12.: Schildzeit 
   Karte stand, in derselben Datei. Bild: `assets/war_banner_target.png` (`tools/draw_war_banner.py`). Im Spiel
   getestet 20.12.: Zoom, Verschieben und Randpfeil passen (Banner auf 1 Pixel beim Stern-Symbol). Danach ganz nah
   gezoomt 1,5-fach, über zwei Stufen zurück (Test steht aus). Offen: Liste für Discord kopierbar.
-- [ ] **Spieler-Suche** (S): gesuchte Spieler (Liste im Reiter „Kriegsmodus“) im Streifen der Systemansicht
-  („Gesucht: Lumi (Schiff)“ bzw. „GESUCHT · …“) und im Reiter „zuletzt: Schiff in …, Station in …“. Gebaut, noch
-  nicht im Spiel getestet.
-- [ ] **Feind im System** (M): Streifen oben rechts neben dem Chatfenster mit den Schiffen der Gegner-Allianzen (ohne
-  Mining-Schiffe) aus der Flottenliste beim Betreten; Lesetest 21.12.: die Liste hat alle Spielerflotten mit Besitzer
-  und Mining-Schalter. Gebaut, noch nicht im Spiel getestet. Danach: Windows-Meldung, wenn ein eigenes Schiff oder die
-  Station angegriffen wird.
+- [x] **Spieler-Suche** (S) – *gebaut und im Spiel getestet 21.12.*: gesuchte Spieler (Liste im Reiter „Kriegsmodus“)
+  im Streifen der Systemansicht („Gesucht: Binser17 (Station)“, ohne Feindschiffe „GESUCHT · …“), Schiffe live, und im
+  Reiter unter jedem Namen „zuletzt: Schiff in …, vor 12 Min · Station in …“ bzw. „noch nirgends gesehen“.
+- [x] **Feind im System** (M) – *gebaut und im Spiel getestet 21.12.*: Streifen oben rechts neben dem Chatfenster
+  („FEIND IM SYSTEM · 2 MAD-Schiffe“, bei mehreren Allianzen die zwei stärksten und „+N weitere“), ohne Mining-Schiffe.
+  Live aus den Flotten-Widgets der Systemansicht (Lesetest Runde 7: Ankommen/Andocken in unter 1 s, auch außerhalb des
+  Bildausschnitts); bis die Ansicht Flotten zeigt, die Flottenliste beim Betreten (Runde 5). Nach dem letzten
+  Feindschiff bleibt der Streifen 1 Minute mit „zuletzt gesehen vor … s“ (noch nicht im Spiel gesehen). Windows-Meldung
+  bei Angriff vermutlich unnötig (das Spiel warnt selbst); Lesetest Runde 6 schreibt die Angriffs-Banner mit.
 - [ ] **Kriegsbilanz** (M): Reiter in der Statistik, nur markierte Allianzen: PvP, Mining-Überfälle, Stationsangriffe,
   TCs, je Allianz; dazu die tatsächlich erbeuteten Rohstoffe aus den Kampfberichten (entschieden 20.12.). Schritt 3
   gebaut und getestet 20.12. (`07b4969`); Schritt 4: Beginn ab Spieltag-Beginn, Beute ohne Kampfbericht aus der
