@@ -42,7 +42,7 @@ constexpr unity::Color kWarEnemiesSmall{0.72f, 0.78f, 0.84f, 1};
 constexpr unity::Color kWarEnemiesGlow{1, 0.23f, 0.19f, 0.28f};
 constexpr float        kWarEnemiesHeight = 104;
 constexpr float        kWarEnemiesIcon   = 88;
-constexpr float        kWarEnemiesTop    = 96;
+constexpr float        kWarEnemiesTop    = 240;
 constexpr int          kWarEnemiesLines  = 60;
 
 auto& war_enemies_mutex = *new std::mutex;
@@ -145,14 +145,12 @@ unity::TMP_Text* WarEnemiesText(const char* name, unity::Transform* parent, il2c
   return text;
 }
 
-// The HUD's canvas: the outermost UI object above the system name label.
+// The HUD's own canvas, the nearest above the system name label: the outer canvas is drawn under the HUD and the
+// view of the system.
 unity::RectTransform* WarEnemiesCanvas(unity::Component* label)
 {
-  unity::RectTransform* canvas = nullptr;
-  for (auto* at = label->transform(); at; at = at->parent())
-    if (auto* rect = at->As<unity::RectTransform>())
-      canvas = rect;
-  return canvas;
+  auto* canvas = label->transform()->FindInParents<unity::Canvas>();
+  return canvas ? canvas->transform()->As<unity::RectTransform>() : nullptr;
 }
 
 // The layer over the HUD's canvas and, at its top centre, the strip: a red glow and edge, a dark box, the target
@@ -197,7 +195,8 @@ bool WarEnemiesBuild(unity::Component* label)
   war_enemies_low   = il2cpp::GcHandle::Strong(low);
   war_enemies_label = il2cpp::GcHandle::Weak(label);
   const auto area = layer->rect();
-  WarEnemiesLog("strip built at the top of the HUD canvas (layer {:.0f} x {:.0f})", area.width, area.height);
+  WarEnemiesLog("strip built at the top of the HUD canvas '{}' (layer {:.0f} x {:.0f})", canvas->gameObject()->Name(),
+                area.width, area.height);
   return true;
 }
 
@@ -215,9 +214,12 @@ void WarEnemiesShow(unity::Component* label, const std::string& top, const std::
   const auto shown    = top + "\n" + low;
   if (!unity::Alive(layer) || !unity::Alive(top_text) || !unity::Alive(low_text))
     return;
-  layer->SetActive(true);
   if (war_enemies_shown == shown)
     return;
+  // Over what the game added to its HUD since.
+  layer->SetActive(true);
+  if (auto* rect = layer->transform()->As<unity::RectTransform>())
+    rect->SetAsLastSibling();
   war_enemies_shown = shown;
   top_text->SetText(top);
   low_text->SetText(low);
