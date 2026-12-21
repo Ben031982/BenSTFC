@@ -126,14 +126,23 @@ template <typename Enemy> Count CountIn(const State& state, uint64_t system, con
   return count;
 }
 
-// "2 MAD-Schiffe · 1 KLG-Schiff", most first.
+// "2 MAD-Schiffe" for one alliance; for more, the two with the most ships first and the other alliances' ships
+// together, short enough for the strip: "2 KLG · 1 MAD · +3 weitere".
 inline std::string ShipsText(const Count& count)
 {
   std::vector<std::pair<std::string, int32_t>> tags(count.tags.begin(), count.tags.end());
   std::ranges::stable_sort(tags, [](const auto& a, const auto& b) { return a.second > b.second; });
+  if (tags.size() == 1)
+    return std::format("{} {}-{}", tags[0].second, tags[0].first, tags[0].second == 1 ? "Schiff" : "Schiffe");
   std::string text;
-  for (const auto& [tag, number] : tags)
-    text += std::format("{}{} {}-{}", text.empty() ? "" : " · ", number, tag, number == 1 ? "Schiff" : "Schiffe");
+  int32_t     rest = 0;
+  for (size_t at = 0; at < tags.size(); ++at)
+    if (at < 2)
+      text += std::format("{}{} {}", text.empty() ? "" : " · ", tags[at].second, tags[at].first);
+    else
+      rest += tags[at].second;
+  if (rest > 0)
+    text += std::format(" · +{} weitere", rest);
   return text;
 }
 

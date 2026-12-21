@@ -2992,8 +2992,10 @@ void WarFleets()
   count = CountIn(state, kAxo, enemy);
   Check(ShipsText(count) == "1 MAD-Schiff" && count.seen == 1200, "the newest list of a system counts");
   Apply(state, {{16, "e", kAxo, false, 1300}, {17, "e", kAxo, false, 1300}, {11, "a", kAxo, false, 1300}});
-  Check(ShipsText(CountIn(state, kAxo, enemy)) == "2 KLG-Schiffe · 1 MAD-Schiff",
-        "the alliance with the most ships comes first");
+  Check(ShipsText(CountIn(state, kAxo, enemy)) == "2 KLG · 1 MAD", "the alliance with the most ships comes first");
+  Check(ShipsText({{{"A", 1}, {"B", 4}, {"C", 2}, {"D", 1}}, 0}) == "4 B · 2 C · +2 weitere"
+            && ShipsText({{{"MAD", 3}}, 0}) == "3 MAD-Schiffe",
+        "more than two alliances: the two strongest, the others' ships together");
   Check(Expire(state, 1300 + kKeepSeconds) && state.fleets.size() == 3 && Expire(state, 1301 + kKeepSeconds)
             && state.fleets.empty(),
         "fleets unseen for half an hour go");
