@@ -29,6 +29,10 @@ namespace update_check
 {
 struct Release;
 }
+namespace battle_summary
+{
+struct Summary;
+}
 struct NavigationZoom;
 enum class NodeDepth : int32_t;
 
@@ -130,6 +134,8 @@ std::optional<bool> PollAnnouncementPost();
 
 // settings_panel.cc
 extern const Feature kSettingsPanel;
+// Whether the NGO settings (ALT-E) are open.
+bool SettingsPanelOpen();
 
 // update_check.cc
 extern const Feature kUpdateCheck;
@@ -302,6 +308,48 @@ extern const Feature kBattleStatsProbe;
 // daily_reminders.cc
 extern const Feature kDailyReminders;
 
+// free_chests.cc
+extern const Feature kFreeChests;
+
+// briefing.cc: the card after the player was away (briefing.h).
+extern const Feature kBriefing;
+
+#ifdef NGO_ALPHA
+// alpha_intro.cc: the tour at the alpha's first start (alpha_intro.h).
+extern const Feature kAlphaIntro;
+bool AlphaIntroOpen();
+// alpha_report_window.cc: where the tester writes what happened, before the error report is made.
+extern const Feature kAlphaReportWindow;
+void AlphaOpenReport();
+bool AlphaReportOpen();
+// alpha_report.cc: what the alpha logs on top, and the error report (alpha_report.h).
+extern const Feature kAlphaReport;
+// A feature's frame work took this long; logged when it held the frame up.
+void AlphaFrameTook(const char* name, std::chrono::steady_clock::duration took);
+// Keeps the report of the battle opened last, as the game exports it, for the error report.
+void AlphaKeepBattle(int64_t id, const std::string& text);
+// Writes the error report with what the tester wrote; the ZIP file's name, or empty when it could not be written.
+std::string AlphaCreateReport(const std::string& description);
+// Shows the error report `name` in the Explorer.
+void AlphaShowReport(const std::string& name);
+#endif
+
+// Whether one of the alpha's windows is on screen; the mod's cards wait under it.
+inline bool AlphaWindowOpen()
+{
+#ifdef NGO_ALPHA
+  return AlphaIntroOpen() || AlphaReportOpen();
+#else
+  return false;
+#endif
+}
+
+// medals.cc: the "NGO-Orden" from the statistics (medals.h).
+extern const Feature kMedalsFeature;
+
+// player_roster.cc: the player's officers and ships for the battle advisor (player_roster.h).
+extern const Feature kPlayerRoster;
+
 #ifdef NGO_READ_TESTS
 // daily_probe.cc (temporary read test, spielwiese only)
 extern const Feature kDailyProbe;
@@ -312,6 +360,18 @@ extern const Feature kDailyProbe;
 extern const Feature kSessionProbe;
 // store_probe.cc (store read test for the STFC Planner export, read tests only)
 extern const Feature kStoreProbe;
+// officer_probe.cc (officer read test for the planned battle advisor, read tests only)
+extern const Feature kOfficerProbe;
+// hostile_probe.cc (hostile read test for the planned battle advisor, read tests only)
+extern const Feature kHostileProbe;
+// ship_probe.cc (ship upgrade read test for the planned battle advisor, read tests only)
+extern const Feature kShipProbe;
+// battle_probe.cc (battle read test for the planned Holodeck, read tests only)
+extern const Feature kBattleProbe;
+// bonus_probe.cc (bonus read test for the planned Holodeck, read tests only)
+extern const Feature kBonusProbe;
+// Keeps the opened report of a battle against a hostile: the game's own export of it, and what was read from it.
+void BattleProbeSave(int64_t id, const std::string& text, const battle_summary::Summary& summary);
 #endif
 
 // settings_panel.cc: writes `key` = `value` (TOML) into [ngo] of the settings file and reloads it; `what` is said in

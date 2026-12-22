@@ -19,15 +19,21 @@
 // A day book keeps per game day (from [ngo] battle_stats_reset_hour) the battles, losses, resources, chests, time
 // played and sessions in community_patch_session_history.toml for 14 days; on its first start it takes over the days
 // of the battle statistics' file community_patch_battle_stats.toml (battles by kind only). Battles fought between
-// sessions are counted from the game's list on the next start.
-// A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and
-// "Woche", and "Krieg" while the war mode is on (the war balance, war_balance.h, kept by war_mode.cc; built with
+// sessions are counted from the game's list on the next start. A day it drops stays as a short line, its resources
+// in a running total, in community_patch_lifetime.toml for good (lifetime_stats.h).
+// A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute", "Woche",
+// "Logbuch" (logbook.h) and "Orden" (medals.h), and "Krieg" while the war mode is on (the war balance, war_balance.h, kept by war_mode.cc; built with
 // NGO_WAR only); on Windows
 // its "Für Discord kopieren" button puts the open tab, drawn the same way with GDI, on the clipboard as an image.
 // German text.
 
 #include "config.h"
+#include "features/briefing.h"
 #include "features/features.h"
+#include "features/lifetime_stats.h"
+#include "features/logbook.h"
+#include "features/medal_texture.h"
+#include "features/medals.h"
 #include "features/session_stats.h"
 #ifdef NGO_WAR
 #include "features/war_balance.h"
@@ -73,6 +79,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 #include <unordered_set>
@@ -106,6 +113,7 @@ constexpr auto kSessionStatsSettlePeriod = std::chrono::seconds(2);
 constexpr auto kSessionStatsSpritePeriod = std::chrono::minutes(2);
 constexpr std::string_view kSessionStatsBookFile   = "community_patch_session_history.toml";
 constexpr std::string_view kSessionStatsBattleFile = "community_patch_battle_stats.toml";
+constexpr std::string_view kSessionStatsLifetimeFile = "community_patch_lifetime.toml";
 constexpr size_t kSessionStatsUnmappedLog = 40;
 // The lists put to a source that the log tells, per session.
 constexpr int32_t kSessionStatsAttributionLog = 200;
@@ -134,8 +142,14 @@ std::string session_stats_events_logged;
 
 // The day book, and what of the session it holds already.
 auto&                         session_stats_book        = *new session_stats::Book;
+// The days the book dropped. Empty when its file is there but cannot be read: it is then not written over, and the
+// book keeps its days until it can be.
+auto&                         session_stats_lifetime       = *new std::optional<lifetime_stats::Archive>;
+bool                          session_stats_lifetime_dirty = false;
 bool                          session_stats_book_loaded = false;
 bool                          session_stats_book_dirty  = false;
+// The book's file is there but could not be read: it is set aside before a new one is written.
+bool                          session_stats_book_unread = false;
 SessionStatsClock::time_point session_stats_flushed{};
 SessionStatsClock::time_point session_stats_saved{};
 int64_t                       session_stats_played_until = 0;
@@ -185,16 +199,22 @@ enum class SessionStatsAction : int32_t {
   kLootOther,
   kWar,
   kNewWar,
+  kLogbook,
+  // An entry of the logbook's list; the control's value says which.
+  kLogbookEntry,
+  kMedals,
 };
 
 // The loot card's switch: -1 for all, else the source.
 int32_t session_stats_source = -1;
 
-// The open tab: the session, today, this week.
+// The open tab: the session, today, this week, the logbook, the medals.
 enum class SessionStatsTab : int32_t {
   kSession = 0,
   kToday,
   kWeek,
+  kLogbook,
+  kMedals,
   kWar,
 };
 SessionStatsTab session_stats_tab = SessionStatsTab::kSession;
@@ -203,7 +223,10 @@ SessionStatsClock::time_point session_stats_new_war_until{};
 struct SessionStatsControl {
   il2cpp::GcHandle   rect;
   SessionStatsAction action;
+  int64_t            value = 0;
 };
+// The logbook's open entry: a game day, or one of logbook::kToday, kThisWeek and kLastWeek.
+int64_t session_stats_logbook = logbook::kToday;
 auto& session_stats_controls = *new std::vector<SessionStatsControl>;
 
 // --- Time ---
@@ -530,31 +553,128 @@ void SessionStatsSettle(bool all = false)
 
 // --- The day book ---
 
-// Reads the day book, or takes over the battle statistics' file on the first start.
+std::optional<toml::table> SessionStatsReadFile(std::string_view file)
+{
+  const auto      path = File::Path(file);
+  std::error_code error;
+  if (!std::filesystem::exists(path, error))
+    return std::nullopt;
+  try {
+    // The toml++ library is built without its char8_t overloads, so the UTF-8 path goes in as chars.
+    const auto name = path.u8string();
+    return toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
+  } catch (const std::exception& exception) {
+    spdlog::warn("[SessionStats] could not read {}: {}", file, exception.what());
+    return std::nullopt;
+  }
+}
+
+// Replaces the file as a whole; false, with the old one left as it is, when that fails.
+bool SessionStatsWriteFile(std::string_view file, const std::string& text)
+{
+  const auto path      = File::Path(file);
+  auto       temporary = path;
+  temporary += ".tmp";
+  {
+    std::ofstream stream(temporary, std::ios::binary | std::ios::trunc);
+    stream << text;
+    stream.close();
+    if (!stream) {
+      spdlog::warn("[SessionStats] could not write {}", file);
+      return false;
+    }
+  }
+  std::error_code error;
+  std::filesystem::rename(temporary, path, error);
+  if (error)
+    spdlog::warn("[SessionStats] could not replace {}: {}", file, error.message());
+  return !error;
+}
+
+// Reads the kept days, or on the first start takes over what the battle statistics' file has from before the book.
+void SessionStatsLoadLifetime()
+{
+  std::error_code error;
+  const auto      size = std::filesystem::file_size(File::Path(kSessionStatsLifetimeFile), error);
+  // An error other than "not there" is a file that cannot be read now, not a first start.
+  if ((error && error != std::errc::no_such_file_or_directory) || (!error && size > 0)) {
+    if (const auto root = SessionStatsReadFile(kSessionStatsLifetimeFile))
+      session_stats_lifetime = lifetime_stats::Archive::FromToml(*root);
+    if (session_stats_lifetime)
+      spdlog::info("[SessionStats] lifetime: read {} days from {}", session_stats_lifetime->Lines().size(),
+                   kSessionStatsLifetimeFile);
+    else
+      spdlog::warn("[SessionStats] lifetime: {} is not readable; it stays as it is and the day book keeps its days",
+                   kSessionStatsLifetimeFile);
+    return;
+  }
+  session_stats_lifetime.emplace();
+  session_stats_lifetime_dirty = true;
+  size_t taken                 = 0;
+  if (const auto root = SessionStatsReadFile(kSessionStatsBattleFile))
+    taken = session_stats_lifetime->Import(*root, session_stats_book);
+  spdlog::info("[SessionStats] lifetime: starting, with {} days from {}", taken, kSessionStatsBattleFile);
+}
+
+// Renames the unreadable day book. False when that did not work: the file must then not be written over.
+bool SessionStatsSetBookAside()
+{
+  const auto aside = session_stats::SetAside(File::Path(kSessionStatsBookFile), SessionStatsLocal(SessionStatsNow()));
+  if (!aside) {
+    spdlog::warn("[SessionStats] day book: {} is not readable and could not be renamed; not saving over it",
+                 kSessionStatsBookFile);
+    return false;
+  }
+  session_stats_book_unread = false;
+  spdlog::warn("[SessionStats] day book: {} was not readable; kept as {}, starting a new one", kSessionStatsBookFile,
+               aside->filename().string());
+  return true;
+}
+
+// Puts the days the book is about to drop into the lifetime file. True when they are safely in it.
+bool SessionStatsKeepExpired(int64_t today)
+{
+  if (!session_stats_lifetime)
+    return false;
+  if (const auto kept = session_stats_lifetime->KeepExpired(session_stats_book, today)) {
+    session_stats_lifetime_dirty = true;
+    spdlog::info("[SessionStats] lifetime: {} more days, {} in all", kept, session_stats_lifetime->Lines().size());
+  }
+  if (!session_stats_lifetime_dirty)
+    return true;
+  std::ostringstream text;
+  text << "# Dauerhafte Statistik der NGO-Mod: jeder Spieltag, der aus dem Tagesbuch fällt, als kurze Zeile (Kämpfe,\n"
+       << "# Siege, Niederlagen, Verluste, Kisten, Spielzeit in Sekunden, Ruf), dazu die Rohstoffe als Gesamtsumme.\n"
+       << "# Nur auf diesem PC. Die Mod schreibt diese Datei selbst; gelöschte Tage kommen nicht wieder.\n\n"
+       << session_stats_lifetime->ToToml() << '\n';
+  session_stats_lifetime_dirty = !SessionStatsWriteFile(kSessionStatsLifetimeFile, text.str());
+  return !session_stats_lifetime_dirty;
+}
+
+// Reads the day book, or takes over the battle statistics' file on the first start. A book that cannot be read is
+// renamed and kept; a new one is started.
 void SessionStatsLoadBook()
 {
   session_stats_book_loaded = true;
-  const auto read = [](std::string_view file) -> std::optional<toml::table> {
-    const auto      path = File::Path(file);
-    std::error_code error;
-    if (!std::filesystem::exists(path, error))
-      return std::nullopt;
-    try {
-      // The toml++ library is built without its char8_t overloads, so the UTF-8 path goes in as chars.
-      const auto name = path.u8string();
-      return toml::parse_file(std::string_view(reinterpret_cast<const char*>(name.data()), name.size()));
-    } catch (const std::exception& exception) {
-      spdlog::warn("[SessionStats] could not read {}: {}", file, exception.what());
-      return std::nullopt;
+  const auto      path      = File::Path(kSessionStatsBookFile);
+  std::error_code error;
+  // Twice, as another program may hold the file for a moment.
+  for (int attempt = 0; attempt < 2 && std::filesystem::exists(path, error); ++attempt) {
+    if (attempt > 0)
+      std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    if (const auto root = SessionStatsReadFile(kSessionStatsBookFile);
+        root && session_stats::Book::Readable(*root)) {
+      session_stats_book        = session_stats::Book::FromToml(*root);
+      session_stats_book_unread = false;
+      spdlog::info("[SessionStats] day book: read {} days from {}", session_stats_book.Days().size(),
+                   kSessionStatsBookFile);
+      return;
     }
-  };
-  if (auto root = read(kSessionStatsBookFile)) {
-    session_stats_book = session_stats::Book::FromToml(*root);
-    spdlog::info("[SessionStats] day book: read {} days from {}", session_stats_book.Days().size(),
-                 kSessionStatsBookFile);
-    return;
+    session_stats_book_unread = true;
   }
-  if (auto root = read(kSessionStatsBattleFile)) {
+  if (session_stats_book_unread)
+    SessionStatsSetBookAside();
+  if (auto root = SessionStatsReadFile(kSessionStatsBattleFile)) {
     session_stats_book.Import(*root);
     session_stats_book_dirty = true;
     spdlog::info("[SessionStats] day book: took over {} days from {}", session_stats_book.Days().size(),
@@ -566,29 +686,19 @@ void SessionStatsSaveBook()
 {
   if (!session_stats_book_dirty || !session_stats_book_loaded)
     return;
+  session_stats_saved = SessionStatsClock::now();
+  if (session_stats_book_unread && !SessionStatsSetBookAside())
+    return;
   session_stats_book_dirty = false;
-  session_stats_saved      = SessionStatsClock::now();
-  session_stats_book.Prune(SessionStatsToday());
+  // A day leaves the book only once it is in the lifetime file.
+  if (const auto today = SessionStatsToday(); SessionStatsKeepExpired(today))
+    session_stats_book.Prune(today);
   std::ostringstream text;
   text << "# Tagesbuch der NGO-Mod (Statistik): je Spieltag Kämpfe, Verluste, Beute, Kisten, Spielzeit\n"
        << "# und Sitzungen.\n"
        << "# Die Mod schreibt diese Datei selbst; recent sind die zuletzt gezählten Kämpfe.\n\n"
        << session_stats_book.ToToml() << '\n';
-  const auto path      = File::Path(kSessionStatsBookFile);
-  auto       temporary = path;
-  temporary += ".tmp";
-  {
-    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
-    file << text.str();
-    if (!file) {
-      spdlog::warn("[SessionStats] could not write {}", kSessionStatsBookFile);
-      return;
-    }
-  }
-  std::error_code error;
-  std::filesystem::rename(temporary, path, error);
-  if (error)
-    spdlog::warn("[SessionStats] could not replace {}: {}", kSessionStatsBookFile, error.message());
+  SessionStatsWriteFile(kSessionStatsBookFile, text.str());
 }
 
 // Writes the session's time played, resources, chests and reputation since the last time into the day book.
@@ -1438,8 +1548,8 @@ SessionStatsShown SessionStatsGather(std::string_view star, SessionStatsTab tab)
   shown.star  = std::string(star);
   shown.start = session_stats_start;
   shown.now   = SessionStatsNow();
-  // The war balance reads its own data while it is drawn.
-  if (tab == SessionStatsTab::kWar)
+  // The war balance and the logbook read their own data while they are drawn.
+  if (tab == SessionStatsTab::kWar || tab == SessionStatsTab::kLogbook || tab == SessionStatsTab::kMedals)
     return shown;
   session_stats::Ledger ledger;
   {
@@ -1763,6 +1873,105 @@ struct SessionStatsBuilder {
   }
 #endif
 
+  // Paragraphs, wrapped, with *stars* around what stands out, and a quieter last one. The game's label gets them as
+  // one text; the image draws them word by word. How far down the image's text goes, 0 for the label; without `draw`
+  // it is only measured.
+  float Story(float x, float y, float w, float h, const std::vector<std::string>& lines, const std::string& closing,
+              float size, SessionStatsNode in = {}, bool draw = true)
+  {
+#if _WIN32
+    if (Drawing()) {
+      float at = y;
+      for (const auto& line : lines)
+        at = Flow(in.x + x, in.y, at, w, line, size, kSessionStatsWhite, false, draw) + size * 0.55f;
+      if (!closing.empty())
+        at = Flow(in.x + x, in.y, at, w, closing, size, kSessionStatsMuted, true, draw);
+      return at;
+    }
+#endif
+    std::string text;
+    for (const auto& line : lines)
+      text += logbook::Rich(line) + "\n<size=50%> </size>\n";
+    if (!closing.empty())
+      text += "<i><color=#9EB5CF>" + closing + "</color></i>";
+    if (auto* label = draw ? Text(x, y, w, h, "", size, kSessionStatsWhite, SessionStatsAlign::TopLeft, in, true)
+                           : nullptr) {
+      label->SetRichText(true);
+      label->SetText(text);
+    }
+    return 0;
+  }
+
+#if _WIN32
+  HFONT Font(int pixels, bool bold, bool italic)
+  {
+    auto& font_of = (*fonts)[pixels + (bold ? 1000 : 0) + (italic ? 2000 : 0)];
+    if (!font_of)
+      font_of = CreateFontW(-pixels, 0, 0, 0, bold || pixels >= 24 ? FW_SEMIBOLD : FW_NORMAL, italic, FALSE, FALSE,
+                            DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
+                            DEFAULT_PITCH, L"Segoe UI");
+    return font_of;
+  }
+
+  // One paragraph from `top` below `y0`, wrapped at `w`. Where the next one starts.
+  float Flow(float x, float y0, float top, float w, std::string_view line, float size, unity::Color color, bool italic,
+             bool draw)
+  {
+    struct Part {
+      std::wstring text;
+      bool         bold  = false;
+      float        width = 0;
+    };
+    const int   pixels = std::max(6, static_cast<int>(std::lround(size)));
+    const float step   = size * 1.42f;
+    const auto  width  = [&](std::wstring_view text, bool bold) {
+      SIZE extent{};
+      SelectObject(dc, Font(pixels, bold, italic));
+      GetTextExtentPoint32W(dc, text.data(), static_cast<int>(text.size()), &extent);
+      return static_cast<float>(extent.cx);
+    };
+    const float       space = width(L" ", false);
+    std::vector<Part> word;
+    float             at   = 0;
+    const auto        flush = [&] {
+      float whole = 0;
+      for (auto& part : word)
+        whole += part.width = width(part.text, part.bold);
+      if (at > 0 && at + whole > w) {
+        at = 0;
+        top += step;
+      }
+      for (const auto& part : word) {
+        if (draw) {
+          SelectObject(dc, Font(pixels, part.bold, italic));
+          SetTextColor(dc, SessionStatsRgb(part.bold ? unity::Color{1, 1, 1, 1} : color));
+          TextOutW(dc, static_cast<int>(std::lround(x + at)), static_cast<int>(std::lround(y0 + top)),
+                   part.text.data(), static_cast<int>(part.text.size()));
+        }
+        at += part.width;
+      }
+      if (!word.empty())
+        at += space;
+      word.clear();
+    };
+    for (const auto& [piece, bold] : logbook::Pieces(line)) {
+      const auto        wide = SessionStatsWide(piece);
+      std::wstring_view rest = wide;
+      while (true) {
+        const auto end = rest.find(L' ');
+        if (end != 0 && !rest.empty())
+          word.push_back({std::wstring(rest.substr(0, end)), bold});
+        if (end == std::wstring_view::npos)
+          break;
+        flush();
+        rest.remove_prefix(end + 1);
+      }
+    }
+    flush();
+    return top + step;
+  }
+#endif
+
   // A generic symbol: letters on a coloured square, where the game's picture would be.
   void Symbol(float x, float y, float size, std::string_view mark, unity::Color color, SessionStatsNode in)
   {
@@ -1806,6 +2015,47 @@ struct SessionStatsBuilder {
     return true;
   }
 
+  // A medal's badge (medals.h), with letters on it for a medal without an icon of its own.
+  void Badge(float x, float y, float size, medals::Icon icon, int32_t level, bool star, std::string_view mark,
+             SessionStatsNode in)
+  {
+    auto node = Place("NgoSessionStatsBadge", x, y, size, size, in);
+    if (!node)
+      return;
+#if _WIN32
+    if (Drawing()) {
+      // Laid on the one colour that is there already.
+      const int  left = static_cast<int>(std::lround(node.x)), top = static_cast<int>(std::lround(node.y));
+      const auto back    = GetPixel(dc, left, top);
+      const auto picture = medals::Paint(icon, level, star, static_cast<int32_t>(size));
+      std::vector<uint8_t> pixels(picture.pixels.size());
+      for (size_t i = 0; i < pixels.size(); i += 4) {
+        const int  part = picture.pixels[i + 3];
+        const auto lay  = [&](uint8_t color, uint8_t under) {
+          return static_cast<uint8_t>((color * part + under * (255 - part)) / 255);
+        };
+        pixels[i]     = lay(picture.pixels[i + 2], GetBValue(back));
+        pixels[i + 1] = lay(picture.pixels[i + 1], GetGValue(back));
+        pixels[i + 2] = lay(picture.pixels[i], GetRValue(back));
+      }
+      BITMAPINFO info{};
+      info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+      info.bmiHeader.biWidth       = picture.size;
+      info.bmiHeader.biHeight      = -picture.size;
+      info.bmiHeader.biPlanes      = 1;
+      info.bmiHeader.biBitCount    = 32;
+      info.bmiHeader.biCompression = BI_RGB;
+      const auto side              = static_cast<DWORD>(picture.size);
+      SetDIBitsToDevice(dc, left, top, side, side, 0, 0, 0, side, pixels.data(), &info, DIB_RGB_COLORS);
+    }
+#endif
+    if (!Drawing())
+      AddMedalPicture(node.transform, icon, level, star);
+    if (!mark.empty())
+      Text(0, 0, size, size, mark, size * 0.23f, level < 0 ? kSessionStatsMuted : kSessionStatsWhite,
+           SessionStatsAlign::Center, node);
+  }
+
   // A clickable box; the image leaves the buttons out.
   unity::TMP_Text* Button(float x, float y, float w, float h, std::string_view label, unity::Color color,
                           SessionStatsAction action, float size = 17)
@@ -1842,6 +2092,10 @@ std::string_view SessionStatsTabName(SessionStatsTab tab)
     return "SITZUNG";
   case SessionStatsTab::kToday:
     return "HEUTE";
+  case SessionStatsTab::kLogbook:
+    return "LOGBUCH";
+  case SessionStatsTab::kMedals:
+    return "ORDEN";
 #ifdef NGO_WAR
   case SessionStatsTab::kWar:
     return "KRIEG";
@@ -1884,12 +2138,15 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   constexpr float w = kSessionStatsWidth;
   b.Box(0, 0, w, 64, kSessionStatsTop);
   b.Box(0, 63, w, 1, kSessionStatsBorder);
-  const bool war  = SessionStatsWarOn();
-  float      live = war ? 730 : 600;
-  float      wide = 560;
+  const bool  war  = SessionStatsWarOn();
+  // Six narrower tabs with the war's, else five.
+  const float step = war ? 88 : 106;
+  float       live = 744;
+  float       wide = std::min(560.0f, w - 22 - 48 - 12 - 280 - 12 - live);
   if (b.Drawing()) {
     b.Text(22, 12, 380, 40, std::format("STATISTIK · {}", SessionStatsTabName(shown.tab)), 27, kSessionStatsWhite);
     live = 410;
+    wide = 560;
   } else {
     b.Text(22, 12, 170, 40, "STATISTIK", 27, kSessionStatsWhite);
     using Tab = std::pair<std::string_view, SessionStatsAction>;
@@ -1897,6 +2154,8 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
         Tab{"Sitzung", SessionStatsAction::kSession},
         Tab{"Heute", SessionStatsAction::kToday},
         Tab{"Woche", SessionStatsAction::kWeek},
+        Tab{"Logbuch", SessionStatsAction::kLogbook},
+        Tab{"Orden", SessionStatsAction::kMedals},
 #ifdef NGO_WAR
         Tab{"Krieg", SessionStatsAction::kWar},
 #endif
@@ -1908,7 +2167,7 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
       const auto back = kTabs[i].second == SessionStatsAction::kWar ? (on ? kSessionStatsWarOn : kSessionStatsWarOff)
                         : on                                        ? kSessionStatsTabOn
                                                                     : kSessionStatsButton;
-      b.Button(200 + static_cast<float>(i) * 128, 12, 120, 40, kTabs[i].first, back, kTabs[i].second);
+      b.Button(200 + static_cast<float>(i) * step, 12, step - 6, 40, kTabs[i].first, back, kTabs[i].second);
     }
 #ifdef NGO_WAR
     if (shown.tab == SessionStatsTab::kWar) {
@@ -1928,6 +2187,10 @@ void SessionStatsTop(SessionStatsBuilder& b, const SessionStatsShown& shown)
   } else if (shown.tab == SessionStatsTab::kToday) {
     text = std::format("Spieltag {} ab {:02}:00 · {}", session_stats::DayLabel(shown.today), SessionStatsReset(),
                        SessionStatsSessionCount(shown.sum.sessions.size()));
+  } else if (shown.tab == SessionStatsTab::kLogbook) {
+    text = std::format("die letzten {} Tage in Worten", session_stats::Book::kKeptDays);
+  } else if (shown.tab == SessionStatsTab::kMedals) {
+    text = "seit Beginn der Statistik";
 #ifdef NGO_WAR
   } else if (shown.tab == SessionStatsTab::kWar) {
     const auto started = WarBalance().started;
@@ -2918,6 +3181,200 @@ void SessionStatsWar(SessionStatsBuilder& b, const SessionStatsShown& shown)
 }
 #endif // NGO_WAR
 
+// --- The logbook ---
+
+// The open entry. The names of the resources come from the game, so this runs on its thread.
+logbook::Entry SessionStatsLogbookEntry(std::string_view star)
+{
+  auto*      specs    = SessionStatsSpecs();
+  const auto label_of = [&](int64_t id) {
+    const auto [internal, plain] = SessionStatsResourceName(id, specs);
+    return internal.empty() ? session_stats::Label{std::to_string(id), "", false, false}
+                            : session_stats::LabelOf(internal, plain, star);
+  };
+  const auto today = SessionStatsToday();
+  if (session_stats_logbook != logbook::kThisWeek && session_stats_logbook != logbook::kLastWeek) {
+    const auto index = session_stats_logbook == logbook::kToday ? today : session_stats_logbook;
+    const auto day   = session_stats_book.Of(index);
+    return logbook::DayEntry(index, day, logbook::BestLoot(day, label_of), SessionStatsReset(), index == today);
+  }
+  const bool running = session_stats_logbook == logbook::kThisWeek;
+  const auto first   = battle_stats::WeekStart(today) - (running ? 0 : 7);
+  std::vector<session_stats::Day> days;
+  for (int64_t day = first; day < first + 7; ++day)
+    days.push_back(session_stats_book.Of(day));
+  const auto* archive = session_stats_lifetime ? &*session_stats_lifetime : nullptr;
+  return logbook::WeekEntry(first, days, logbook::BestLoot(session_stats_book.Sum(first, first + 6), label_of),
+                            running ? 0 : logbook::WeekBattles(session_stats_book, archive, first - 7), running);
+}
+
+// The entry from the top left of a box `w` wide. How far down the image's text goes; without `draw` only measured.
+float SessionStatsLogbookText(SessionStatsBuilder& b, SessionStatsNode in, const logbook::Entry& entry, float w,
+                              float h, float size, bool draw)
+{
+  constexpr float pad  = 34;
+  const float     wide = w - 2 * pad;
+  if (draw) {
+    b.Box(0, 0, 5, h, kSessionStatsGold, in);
+    b.Text(pad, 22, wide, 42, entry.title, 30, kSessionStatsGold, SessionStatsAlign::Left, in);
+    b.Text(pad, 64, wide, 26, entry.sub, 17, kSessionStatsMuted, SessionStatsAlign::Left, in);
+  }
+  float top = 108;
+  if (!entry.tiles.empty()) {
+    const float tile = (wide - 3 * kSessionStatsGap) / 4;
+    for (size_t i = 0; draw && i < entry.tiles.size(); ++i)
+      if (auto box = b.Box(pad + static_cast<float>(i) * (tile + kSessionStatsGap), top, tile, 78, kSessionStatsTile,
+                           in)) {
+        b.Text(14, 8, tile - 28, 20, entry.tiles[i].label, 14, kSessionStatsHeading, SessionStatsAlign::Left, box);
+        b.Text(14, 30, tile - 28, 40, entry.tiles[i].value, 28, kSessionStatsWhite, SessionStatsAlign::Left, box);
+      }
+    top += 98;
+  }
+  return b.Story(pad, top, wide, h - top - 20, entry.lines, entry.closing, size, in, draw);
+}
+
+void SessionStatsLogbook(SessionStatsBuilder& b, const SessionStatsShown& shown)
+{
+  SessionStatsFlush();
+  const auto  today = SessionStatsToday();
+  const float x = SessionStatsX(0), w = SessionStatsSpan(3);
+  float       y = 78;
+  const auto  list = [&](std::string_view heading, const std::vector<logbook::Item>& items) {
+    b.Text(x, y, w, 24, heading, 14, kSessionStatsHeading);
+    y += 28;
+    for (const auto& item : items) {
+      const bool on  = item.key == session_stats_logbook;
+      auto       row = b.Box(x, y, w, 40, on ? kSessionStatsTabOn : kSessionStatsCard);
+      if (row.transform)
+        session_stats_controls.push_back(
+            {il2cpp::GcHandle::Strong(row.transform), SessionStatsAction::kLogbookEntry, item.key});
+      if (row) {
+        b.Text(16, 0, w - 140, 40, item.label, 17, kSessionStatsWhite, SessionStatsAlign::Left, row);
+        b.Text(w - 126, 0, 110, 40, item.side, 14, on ? kSessionStatsWhite : kSessionStatsMuted,
+               SessionStatsAlign::Right, row);
+      }
+      y += 44;
+    }
+    y += 10;
+  };
+  list("WOCHEN", logbook::WeekItems(session_stats_book, today));
+  list("TAGE", logbook::DayItems(session_stats_book, today));
+  const float height = kSessionStatsHeight - 78 - 14;
+  if (auto card = b.Card(SessionStatsX(3), 78, SessionStatsSpan(9), height, ""))
+    SessionStatsLogbookText(b, card, SessionStatsLogbookEntry(shown.star), SessionStatsSpan(9), height, 21, true);
+}
+
+// --- The medals ---
+
+unity::Color SessionStatsMedalColor(int32_t level)
+{
+  if (level < 0)
+    return kSessionStatsMuted;
+  const auto edge = medals::ColorsOf(level).edge;
+  return {static_cast<float>(edge.r) / 255, static_cast<float>(edge.g) / 255, static_cast<float>(edge.b) / 255, 1};
+}
+
+void SessionStatsMedalBar(SessionStatsBuilder& b, SessionStatsNode in, float x, float y, float w, float h,
+                          double part, unity::Color color)
+{
+  b.Box(x, y, w, h, kSessionStatsTile, in);
+  if (const float full = w * static_cast<float>(std::clamp(part, 0.0, 1.0)); full > 0)
+    b.Box(x, y, std::max(full, 3.0f), h, color, in);
+}
+
+void SessionStatsMedalCard(SessionStatsBuilder& b, size_t index, float x, float y, float w, float h)
+{
+  const auto& board = MedalBoard();
+  const auto& medal = medals::kAll[index];
+  const auto  value = board.Best()[index];
+  const auto  level = board.LevelOf(index);
+  auto        card  = b.Card(x, y, w, h, "");
+  if (!card)
+    return;
+  constexpr float badge = 88, left = badge + 28;
+  const float     wide  = w - left - 14;
+  const bool      top   = level + 1 >= static_cast<int32_t>(medals::kLevels);
+  const auto      next  = static_cast<size_t>(top ? level : level + 1);
+  b.Badge(14, (h - badge) / 2, badge, medal.icon, level, false, medal.mark, card);
+  b.Text(left, 14, wide - 70, 26, medal.name, 18, kSessionStatsWhite, SessionStatsAlign::Left, card);
+  b.Text(left + wide - 90, 14, 90, 26, level < 0 ? "noch offen" : medals::kLevelNames[static_cast<size_t>(level)], 14,
+         SessionStatsMedalColor(level), SessionStatsAlign::Right, card);
+  const auto mined = index == medals::kTours ? board.mining.Amount() : 0;
+  b.Text(left, 40, wide, 22,
+         mined > 0 ? std::format("{} · {} abgebaut", medal.what, session_stats::Short(mined)) : std::string(medal.what),
+         14, kSessionStatsMuted, SessionStatsAlign::Left, card);
+  SessionStatsMedalBar(b, card, left, 70, wide, 8,
+                       static_cast<double>(value) / static_cast<double>(medal.steps[next]),
+                       SessionStatsMedalColor(static_cast<int32_t>(next)));
+  b.Text(left, 86, wide / 2, 24, medals::Amount(index, value), 16, kSessionStatsWhite, SessionStatsAlign::Left, card);
+  b.Text(left + wide / 2 - 40, 86, wide / 2 + 40, 24,
+         top ? std::string("höchste Stufe")
+             : std::format("{} ab {}", medals::kLevelNames[next], medals::Amount(index, medal.steps[next])),
+         14, kSessionStatsMuted, SessionStatsAlign::Right, card);
+}
+
+void SessionStatsMedals(SessionStatsBuilder& b)
+{
+  using medals::Section;
+  const auto& board  = MedalBoard();
+  const auto  points = board.Total();
+  const auto  rank   = medals::RankOf(points);
+  const bool  last   = rank + 1 >= medals::kRanks.size();
+  float       y      = 78;
+  if (auto card = b.Card(SessionStatsX(0), y, SessionStatsSpan(12), 62, "")) {
+    const float w = SessionStatsSpan(12);
+    b.Text(18, 6, 400, 18, "DEIN RANG", 13, kSessionStatsHeading, SessionStatsAlign::Left, card);
+    b.Text(18, 23, 400, 34, medals::kRanks[rank].name, 26, kSessionStatsGold, SessionStatsAlign::Left, card);
+    const auto from = medals::kRanks[rank].points;
+    const auto to   = last ? points : medals::kRanks[rank + 1].points;
+    SessionStatsMedalBar(b, card, 430, 26, w - 430 - 340, 10,
+                         last ? 1.0 : static_cast<double>(points - from) / (to - from), kSessionStatsGold);
+    b.Text(w - 318, 5, 300, 28, medals::Board::PointsText(points), 21, kSessionStatsWhite, SessionStatsAlign::Right,
+           card);
+    b.Text(w - 318, 33, 300, 22,
+           last ? std::string("höchster Rang")
+                : std::format("{} ab {} Punkten", medals::kRanks[rank + 1].name, medals::kRanks[rank + 1].points),
+           14, kSessionStatsMuted, SessionStatsAlign::Right, card);
+  }
+  y += 62 + 8;
+
+  constexpr float height = 124, heading = 24;
+  // One section from grid column `column` on, its cards `span` columns wide.
+  const auto section = [&](Section which, std::string_view name, int column, int span) {
+    b.Text(SessionStatsX(column), y, SessionStatsSpan(12 - column), heading, name, 14, kSessionStatsHeading);
+    for (size_t i = 0; i < medals::kMedals; ++i)
+      if (medals::kAll[i].section == which) {
+        SessionStatsMedalCard(b, i, SessionStatsX(column), y + heading, SessionStatsSpan(span), height);
+        column += span;
+      }
+  };
+  constexpr float row = heading + height + 10;
+  section(Section::kCombat, "KAMPF", 0, 3);
+  y += row;
+  section(Section::kFoes, "GEGNER", 0, 3);
+  section(Section::kEconomy, "WIRTSCHAFT", 6, 3);
+  y += row;
+  section(Section::kFactions, "FRAKTIONEN · höchster Ruf, Stufen wie die fünf Ruf-Sperren im Spiel", 0, 4);
+  y += row;
+  section(Section::kService, "DIENST", 0, 3);
+  y += row;
+  b.Text(SessionStatsX(0), y, SessionStatsSpan(12), heading,
+         std::format("SONDERORDEN · einmalig, je {} Punkte", medals::kSpecialPoints), 14, kSessionStatsHeading);
+  y += heading;
+  for (size_t i = 0; i < medals::kSpecials; ++i) {
+    const auto&     special = medals::kAllSpecials[i];
+    const bool      earned  = board.Special()[i];
+    constexpr float badge   = 76;
+    if (auto card = b.Card(SessionStatsX(static_cast<int>(i) * 3), y, SessionStatsSpan(3), 96, "")) {
+      const float wide = SessionStatsSpan(3) - badge - 40;
+      b.Badge(14, 10, badge, special.icon, earned ? medals::kSpecialLevel : -1, true, "", card);
+      b.Text(badge + 28, 12, wide, 26, special.name, 18, earned ? kSessionStatsWhite : kSessionStatsMuted,
+             SessionStatsAlign::Left, card);
+      b.Text(badge + 28, 40, wide, 44, special.what, 14, kSessionStatsMuted, SessionStatsAlign::Left, card, true);
+    }
+  }
+}
+
 // The whole panel inside its one-unit edge, for the game and for the image alike.
 void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
 {
@@ -2927,6 +3384,14 @@ void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
 #ifdef NGO_WAR
     SessionStatsWar(b, shown);
 #endif
+    return;
+  }
+  if (shown.tab == SessionStatsTab::kLogbook) {
+    SessionStatsLogbook(b, shown);
+    return;
+  }
+  if (shown.tab == SessionStatsTab::kMedals) {
+    SessionStatsMedals(b);
     return;
   }
   SessionStatsKpis(b, shown);
@@ -2953,6 +3418,8 @@ void SessionStatsLayout(SessionStatsBuilder& b, const SessionStatsShown& shown)
     SessionStatsLoot(b, shown, SessionStatsX(3), 524, SessionStatsSpan(4), 398);
     SessionStatsDays(b, shown, SessionStatsX(7), 524, SessionStatsSpan(5), 398);
     break;
+  case SessionStatsTab::kLogbook:
+  case SessionStatsTab::kMedals:
   case SessionStatsTab::kWar:
     break;
   }
@@ -3012,16 +3479,117 @@ void ShowSessionStats(unity::RectTransform* space, il2cpp::Object* font)
 // --- The Discord image ---
 
 #if _WIN32
-// Draws the panel as the game shows it, at one pixel per base unit and without its buttons, and puts it on the
-// clipboard as a bitmap (CF_DIB), which Discord pastes as an image. Nothing is saved.
+constexpr float kSessionStatsLogbookWidth = 960;
+
+// The logbook's open entry alone, with the mod's name below. The image's height; without `draw` only measured.
+float SessionStatsLogbookPicture(SessionStatsBuilder& b, const logbook::Entry& entry, float height, bool draw)
+{
+  constexpr float w = kSessionStatsLogbookWidth;
+  SessionStatsNode in;
+  if (draw)
+    in = b.Box(1, 1, w - 2, height - 2, kSessionStatsCard);
+  const float end = SessionStatsLogbookText(b, in, entry, w - 2, height - 2, 21, draw);
+  if (draw) {
+    b.Box(34, height - 48, w - 70, 1, kSessionStatsLine, in);
+    b.Text(34, height - 42, w - 70, 28, "NGO Community Mod", 15, kSessionStatsMuted, SessionStatsAlign::Left, in);
+  }
+  return end + 24 + 48;
+}
+
+constexpr float kSessionStatsMedalsWidth = 860;
+
+// The rank, the six best medals and the special ones, without the player's name. The image's height, as above.
+float SessionStatsMedalsPicture(SessionStatsBuilder& b, float height, bool draw)
+{
+  struct One {
+    std::string_view name;
+    std::string_view level;
+    std::string_view mark;
+    medals::Icon     icon;
+    int32_t          tier;
+    bool             star;
+  };
+  const auto&      board = MedalBoard();
+  std::vector<One> best;
+  int32_t          held = 0, special = 0;
+  for (size_t i = 0; i < medals::kMedals; ++i)
+    if (const auto level = board.LevelOf(i); level >= 0) {
+      const auto& medal = medals::kAll[i];
+      best.push_back(
+          {medal.name, medals::kLevelNames[static_cast<size_t>(level)], medal.mark, medal.icon, level, false});
+      ++held;
+    }
+  std::ranges::stable_sort(best, std::ranges::greater{}, &One::tier);
+  best.resize(std::min<size_t>(best.size(), 6), One{});
+  for (size_t i = 0; i < medals::kSpecials; ++i)
+    if (board.Special()[i]) {
+      const auto& medal = medals::kAllSpecials[i];
+      best.push_back({medal.name, "Sonderorden", "", medal.icon, medals::kSpecialLevel, true});
+      ++special;
+    }
+  constexpr float w = kSessionStatsMedalsWidth, pad = 34, badge = 104, row = 172;
+  const size_t    columns = best.size() > 8 ? 5 : 4;
+  const auto      rows    = static_cast<float>((best.size() + columns - 1) / columns);
+  const float     end     = 116 + rows * row + 52;
+  if (!draw)
+    return end;
+  auto in = b.Box(1, 1, w - 2, height - 2, kSessionStatsCard);
+  b.Box(0, 0, 5, height - 2, kSessionStatsGold, in);
+  b.Text(pad, 20, w - 2 * pad, 44, medals::kRanks[medals::RankOf(board.Total())].name, 34, kSessionStatsGold,
+         SessionStatsAlign::Left, in);
+  b.Text(pad, 66, w - 2 * pad, 26,
+         std::format("{} · {} von {} Orden · {} von {} Sonderorden", medals::Board::PointsText(board.Total()), held,
+                     size_t{medals::kMedals}, special, size_t{medals::kSpecials}),
+         18, kSessionStatsMuted, SessionStatsAlign::Left, in);
+  const float cell = (w - 2 * pad) / static_cast<float>(columns);
+  for (size_t i = 0; i < best.size(); ++i) {
+    const auto& one = best[i];
+    const float x   = pad + static_cast<float>(i % columns) * cell;
+    const float y   = 116 + static_cast<float>(i / columns) * row;
+    b.Badge(x + (cell - badge) / 2, y, badge, one.icon, one.tier, one.star, one.mark, in);
+    b.Text(x, y + badge + 4, cell, 24, one.name, 17, kSessionStatsWhite, SessionStatsAlign::Center, in);
+    b.Text(x, y + badge + 28, cell, 20, one.level, 14, SessionStatsMedalColor(one.tier), SessionStatsAlign::Center, in);
+  }
+  b.Box(pad, height - 48, w - 2 * pad - 2, 1, kSessionStatsLine, in);
+  b.Text(pad, height - 42, w - 2 * pad, 28, "NGO Community Mod", 15, kSessionStatsMuted, SessionStatsAlign::Left, in);
+  return end;
+}
+
+// Draws the panel as the game shows it, at one pixel per base unit and without its buttons, or the logbook's open
+// entry or the best medals alone, and puts it on the clipboard as a bitmap (CF_DIB), which Discord pastes as an image.
+// Nothing is saved.
 bool CopySessionStatsImage()
 {
-  constexpr int kWidth  = static_cast<int>(kSessionStatsWidth);
-  constexpr int kHeight = static_cast<int>(kSessionStatsHeight);
-  BITMAPINFO    info{};
+  const SessionStatsSymbols symbols;
+  std::map<int, HFONT>      fonts;
+  SessionStatsBuilder       builder{nullptr, nullptr, 1};
+  builder.fonts      = &fonts;
+  const bool     log    = session_stats_tab == SessionStatsTab::kLogbook;
+  const bool     orders = session_stats_tab == SessionStatsTab::kMedals;
+  logbook::Entry entry;
+  int            width = static_cast<int>(kSessionStatsWidth), height = static_cast<int>(kSessionStatsHeight);
+  if (log) {
+    entry      = SessionStatsLogbookEntry(symbols.star);
+    builder.dc = CreateCompatibleDC(nullptr);
+    if (!builder.dc)
+      return false;
+    width  = static_cast<int>(kSessionStatsLogbookWidth);
+    height = static_cast<int>(std::ceil(SessionStatsLogbookPicture(builder, entry, 0, false)));
+    // The fonts stay for the drawing; none may be selected when they are deleted.
+    SelectObject(builder.dc, GetStockObject(DEFAULT_GUI_FONT));
+    DeleteDC(builder.dc);
+  } else if (orders) {
+    width  = static_cast<int>(kSessionStatsMedalsWidth);
+    height = static_cast<int>(SessionStatsMedalsPicture(builder, 0, false));
+  }
+  const auto free_fonts = [&] {
+    for (const auto& [size, font] : fonts)
+      DeleteObject(font);
+  };
+  BITMAPINFO info{};
   info.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
-  info.bmiHeader.biWidth       = kWidth;
-  info.bmiHeader.biHeight      = kHeight;
+  info.bmiHeader.biWidth       = width;
+  info.bmiHeader.biHeight      = height;
   info.bmiHeader.biPlanes      = 1;
   info.bmiHeader.biBitCount    = 24;
   info.bmiHeader.biCompression = BI_RGB;
@@ -3033,24 +3601,26 @@ bool CopySessionStatsImage()
       DeleteObject(bitmap);
     if (dc)
       DeleteDC(dc);
+    free_fonts();
     return false;
   }
   auto* old_bitmap = SelectObject(dc, bitmap);
   auto* old_font   = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
   SetBkMode(dc, TRANSPARENT);
 
-  std::map<int, HFONT> fonts;
-  SessionStatsBuilder  builder{nullptr, nullptr, 1};
-  builder.dc    = dc;
-  builder.fonts = &fonts;
-  const SessionStatsSymbols symbols;
-  builder.Box(0, 0, kSessionStatsWidth, kSessionStatsHeight, kSessionStatsBorder);
-  SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab));
+  builder.dc = dc;
+  builder.Box(0, 0, static_cast<float>(width), static_cast<float>(height), kSessionStatsBorder);
+  if (log)
+    SessionStatsLogbookPicture(builder, entry, static_cast<float>(height), true);
+  else if (orders)
+    SessionStatsMedalsPicture(builder, static_cast<float>(height), true);
+  else
+    SessionStatsLayout(builder, SessionStatsGather(symbols.star, session_stats_tab));
   GdiFlush();
 
   // CF_DIB: the header, then the rows bottom-up, each padded to four bytes, as the DIB section holds them.
-  const size_t stride = (static_cast<size_t>(kWidth) * 3 + 3) & ~static_cast<size_t>(3);
-  const size_t bytes  = stride * static_cast<size_t>(kHeight);
+  const size_t stride = (static_cast<size_t>(width) * 3 + 3) & ~static_cast<size_t>(3);
+  const size_t bytes  = stride * static_cast<size_t>(height);
   bool         copied = false;
   if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, sizeof(BITMAPINFOHEADER) + bytes)) {
     if (auto* target = static_cast<unsigned char*>(GlobalLock(memory))) {
@@ -3074,8 +3644,7 @@ bool CopySessionStatsImage()
 
   SelectObject(dc, old_font);
   SelectObject(dc, old_bitmap);
-  for (const auto& [size, font] : fonts)
-    DeleteObject(font);
+  free_fonts();
   DeleteObject(bitmap);
   DeleteDC(dc);
   return copied;
@@ -3293,6 +3862,18 @@ void SessionStatsProfileFrame()
           session_stats_tab = SessionStatsTab::kWar;
           ShowSessionStats(space, text->font());
           break;
+        case SessionStatsAction::kLogbookEntry:
+          session_stats_logbook = control.value;
+          [[fallthrough]];
+        case SessionStatsAction::kLogbook:
+          session_stats_tab = SessionStatsTab::kLogbook;
+          ShowSessionStats(space, text->font());
+          spdlog::info("[SessionStats] logbook entry {} opened", session_stats_logbook);
+          break;
+        case SessionStatsAction::kMedals:
+          session_stats_tab = SessionStatsTab::kMedals;
+          ShowSessionStats(space, text->font());
+          break;
         case SessionStatsAction::kNewWar:
           if (SessionStatsClock::now() < session_stats_new_war_until) {
             session_stats_new_war_until = {};
@@ -3355,8 +3936,10 @@ void SessionStatsFrame()
     session_stats_flushed     = now;
     session_stats_saved       = now;
   }
-  if (!session_stats_book_loaded)
+  if (!session_stats_book_loaded) {
     SessionStatsLoadBook();
+    SessionStatsLoadLifetime();
+  }
   if (!session_stats_pictures_loaded)
     SessionStatsLoadPictures();
   SessionStatsProfileFrame();
@@ -3439,3 +4022,61 @@ bool InstallSessionStats()
 } // namespace
 
 const Feature kSessionStats{"SessionStats", nullptr, InstallSessionStats, SessionStatsFrame, ResetSessionStats};
+
+std::vector<briefing::Fight> BriefingFights(std::time_t since)
+{
+  // Read once per battle: naming a lost ship looks it up and may log.
+  static auto& known = *new std::unordered_map<int64_t, briefing::Fight>;
+  std::vector<briefing::Fight> fights;
+  for (auto* header : SessionStatsHeaders()) {
+    if (const auto found = known.find(header->Id()); found != known.end()) {
+      fights.push_back(found->second);
+      continue;
+    }
+    const auto at = static_cast<std::time_t>(header->StartTime().UnixSeconds().value_or(0));
+    if (at < since)
+      continue;
+    const auto kind = battle_stats::KindOf(static_cast<int32_t>(header->Type()), header->IsPlayerStarbase(),
+                                           header->IsEnemyStarbase(), header->IsArmadaBattle(),
+                                           header->IsPlayerVersusPlayer());
+    briefing::Fight fight{.at = at, .station = kind == battle_stats::Kind::kStation,
+                          .lost = SessionStatsLost(header, kind)};
+    fights.push_back(known.emplace(header->Id(), std::move(fight)).first->second);
+  }
+  return fights;
+}
+
+std::vector<briefing::Event> BriefingEvents()
+{
+  auto* manager = SessionStatsTournaments::Class::Field<"s_instance", SessionStatsTournaments*>();
+  if (!manager)
+    return {};
+  std::vector<briefing::Event> events;
+  std::set<int64_t>            seen;
+  for (const auto category : kSessionStatsCategories)
+    for (auto* item : SessionStatsTournamentList(manager, category))
+      if (auto event = SessionStatsEvent(item); event && seen.insert(event->id).second)
+        events.push_back({.title = std::move(event->title), .rank = event->rank, .left = event->remaining});
+  return events;
+}
+
+std::optional<medals::Facts> MedalFacts()
+{
+  if (!session_stats_book_loaded)
+    return std::nullopt;
+  std::array<int64_t, session_stats::kFactions.size()> reputation{};
+  {
+    std::scoped_lock lock(session_stats_mutex);
+    if (!session_stats_ledger.Started())
+      return std::nullopt;
+    for (size_t i = 0; i < reputation.size(); ++i)
+      reputation[i] = session_stats_ledger.Now(session_stats::kFactions[i].reputation);
+  }
+  const auto* archive = session_stats_lifetime ? &*session_stats_lifetime : nullptr;
+  auto        facts   = medals::FromDays(archive, session_stats_book, SessionStatsToday());
+  // Both in the order Federation, Klingons, Romulans.
+  static_assert(medals::kRomulan == medals::kFederation + 2);
+  for (size_t i = 0; i < reputation.size(); ++i)
+    facts.values[medals::kFederation + i] = reputation[i];
+  return facts;
+}

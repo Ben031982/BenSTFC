@@ -1,6 +1,7 @@
-// [ui] fleet_notifications research, building and ship_built: a Windows notification when a research, a station
-// building or a ship construction finishes. The game's own job banner observer decides when one finished; the mod
-// hooks its three handlers, lets them run, and only reads the job's state. German text.
+// [ui] fleet_notifications building, research, ship_built, ship_tier_up and away_team: a Windows notification when a
+// station building, a research, a ship construction, a ship's tier-up or an away team's assignment finishes. The
+// game's own job banner observer decides when one finished; the mod hooks its handlers, lets them run, and only reads
+// the job's state. German text.
 
 #include "config.h"
 #include "features/features.h"
@@ -13,6 +14,7 @@
 #include <spdlog/spdlog.h>
 
 #include <chrono>
+#include <optional>
 #include <unordered_map>
 
 namespace
@@ -38,6 +40,8 @@ struct FinishedJob : il2cpp::Object {
 
 // When each job was last reported: the game can hand the same job over again when its state changes once more.
 auto& job_notified_at = *new std::unordered_map<const void*, std::chrono::steady_clock::time_point>;
+// When the last away team notification was sent.
+std::optional<std::chrono::steady_clock::time_point> away_team_notified_at;
 
 void NotifyFinishedJob(Done done, il2cpp::Object* job)
 {
@@ -49,8 +53,8 @@ void NotifyFinishedJob(Done done, il2cpp::Object* job)
   auto*      finished = static_cast<FinishedJob*>(job);
   const auto state    = finished->JobState();
   if (state != FinishedJob::State::Complete && state != FinishedJob::State::Collected && !finished->IsDue()) {
-    spdlog::debug("[JobNotifications] {}: the job is not over yet (state {})", job_notifications::Title(done),
-                  static_cast<int32_t>(state));
+    spdlog::info("[JobNotifications] {}: the job is not over yet (state {})", job_notifications::Title(done),
+                 static_cast<int32_t>(state));
     return;
   }
   const auto now = std::chrono::steady_clock::now();
@@ -58,11 +62,17 @@ void NotifyFinishedJob(Done done, il2cpp::Object* job)
   if (!job_notified_at.try_emplace(job, now).second)
     return;
 
-  const bool quiet = ui.notify_only_in_background && GameWindowActive();
+  const bool quiet   = ui.notify_only_in_background && GameWindowActive();
+  const bool covered = away_team_notified_at && job_notifications::Covered(done, now - *away_team_notified_at);
   spdlog::info("[JobNotifications] {}{}", job_notifications::Title(done),
-               quiet ? " (game in front, no notification)" : "");
-  if (!quiet)
-    ShowDesktopNotification(job_notifications::Title(done), job_notifications::Body(done));
+               quiet     ? " (game in front, no notification)"
+               : covered ? " (just reported, no second notification)"
+                         : "");
+  if (quiet || covered)
+    return;
+  if (done == Done::kAwayTeam)
+    away_team_notified_at = now;
+  ShowDesktopNotification(job_notifications::Title(done), job_notifications::Body(done));
 #else
   (void)done;
   (void)job;
@@ -88,6 +98,18 @@ void ToastJobsObserver_HandleShipConstructionCompleteJob_Hook(auto original, il2
   NotifyFinishedJob(Done::kShipBuilt, job);
 }
 
+void ToastJobsObserver_HandleTierUpCompleteJob_Hook(auto original, il2cpp::Object* _this, il2cpp::Object* job)
+{
+  original(_this, job);
+  NotifyFinishedJob(Done::kShipTierUp, job);
+}
+
+void ToastJobsObserver_HandleAssignmentCompleteJob_Hook(auto original, il2cpp::Object* _this, il2cpp::Object* job)
+{
+  original(_this, job);
+  NotifyFinishedJob(Done::kAwayTeam, job);
+}
+
 bool InstallJobNotifications()
 {
   il2cpp::HookSet hooks("JobNotifications");
@@ -96,6 +118,10 @@ bool InstallJobNotifications()
                ToastJobsObserver_HandleStarbaseConstructionJob_Hook);
   IL2CPP_STAGE(hooks, ToastJobsObserver::Method("HandleShipConstructionCompleteJob"),
                ToastJobsObserver_HandleShipConstructionCompleteJob_Hook);
+  IL2CPP_STAGE(hooks, ToastJobsObserver::Method("HandleTierUpCompleteJob"),
+               ToastJobsObserver_HandleTierUpCompleteJob_Hook);
+  IL2CPP_STAGE(hooks, ToastJobsObserver::Method("HandleAssignmentCompleteJob"),
+               ToastJobsObserver_HandleAssignmentCompleteJob_Hook);
   return hooks.Commit();
 }
 } // namespace

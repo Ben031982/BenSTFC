@@ -13,12 +13,24 @@
 #include "features/ship_shortcut_hint.h"
 #include "features/streamer_text.h"
 #include "features/toast_text.h"
+#include "features/alpha_intro.h"
+#include "features/alpha_report.h"
 #include "features/announcements.h"
+#include "features/battle_advisor.h"
+#include "features/battle_crew.h"
+#include "features/battle_holodeck.h"
+#include "features/battle_fittings.h"
+#include "features/battle_research.h"
 #include "features/battle_stats.h"
 #include "features/battle_summary.h"
+#include "features/briefing.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
+#include "features/free_chests.h"
 #include "features/job_notifications.h"
+#include "features/lifetime_stats.h"
+#include "features/logbook.h"
+#include "features/medals.h"
 #include "features/ngo_settings.h"
 #include "features/officer_tabs.h"
 #include "features/raid_list.h"
@@ -46,6 +58,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <limits>
@@ -769,6 +783,514 @@ void DailyReminders()
   Check(odd->ui.chest_reminder == 60 && odd->ui.buff_reminder == 10, "other lead times fall back to the default");
 }
 
+// [ngo] free_chests: which free chests are worth a notification, and when.
+void FreeChests()
+{
+  using namespace free_chests;
+  constexpr std::time_t kNow = 1'800'000'000, kDay = 24 * 3600;
+  const auto ids = [](const std::vector<Chest>& chests) {
+    std::vector<int64_t> list;
+    for (const auto& chest : chests)
+      list.push_back(chest.id);
+    return list;
+  };
+  using Ids = std::vector<int64_t>;
+
+  Check(Free({.id = 1, .uses = 1}, kNow) && Free({.id = 1, .uses = -1}, kNow) && !Free({.id = 1}, kNow)
+            && !Free({.id = 1, .from = kNow + 1}, kNow) && Free({.id = 1, .from = kNow}, kNow)
+            && !Free({.id = 1, .uses = 1, .until = kNow}, kNow),
+        "a chest is free with uses left or once its lock ends, and never after the offer ended");
+  Check(Body(1) == "Eine kostenlose Truhe liegt im Shop bereit."
+            && Body(31) == "31 kostenlose Truhen liegen im Shop bereit.",
+        "the notification counts the chests");
+
+  // 1 and 2 are daily chests claimed six seconds apart, 3 is a ten minute chest, 4 has never been seen locked.
+  Watch      watch;
+  const auto locked = std::vector<Chest>{{.id = 1, .from = kNow + kDay},
+                                         {.id = 2, .from = kNow + kDay + 6},
+                                         {.id = 3, .from = kNow + 600},
+                                         {.id = 4, .uses = 1}};
+  Check(watch.Take(locked, kNow) && watch.long_locked == std::set<int64_t>{1, 2} && !watch.Take(locked, kNow),
+        "only a lock of more than 30 minutes is learned, and only once");
+  Check(watch.Ready(kNow).empty() && watch.Ready(kNow + 700).empty(), "short and unknown chests are not reported");
+  auto now = kNow + kDay;
+  Check(ids(watch.Ready(now)) == Ids{1} && !watch.Due(watch.Ready(now), now),
+        "the first waits for the one right behind");
+  now += 6 + kSettle;
+  Check(ids(watch.Ready(now)) == Ids{1, 2} && watch.Due(watch.Ready(now), now), "then both are due together");
+  watch.Told(watch.Ready(now), now);
+  Check(!watch.Due(watch.Ready(now), now) && !watch.Due(watch.Ready(now + kDay), now + kDay),
+        "the same chests are told of once");
+
+  // 1 is collected; the answer lists only this chest.
+  watch.Take({{.id = 1, .from = now + 3600}}, now);
+  Check(watch.Known() == 4 && ids(watch.Ready(now)) == Ids{2}, "an answer with one chest keeps the others");
+  now += 3600 + kSettle;
+  Check(ids(watch.Ready(now)) == Ids{1, 2} && watch.Due(watch.Ready(now), now), "a collected chest is news again");
+  watch.Told(watch.Ready(now), now);
+  watch.Take({{.id = 2, .from = now + kShortLock + 1}, {.id = 3, .uses = 1}}, now);
+  Check(watch.Known() == 2 && watch.Ready(now).empty(), "a whole new list drops the chests no longer in it");
+
+  // At most one notification in half an hour.
+  Watch paced;
+  paced.long_locked = {5, 6};
+  paced.Take({{.id = 5, .uses = 1}, {.id = 6, .from = kNow + 600}}, kNow);
+  Check(paced.Due(paced.Ready(kNow), kNow), "a chest learned earlier is due at game start");
+  paced.Told(paced.Ready(kNow), kNow);
+  Check(!paced.Due(paced.Ready(kNow + 900), kNow + 900) && paced.Due(paced.Ready(kNow + kPause), kNow + kPause),
+        "a chest that comes free soon after waits for the pause to end");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.free_chests
+            && effective["ngo"]["free_chests"].value<bool>() == true
+            && !Config::Parse(toml::parse("[ngo]\nfree_chests = false"), effective, false)->ui.free_chests,
+        "it is on by default, recorded under [ngo], and can be switched off");
+}
+
+// The statistics' tab "Logbuch": days and weeks told in sentences.
+void Logbook()
+{
+  using namespace logbook;
+  using session_stats::Source;
+  const auto day_of = [](int32_t year, int32_t month, int32_t day) {
+    return battle_stats::DaysFromCivil(year, month, day);
+  };
+  const auto kTuesday = day_of(2026, 12, 22);
+  const auto all      = [](const Entry& entry) {
+    std::string text;
+    for (const auto& line : entry.lines)
+      text += line + "\n";
+    return text;
+  };
+  const auto has = [&](const Entry& entry, std::string_view part) { return all(entry).find(part) != std::string::npos; };
+
+  Check(Stardate(kTuesday) == "2026.356" && Stardate(day_of(2028, 12, 31)) == "2028.366"
+            && Stardate(day_of(2027, 1, 1)) == "2027.001",
+        "the stardate is the year and its day");
+  Check(Dates(day_of(2026, 12, 14), day_of(2026, 12, 20)) == "14. bis 20. Dezember 2026"
+            && Dates(day_of(2026, 11, 30), day_of(2026, 12, 6)) == "30. November bis 6. Dezember 2026"
+            && Dates(day_of(2026, 12, 28), day_of(2027, 1, 3)) == "28. Dezember 2026 bis 3. Januar 2027",
+        "a week's dates");
+  Check(Times(1) == "einmal" && Times(12) == "zwölfmal" && Times(1118) == "1.118-mal", "how often");
+  Check(OnDuty(3 * 3600 + 600) == " · 3 Std. 10 Min. im Dienst" && OnDuty(7200) == " · 2 Std. im Dienst"
+            && OnDuty(59).empty(),
+        "time on duty");
+
+  Day day;
+  Check(all(DayEntry(kTuesday, day, {}, 5, true)) == "Noch gibt es nichts zu berichten.\n"
+            && all(DayEntry(kTuesday, day, {}, 5, false)) == "Keine Einträge an diesem Tag.\n"
+            && DayEntry(kTuesday, day, {}, 5, false).closing.empty(),
+        "a day without anything");
+
+  const auto group = [](Day& of, Group kind) -> session_stats::Tally& {
+    return of.counts.groups[static_cast<size_t>(kind)];
+  };
+  day.counts.total                     = {214, 206, 8};
+  group(day, Group::kPolaron)          = {118, 117, 1};
+  group(day, Group::kRaid)             = {80, 80, 0};
+  day.counts.kinds[static_cast<size_t>(battle_stats::Kind::kRaid)]    = {80, 80, 0};
+  day.counts.kinds[static_cast<size_t>(battle_stats::Kind::kStation)] = {1, 0, 1};
+  day.hours[13] = 64;
+  day.lost      = {{"SNAKEHEAD", 2}};
+  day.seconds   = 3 * 3600 + 600;
+  day.chests    = 96;
+  day.gained    = {{1, 700}, {2, 900}, {3, 5000}, {4, 300}, {970475396, 50}};
+  day.sources[static_cast<size_t>(Source::kRaid)] = {{1, 600}, {2, 900}};
+  const auto label = [](int64_t id) {
+    using session_stats::Label;
+    return id == 3             ? Label{"x", "Internal thing", false, false}
+           : id == 970475396   ? Label{"rep:Federation", "Ruf Föderation", true}
+           : id == 4 || id == 1 ? Label{"parsteel", "Parstahl"}
+                               : Label{"ore", "Erz"};
+  };
+  auto loot = BestLoot(day, label);
+  Check(loot.text == "Parstahl" && loot.amount == 1000 && loot.source == Source::kRaid,
+        "the most by name, without internal names and reputation");
+  day.sources[static_cast<size_t>(Source::kRaid)][1] = 500;
+  Check(!BestLoot(day, label).source, "half of it is not most of it");
+  Check(BestLoot({}, label).amount == 0, "no loot");
+
+  const auto entry = DayEntry(kTuesday, day, loot, 5, false);
+  Check(entry.sub == "Sternzeit 2026.356 · Dienstag, 22. Dezember · 3 Std. 10 Min. im Dienst" && entry.tiles.empty(),
+        "a day's heading");
+  Check(has(entry, "214 Gefechte") && has(entry, "206") && has(entry, "Polaron-Prototypen, 118-mal."), "the fights");
+  Check(has(entry, "wischen 18 und 19 Uhr") && has(entry, "64 Gefechte"), "the busiest hour counts from the reset");
+  Check(has(entry, "*80 Raids*") && has(entry, "*SNAKEHEAD* wurde zweimal zerstört. Unsere Station wurde einmal angegriffen."),
+        "raids, losses and the station");
+  Check(has(entry, "*1.000 Parstahl*, das meiste davon aus Raids. Wir haben 96 Kisten geöffnet."
+                   " Bei den Fraktionen haben wir 50 Rufpunkte dazugewonnen."),
+        "loot, chests and reputation");
+  Check(all(entry) == all(DayEntry(kTuesday, day, loot, 5, false)), "a past day keeps its words");
+  Check(!entry.closing.empty() && DayEntry(kTuesday, day, loot, 5, true).closing.starts_with("Der Tag ist noch nicht"),
+        "today goes on");
+  // Whatever the variants are, no place is left open, and the stars come in pairs.
+  for (int64_t i = 0; i < 60; ++i) {
+    const auto text = all(DayEntry(kTuesday + i, day, loot, 5, false));
+    Check(text.find('{') == std::string::npos && std::ranges::count(text, '*') % 2 == 0, "every variant is complete");
+  }
+
+  Day midnight = day;
+  midnight.hours.fill(0);
+  midnight.hours[18] = 20;
+  Check(has(DayEntry(kTuesday, midnight, {}, 5, false), "wischen 23 und 24 Uhr"), "the hour before midnight");
+
+  Day counted;
+  counted.counts.total = {2, 0, 2};
+  Check(has(DayEntry(kTuesday, counted, {}, 5, false), "*2 Gefechte* geführt und keines davon gewonnen.")
+            && has(DayEntry(kTuesday, counted, {}, 5, false), "deshalb sind nur die Kämpfe bekannt"),
+        "a day the mod did not run on");
+
+  Day ships;
+  ships.lost = {{"A", 1}, {"B", 3}, {"C", 1}, {"D", 1}, {"Unbekanntes Schiff", 1}};
+  Check(LostText(ships) == "Zerstört wurden *B* (dreimal), *A*, *C* und 2 weitere.", "several ships lost");
+  ships.lost = {{"A", 1}, {"B", 1}};
+  Check(LostText(ships) == "Zerstört wurden *A* und *B*.", "two ships lost");
+  ships.lost = {{"Unbekanntes Schiff", 1}};
+  Check(LostText(ships) == "Ein eigenes Schiff wurde zerstört." && LostText({}).empty(), "a ship without its name");
+
+  // The week.
+  const auto       monday = day_of(2026, 12, 14);
+  std::vector<Day> days(7);
+  days[0] = day;
+  days[5].counts.total       = {341, 341, 0};
+  days[5].seconds            = 3600;
+  const auto week = WeekEntry(monday, days, loot, 500, false);
+  Check(week.title == "Logbuch: Letzte Woche"
+            && week.sub == "14. bis 20. Dezember 2026 · Sternzeit 2026.348 bis 2026.354 · 4 Std. 10 Min. im Dienst",
+        "a week's heading");
+  Check(week.tiles.size() == 4 && week.tiles[0].value == "555" && week.tiles[1].value == "98 %"
+            && week.tiles[2].value == "80" && week.tiles[3].value == "2",
+        "a week's numbers, the wins rounded down");
+  Check(has(week, "2 Tage im Einsatz, *555 Gefechte*, 547 Siege. Das sind *11 % mehr Gefechte* als in der Woche davor.")
+            && has(week, "*Stärkster Tag:* Samstag mit 341 Gefechten.")
+            && has(week, "*Lieblingsgegner:* Polaron-Prototypen, 118-mal getroffen.")
+            && has(week, "*Sorgenkind:* *SNAKEHEAD* wurde zweimal zerstört.") && has(week, "*Station:* einmal angegriffen."),
+        "a week's lines");
+  Check(!has(WeekEntry(monday, days, loot, 0, false), "Woche davor") && !has(WeekEntry(monday, days, loot, 500, true), "davor"),
+        "no comparison without the week before, or while the week runs");
+  Check(Change(50, 100) == "Das sind *50 % weniger Gefechte* als in der Woche davor."
+            && Change(1000, 1001) == "Das sind etwa so viele wie in der Woche davor.",
+        "the change");
+  Check(all(WeekEntry(monday, std::vector<Day>(7), {}, 0, false)) == "Keine Einträge in dieser Woche.\n"
+            && WeekEntry(monday, std::vector<Day>(7), {}, 0, false).tiles.empty(),
+        "a week without anything");
+
+  session_stats::Book book;
+  const auto          noon = [](int64_t index) { return index * 86400 + 12 * 3600; };
+  book.Played(1, noon(kTuesday - 1), noon(kTuesday - 1) + 60, 5);
+  book.Played(2, noon(kTuesday - 4), noon(kTuesday - 4) + 60, 5);
+  const auto items = DayItems(book, kTuesday);
+  Check(items.size() == 3 && items[0].key == kToday && items[0].label == "Heute" && items[1].label == "Gestern"
+            && items[2].label == "Freitag" && items[2].side == "Fr 18.12." && items[2].key == kTuesday - 4,
+        "today and the days with something to tell");
+  const auto weeks = WeekItems(book, kTuesday);
+  Check(weeks.size() == 2 && weeks[0].side == "1 Tag" && weeks[1].side == "1 Tag" && weeks[1].key == kLastWeek,
+        "the weeks");
+
+  // The week before last: a day the book still has, and one only the lifetime file has.
+  session_stats::Book old;
+  const auto          before = monday - 7;
+  old.AddBattle(1, noon(before), 5, Group::kBorg, battle_stats::Kind::kHostile, true, false, {}, 0);
+  old.AddBattle(2, noon(before + 6), 5, Group::kBorg, battle_stats::Kind::kHostile, true, false, {}, 0);
+  lifetime_stats::Archive archive;
+  archive.KeepExpired(old, before + session_stats::Book::kKeptDays);
+  Check(WeekBattles(book, &archive, before) == 1 && WeekBattles(old, &archive, before) == 2
+            && WeekBattles(old, nullptr, before) == 2,
+        "the week before, each day once");
+  Check(WeekBattles(book, &archive, before - 7) == 0 && WeekBattles(old, nullptr, before - 1) == 0
+            && WeekBattles({}, nullptr, before) == 0,
+        "a week the mod saw only a part of is not compared with");
+
+  Check(Pieces("a *b* c") == std::vector<std::pair<std::string, bool>>{{"a ", false}, {"b", true}, {" c", false}}
+            && Pieces("*b*").size() == 1 && Pieces("").empty(),
+        "the pieces of a line");
+  Check(Rich("*b* c") == "<b><color=#FFFFFF>b</color></b> c", "rich text");
+}
+
+// [ngo] medals: what counts, the levels, the ranks, the mining tours, what the player is told, and the badges.
+// The alpha's tour and what its error report may hold. The tokens here are made up.
+void AlphaParts()
+{
+  using namespace alpha_intro;
+  Check(FeatureOn(0) == nullptr && FeatureOn(1) == nullptr && FeatureOn(kCount - 1) == nullptr,
+        "the greeting, the overview and the last page show no feature");
+  for (int32_t page = 2; page < kCount - 1; ++page)
+    Check(FeatureOn(page) && FeatureOn(page)->picture != Picture::kNone && !FeatureOn(page)->find.empty(),
+          "each page between shows one");
+  Check(Turn(0, -1) == 0 && Turn(0, 1) == 1 && Turn(kCount - 1, 1) == kCount - 1, "the tour ends at both ends");
+  Check(ShownFile().contains("\"alpha-release-3\""), "the file says which tour was shown");
+
+  constexpr std::string_view settings = "[ngo]\nfleet_bar = true\nmy_token = \"geheim-0815-geheim\"\n"
+                                        "[sync]\nurl = \"https://eins.example\"\ntoken = \"aaaa-bbbb-cccc-dddd\"\n"
+                                        "[sync.targets.zwei]\nurl = \"https://zwei.example\"\n"
+                                        "token = \"eeee-ffff-0000-1111\"\nproxy = \"\"\n[ui]\nshow = 3\n";
+  const auto clean = alpha_report::CleanSettings(settings);
+  Check(clean && clean->contains("fleet_bar = true") && clean->contains("show = 3"), "the switches stay");
+  Check(clean && !clean->contains("aaaa") && !clean->contains("eeee") && !clean->contains("geheim-0815")
+            && !clean->contains("example"),
+        "no token and no address leaves the PC");
+  Check(!alpha_report::CleanSettings("[sync\ntoken = \"aaaa-bbbb-cccc-dddd\""), "unreadable settings stay out");
+
+  const auto secrets = alpha_report::Secrets(settings);
+  Check(secrets.size() == 4, "the sync section's texts are known");
+  const auto log = alpha_report::CleanLog("[2026-12-22 10:00:00.000] [default] [info] eins\n"
+                                          "[2026-12-22 10:00:01.000] [default] [debug] config sync.url = x, token abc\n"
+                                          "[2026-12-22 10:00:02.000] [default] [info] [Announcements] from A: Hallo\n"
+                                          "zweite Zeile aus dem Chat\n"
+                                          "[2026-12-22 10:00:03.000] [default] [info] C:\\Users\\muster\\a.txt\n"
+                                          "weiter zu https://zwei.example/x mit eeee-ffff-0000-1111\n",
+                                          secrets, "C:\\Users\\muster");
+  Check(log
+            == "[2026-12-22 10:00:00.000] [default] [info] eins\n"
+               "[2026-12-22 10:00:03.000] [default] [info] %USERPROFILE%\\a.txt\n"
+               "weiter zu [entfernt]/x mit [entfernt]\n",
+        "the log loses tokens, chat and the user's folder, and keeps the rest");
+  Check(alpha_report::Description(" \n\t\r\n").empty() && alpha_report::Description("").empty(),
+        "blanks are no description");
+  Check(alpha_report::Description("\nKnopf tut nichts\r\nStufe\v6\r\x01ä \n") == "Knopf tut nichts\nStufe\n6\nä",
+        "a description keeps its lines and letters");
+  Check(alpha_report::Redact("mit aaaa-bbbb-cccc-dddd in C:\\Users\\muster", secrets, "C:\\Users\\muster")
+            == "mit [entfernt] in %USERPROFILE%",
+        "a typed token stays on the PC");
+  Check(alpha_report::Tail("eins\nzwei\ndrei\n", 7) == "drei\n" && alpha_report::Tail("kurz\n", 9) == "kurz\n",
+        "a long log keeps its end");
+  Check(alpha_report::Label("<b>Weiter</b>\n>") == "Weiter >" && alpha_report::Label("aäb", 2) == "a",
+        "a label is one plain line, never cut inside a letter");
+
+  std::tm time{};
+  time.tm_year = 126;
+  time.tm_mon  = 11;
+  time.tm_mday = 22;
+  std::string long_text;
+  for (int i = 0; i < 5000; ++i)
+    long_text += "Zeile " + std::to_string(i % 7) + "\n";
+  const auto zip = alpha_report::Zip({{"info.txt", "Hallo"}, {"leer.txt", ""}, {"protokoll.log", long_text}}, time);
+  Check(zip.starts_with("PK\x03\x04") && zip.size() < long_text.size() / 4, "the report is packed");
+  if (const char* out = std::getenv("NGO_ALPHA_ZIP"))
+    std::ofstream(out, std::ios::binary) << zip;
+}
+
+void Medals()
+{
+  using namespace medals;
+  using session_stats::Group;
+  Check(Level(kAll[kHunter], 2499) == -1 && Level(kAll[kHunter], 2500) == 0 && Level(kAll[kHunter], 499999) == 3
+            && Level(kAll[kHunter], 500000) == 4,
+        "a level starts at its step");
+  for (const auto& medal : kAll)
+    Check(std::ranges::is_sorted(medal.steps) && medal.steps[0] > 0 && !medal.key.empty(), "the steps rise");
+  Check(RankOf(0) == 0 && kRanks[RankOf(52)].name == "Commander" && kRanks[RankOf(1000)].name == "Flottenadmiral",
+        "the rank goes by the points");
+  int32_t most = kSpecialPoints * static_cast<int32_t>(kSpecials);
+  most += Points(4) * static_cast<int32_t>(kMedals);
+  Check(most >= kRanks.back().points, "the highest rank can be reached");
+  Check(Amount(kHunter, 9191) == "9.191" && Amount(kFederation, 503'000'000'000) == "503 Mrd", "how amounts show");
+
+  // Days the day book dropped: three without a loss, one with, two without; then today with a loss.
+  constexpr int64_t       kToday = 20000;
+  lifetime_stats::Archive archive;
+  const auto              keep = [&](int64_t index, int32_t battles, int32_t losses, int32_t lost) {
+    session_stats::Day day;
+    day.counts.total                                                    = {battles, battles - losses, losses};
+    day.counts.kinds[static_cast<size_t>(battle_stats::Kind::kHostile)] = {battles, battles - losses, losses};
+    day.counts.groups[static_cast<size_t>(Group::kMirror)]              = {battles, battles - losses, losses};
+    if (lost > 0)
+      day.lost = {{"Ship", lost}};
+    day.seconds = 1800;
+    day.chests  = 10;
+    archive.Keep(index, day);
+  };
+  keep(kToday - 9, 600, 0, 0);
+  keep(kToday - 8, 10, 0, 0);
+  // Not played in between.
+  keep(kToday - 6, 10, 0, 0);
+  keep(kToday - 5, 100, 6, 5);
+  keep(kToday - 4, 10, 0, 0);
+  keep(kToday - 3, 10, 0, 0);
+  session_stats::Book book;
+  auto                facts = FromDays(&archive, book, kToday);
+  Check(facts.values[kHunter] == 734 && facts.values[kMirror] == 734 && facts.values[kPolaron] == 0
+            && facts.values[kChests] == 60 && facts.values[kDays] == 6 && facts.values[kHours] == 3
+            && facts.values[kRecord] == 600,
+        "the days add up");
+  Check(facts.values[kUnharmed] == 3, "the longest row of days without a ship lost");
+  Check(facts.earned[kFlawless] && facts.earned[kKobayashi] && !facts.earned[kBarrage] && !facts.earned[kAllFoes],
+        "the special medals from the days");
+  Check(FromDays(nullptr, book, kToday).values == Values{}, "nothing without days");
+  // The flawless day may still end otherwise while it runs.
+  Check(!FromDays(&archive, book, kToday - 9).earned[kFlawless]
+            && FromDays(&archive, book, kToday - 9).values[kUnharmed] == 0,
+        "a running day is not without a loss yet");
+  int64_t id = 1;
+  for (int32_t i = 0; i < kBarrageBattles; ++i)
+    book.AddBattle(id++, kToday * 86400 + 12 * 3600 + i, 5, Group::kHostile, battle_stats::Kind::kHostile, true, false,
+                   {}, 0);
+  Check(FromDays(&archive, book, kToday).earned[kBarrage], "300 battles within an hour");
+  for (const auto group : {Group::kMirror, Group::kPolaron, Group::kFaction, Group::kAugment, Group::kBorg})
+    book.AddBattle(id++, kToday * 86400 + 15 * 3600, 5, group, battle_stats::Kind::kHostile, true, false, {}, 0);
+  Check(!FromDays(nullptr, book, kToday).earned[kAllFoes], "one kind of enemy is missing");
+  book.AddBattle(id++, kToday * 86400 + 15 * 3600, 5, Group::kSwarm, battle_stats::Kind::kHostile, true, false, {}, 0);
+  Check(FromDays(nullptr, book, kToday).earned[kAllFoes], "every kind of enemy in one week");
+
+  Mining mining;
+  Check(mining.See(7, FleetMode::kDocked, 0) == 0 && mining.See(7, FleetMode::kOther, 50) == 0, "on its way");
+  mining.See(7, FleetMode::kMining, 50);
+  mining.See(7, FleetMode::kMining, 400);
+  mining.See(7, FleetMode::kOther, 500);
+  // Loot from a battle on the way back.
+  mining.See(7, FleetMode::kOther, 900);
+  Check(mining.See(7, FleetMode::kDocked, 900) == 450 && mining.Tours() == 1 && mining.Amount() == 450,
+        "a tour brings what its cargo grew by while mining");
+  Check(mining.See(7, FleetMode::kDocked, 0) == 0 && mining.Tours() == 1, "it counts once");
+  mining.See(8, FleetMode::kMining, 300);
+  Check(mining.See(8, FleetMode::kLost, 0) == 0 && mining.See(8, FleetMode::kDocked, 0) == 0 && mining.Tours() == 1,
+        "a destroyed ship brings nothing");
+  mining.See(9, FleetMode::kOther, 70);
+  Check(mining.See(9, FleetMode::kDocked, 70) == 0 && mining.Tours() == 1, "loot alone is no tour");
+  mining.See(10, FleetMode::kMining, 120);
+
+  Board board;
+  board.mining                 = mining;
+  facts                        = {};
+  facts.values[kHunter]        = 16000;
+  facts.values[kFederation]    = 503'000'000'000;
+  facts.earned[kBarrage]       = true;
+  Check(board.Update(facts) && !board.Update(facts) && board.Total() == 3 + 10 + 3, "what the player holds");
+  auto news = board.Tell();
+  Check(news.title == "Dein Rang: Leutnant" && news.text == "2 Orden, 1 Sonderorden und 16 Punkte schon verdient"
+            && board.Tell().title.empty(),
+        "the first time sums up, once");
+  facts.values[kHunter]     = 100;
+  facts.values[kFederation] = 5;
+  Check(!board.Update(facts) && board.LevelOf(kHunter) == 1 && board.LevelOf(kFederation) == 3,
+        "what is earned stays");
+  facts.values[kHunter] = 50000;
+  board.Update(facts);
+  news = board.Tell();
+  Check(news.title == "Neuer Orden: Jäger, Gold" && news.text == "50.000 Feinde besiegt · +3 Punkte"
+            && news.rank.empty() && news.level == 2,
+        "a new level");
+  std::ostringstream text;
+  text << board.ToToml();
+  const auto stored = Board::FromToml(toml::parse(text.str()));
+  Check(stored && stored->Best() == board.Best() && stored->Special() == board.Special()
+            && stored->mining.Amount() == 450 && stored->mining.Fleets().at(10).mined == 120
+            && Board(*stored).Tell().title.empty(),
+        "the file keeps it all");
+  Check(!Board::FromToml(toml::table{}), "another file is none");
+  facts.values[kDuelist] = 10;
+  facts.values[kKlingon] = 1'000'000'000;
+  facts.values[kDays]    = 30;
+  facts.values[kHours]   = 10;
+  board.Update(facts);
+  news = board.Tell();
+  Check(news.title == "4 neue Orden"
+            && news.text == "Duellant (Bronze), Klingonen (Silber), Dienstzeit (Bronze) und 1 weitere"
+            && news.rank.empty(),
+        "several at once");
+  facts.values[kRomulan] = 15'000'000'000;
+  board.Update(facts);
+  Check(board.Tell().rank == "Neuer Rang: Lieutenant Commander", "a new rank");
+
+  const auto picture = Paint(Icon::kAtom, 2, false, 32);
+  const auto at      = [&](int32_t x, int32_t y) { return picture.pixels[static_cast<size_t>((y * 32 + x) * 4 + 3)]; };
+  Check(picture.pixels.size() == 32 * 32 * 4 && at(0, 0) == 0 && at(16, 16) == 255, "a badge fills its middle only");
+  const auto png = Png(picture);
+  Check(png.size() == 8 + 25 + 12 + 2 + 5 + (32 * 4 + 1) * 32 + 4 + 12 && png[1] == 'P' && png.back() == 0x82,
+        "the badge as a PNG file");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.medal_notice
+            && effective["ngo"]["medal_notice"].value<bool>() == true
+            && !Config::Parse(toml::parse("[ngo]\nmedal_notice = false"), effective, false)->ui.medal_notice,
+        "the notice is on by default and can be switched off");
+}
+
+// [ngo] briefing: what the card says after the player was away.
+void Briefing()
+{
+  using namespace briefing;
+  constexpr std::time_t kNow = 1'800'000'000, kHour = 3600;
+  Check(Returned(0, kNow) && Returned(kNow - kAway, kNow) && !Returned(kNow - kAway + 1, kNow),
+        "a card after half an hour away, and when the mod never saw the player before");
+  Check(AwayText(7 * kHour + 40 * 60) == "7 Std. 40 Min." && AwayText(25 * kHour) == "1 Tag 1 Std."
+            && AwayText(48 * kHour) == "2 Tage",
+        "how long the player was away");
+  Check(Places({3}) == "Platz 3" && Places({1, 3}) == "Platz 1 und 3" && Places({1, 3, 4}) == "Platz 1, 3 und 4",
+        "the ships' places");
+
+  Data data{.since = kNow - 8 * kHour, .back = kNow};
+  Check(Parts(data, kNow).empty() && Greeting(data) == "Willkommen zurück, Captain. Du warst 8 Std. weg.",
+        "nothing to say, no parts");
+  Check(Greeting({.back = kNow}) == "Willkommen, Captain." && Greeting({.since = kNow - 60, .back = kNow})
+            == "Willkommen, Captain.",
+        "no absence that is not known or was short");
+
+  // One before the absence and one after it do not count.
+  data.fights = {{kNow - 9 * kHour, true, {}}, {kNow - 3 * kHour, true, {}}, {kNow - 5 * kHour, true, {}},
+                 {kNow - 2 * kHour, false, {"SNAKEHEAD"}}, {kNow - kHour, false, {"SNAKEHEAD"}},
+                 {kNow - kHour, false, {}}, {kNow + 5, true, {}}, {kNow + 5, false, {"MAYFLOWER"}}};
+  data.ships  = {{1, "SNAKEHEAD", ShipState::kDocked}, {2, "MAYFLOWER", ShipState::kBusy},
+                 {3, "ENTERPRISE", ShipState::kDocked}};
+  auto parts  = Parts(data, kNow);
+  Check(parts.size() == 2 && parts[0].title == "Während du weg warst" && parts[0].lines.size() == 2
+            && parts[0].lines[0].text == "2 Angriffe auf deine Station"
+            && parts[0].lines[0].side.starts_with("zuletzt ") && parts[0].lines[0].side.ends_with(" Uhr")
+            && parts[0].lines[1] == Line{Tone::kBad, "SNAKEHEAD wurde zerstört", "", false, 1},
+        "attacks and lost ships of the absence, each ship once");
+  Check(parts[1].lines
+                == std::vector<Line>{{Tone::kTodo, "2 Schiffe ohne Aufgabe im Dock", "Platz 1 und 3", false, 0, true}}
+            && Worth(parts) && !Worth({parts[1]}) && !Worth({}),
+        "docked ships are told of, but are no reason for a card");
+  data.fights = {{kNow - kHour, true, {"A"}}, {kNow - kHour, false, {"B"}}, {kNow - kHour, false, {"C"}}};
+  parts       = Parts(data, kNow);
+  Check(parts[0].lines.size() == 2 && parts[0].lines[0].text == "Ein Angriff auf deine Station"
+            && !parts[0].lines[0].side.starts_with("zuletzt") && parts[0].lines[1].text == "3 Schiffe wurden zerstört",
+        "many lost ships in one line");
+  data.since = 0;
+  Check(Parts(data, kNow).front().title == "Das kannst du jetzt tun", "no absence known, nothing told of it");
+
+  // At most three lines, the most useful first.
+  data.ships       = {{1, "SNAKEHEAD", ShipState::kDocked}, {2, "MAYFLOWER", ShipState::kCargoFull},
+                      {3, "ENTERPRISE", ShipState::kIdleInSpace}};
+  data.free_chests = 2;
+  data.chests      = {.waiting = 1, .reset = kNow + kHour};
+  parts            = Parts(data, kNow);
+  Check(parts.size() == 1 && parts[0].lines.size() == kLines
+            && parts[0].lines[0] == Line{Tone::kTodo, "MAYFLOWER: Frachtraum voll", "", false, 2}
+            && parts[0].lines[1].text == "Eine Tagestruhe nicht abgeholt" && parts[0].lines[1].side.starts_with("Reset ")
+            && parts[0].lines[2].text == "2 Gratis-Truhen im Shop",
+        "what can be done now");
+  data.chests.waiting = -1;
+  data.free_chests    = 0;
+  parts               = Parts(data, kNow);
+  Check(parts[0].lines[1].text == "Tagestruhen nicht abgeholt"
+            && parts[0].lines[2] == Line{Tone::kTodo, "ENTERPRISE wartet im All", "", false, 3},
+        "chests the game does not count, and an idle ship");
+
+  // What ends soon, the first first; what has longer to go is left out.
+  Data ending{.since = kNow - kHour, .back = kNow, .shield = 25 * 60};
+  ending.buffs  = {{.id = 1, .end = kNow + 40 * 60, .name = "+75 % Abbau"}, {.id = 2, .end = kNow + 41 * 60,
+                                                                            .name = "+75 % Abbau"},
+                   {.id = 3, .end = kNow + 2 * kHour, .name = "+10 % Angriff"}};
+  ending.events = {{"Borg", 4, 59 * 60}, {"Later", 1, kEventSoon + 1}};
+  parts         = Parts(ending, kNow);
+  Check(parts.size() == 1 && parts[0].title == "Läuft bald ab"
+            && parts[0].lines
+                   == std::vector<Line>{{Tone::kSoon, "Friedensschild", "noch 25 Min.", true},
+                                        {Tone::kSoon, "Buff „+75 % Abbau“", "noch 40 Min."},
+                                        {Tone::kSoon, "Event „Borg“, Platz 4", "noch 59 Min."}},
+        "shield, buffs and events that end soon");
+  ending.shield = kShieldSoon + 1;
+  Check(Parts(ending, kNow)[0].lines.size() == 2, "a shield with hours left is no news");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.briefing
+            && effective["ngo"]["briefing"].value<bool>() == true
+            && !Config::Parse(toml::parse("[ngo]\nbriefing = false"), effective, false)->ui.briefing,
+        "it is on by default, recorded under [ngo], and can be switched off");
+}
+
 void FleetBar()
 {
   using namespace fleet_bar;
@@ -908,8 +1430,21 @@ void FleetBar()
   Check(job_notifications::Wanted(jobs, Done::kResearch) && !job_notifications::Wanted(jobs, Done::kBuilding)
             && std::string_view(job_notifications::Title(Done::kBuilding)) == "Bau fertig"
             && std::string_view(job_notifications::Title(Done::kShipBuilt)) == "Schiffsbau fertig"
-            && std::string_view(job_notifications::Body(Done::kResearch)) == "Eine Forschung ist abgeschlossen.",
+            && std::string_view(job_notifications::Body(Done::kResearch)) == "Eine Forschung ist abgeschlossen."
+            && std::string_view(job_notifications::Title(Done::kShipTierUp)) == "Schiffsaufstieg fertig"
+            && std::string_view(job_notifications::Title(Done::kAwayTeam)) == "Außeneinsatz fertig",
         "a finished job's notification has German text");
+  const auto more = Config::Parse(toml::parse("[ngo]\nfleet_notifications = \"ship_tier_up, Away_Team\""), effective,
+                                  false)
+                        ->ui.fleet_notifications;
+  Check(more.ship_tier_up && more.away_team && !more.ship_built && more.Any() && !more.AnyShip()
+            && job_notifications::Wanted(more, Done::kShipTierUp) && job_notifications::Wanted(more, Done::kAwayTeam)
+            && !job_notifications::Wanted(jobs, Done::kShipTierUp) && !job_notifications::Wanted(jobs, Done::kAwayTeam),
+        "tier-ups and away teams are chosen by name, and stay off in a list without them");
+  using std::chrono::seconds;
+  Check(job_notifications::Covered(Done::kAwayTeam, seconds(9)) && !job_notifications::Covered(Done::kAwayTeam, seconds(10))
+            && !job_notifications::Covered(Done::kResearch, seconds(1)),
+        "away teams back together send one notification, other jobs one each");
 }
 
 void ChatHighlight()
@@ -1016,6 +1551,36 @@ void Announcements()
   Check(defaults->ui.announcements && defaults->ui.announcement_max_days == 7, "announcements are on, for 7 days");
   Check(Config::Parse(toml::parse("[ui]\nannouncement_max_days = 0"), effective, false)->ui.announcement_max_days == 7,
         "an invalid number of days keeps the default");
+}
+
+// The view as plain text: a line for each height, its texts from left to right.
+std::string ViewText(const battle_summary::View& view)
+{
+  std::map<float, std::vector<std::pair<float, std::string>>> rows;
+  for (const auto& text : view.texts) {
+    std::string plain;
+    for (const auto& run : text.runs)
+      plain += run.text;
+    rows[text.y].emplace_back(text.right ? text.x + text.width : text.x, plain);
+  }
+  std::string all;
+  for (auto& [y, cells] : rows) {
+    std::sort(cells.begin(), cells.end());
+    for (size_t i = 0; i < cells.size(); ++i)
+      all += (i ? " | " : "") + cells[i].second;
+    all += "\n";
+  }
+  return all;
+}
+
+// The run of the view that shows `text`, or an empty one.
+battle_summary::Run RunOf(const battle_summary::View& view, std::string_view text)
+{
+  for (const auto& shown : view.texts)
+    for (const auto& run : shown.runs)
+      if (run.text == text)
+        return run;
+  return {};
 }
 
 void BattleSummary()
@@ -1185,38 +1750,55 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
   Check(with_miss && with_miss->hits_in == 16 && with_miss->crits_in == 1,
         "a shot without any damage is no hit, also when it is marked critical");
 
-  const auto panel = PanelText(*long_summary);
-  Check(panel.starts_with("<size=130%><b><color=#5EE07A><noparse>SIEG</noparse></color></b></size>\n"),
-        "the panel starts with the result, in green for a win");
-  Check(panel.contains("<color=#8FA3B8>Repariert</color><pos=22%>22 Mrd Hülle")
-            && panel.contains("<noparse>Planetfall Uhura</noparse>")
-            && panel.contains("<pos=50%><noparse>Riesentruhe</noparse><pos=87%><noparse>1</noparse>"),
-        "the panel shows the repair, the bridge and the loot");
-  Check(panel.contains("\n<color=#8FA3B8>Unter Deck</color>") && panel.contains("\n<noparse>B'Elanna Torres</noparse>")
-            && panel.contains("\n<noparse>STP Hugh</noparse>")
-            && panel.ends_with("\n<color=#8FA3B8>Tech</color>\n<noparse>Tan Ru, Quanten-Windschattenantrieb</noparse>")
-            && !panel.contains("<noparse>Planetfall Kirk</noparse>, "),
+  const auto view  = Layout(*long_summary, true);
+  const auto panel = ViewText(view);
+  Check(panel.starts_with("SIEG   PRAEFORTIS gegen Föderations-Polaron-Prototyp-∃ (72)\n"
+                          "Gegner in Runde 3 zerstört · dir blieben 98 % Hülle\n"
+                          "Du nach dem Kampf (von der Hülle zu Beginn) | Gegner nach dem Kampf\n"
+                          "Hülle | 98 % | Hülle | 0 %\n"
+                          "Schild | 99 % | Schild | 99 %\n"
+                          "3 Runden · 10 Treffer raus (10 kritisch) · 16 Treffer rein (1 kritisch) · 22 Mrd repariert "
+                          "· Xerionis ∃, 22.11.2026 17:14\n"),
+        "the panel starts with the result, what decided it, what is left of both sides and the battle in a line");
+  Check(RunOf(view, "SIEG").color == kGreen && RunOf(view, "SIEG").headline && RunOf(view, "SIEG").game
+            && RichText(view.texts.front()).starts_with("<size=130%><b><color=#5EE07A><noparse>SIEG</noparse></color>"
+                                                        "</b></size>   <noparse>PRAEFORTIS</noparse> gegen "),
+        "a win in green, larger; names are not read as tags");
+  Check(panel.contains("\nDeine Brücke | Beute\n"
+                       "Planetfall Kirk | Zerstörungskraft 20.000 | Romulanisches Lob 7⇵ | 308\n"
+                       "   als Captain | Defensiver Fokus | Polaronionen 7⇵ | 154\n"
+                       "Planetfall Scotty | Infusionskondensatorverstärkung 10 % | Riesentruhe | 1\n"
+                       "Planetfall Uhura | Zahlreiche Kondensatoren 1.250\n"),
+        "the bridge with what it did on the left, the loot on the right");
+  Check(panel.ends_with("\nUnter Deck (ausgelöst)\nB'Elanna Torres | Umgehauen · 3×\n"
+                        "Neelix | Leitender Moraloffizier · 3×\nSTP Hugh | Leben zurückerobern 35 % · 2×\n"
+                        "Tech (ausgelöst)\nTan Ru | 2×\nQuanten-Windschattenantrieb | 3×\n"),
         "the officers below deck and the tech that fired, below the bridge");
-  Check(PanelLines(panel) == 22, "the panel's lines: three over the whole width, a gap, then the longer column");
-
   Check(long_summary->dealt.isolytic == 158629469683712 && long_summary->dealt.isolytic_blocked == 155456880246784
             && long_summary->dealt.mitigated == 10548575076352 && long_summary->dealt.polaron == 0
             && long_summary->taken.polaron == 82927923200 && long_summary->taken.mitigated == 6933458304
             && long_summary->taken.apex == 1865388512 && long_summary->taken.isolytic == 0
             && long_summary->dealt.infusion == 3655081263104 && long_summary->taken.infusion == 0,
         "the damage by type, dealt and taken");
-  Check(panel.contains("<pos=50%><color=#8FA3B8>Polaron</color><pos=72%><color=#5EE07A>0</color><pos=87%>"
-                        "<color=#FF6B6B>83 Mrd</color>")
-            && panel.contains("<pos=50%><color=#8FA3B8>Infusion</color><pos=72%><color=#5EE07A>3,7 Bio</color>")
-            && !panel.contains("Krit-Abmilderung"),
-        "the damage table: dealt in green, taken in red, without the types that are 0 both ways");
-  Check(panel.contains("<pos=50%><color=#8FA3B8>Abgewehrt</color><pos=72%><color=#8FA3B8>vom Gegner</color>"
-                       "<pos=87%><color=#8FA3B8>von dir</color>")
-            && panel.contains("<pos=50%><color=#8FA3B8>Standard</color><pos=72%>11 Bio<pos=87%>6,9 Mrd")
-            && panel.contains("<pos=50%><color=#8FA3B8>Apex-Barriere</color><pos=72%>0<pos=87%>1,9 Mrd"),
-        "what the defenses took off, in a block of its own, in plain white");
-  Check(!PanelText(*summary).contains("Repariert"), "no repair line without a repair");
-
+  Check(panel.contains("\nDein Schaden | Schaden vom Gegner\n"
+                       "Art | erzeugt | abgewehrt | kam durch | Art | erzeugt | abgewehrt | kam durch\n"
+                       "Standard | 11 Bio | 100 % | 0 | Standard | 9,7 Mrd | 90 % | 945 Mio\n"
+                       "Isolytisch | 159 Bio | 97 % | 3,2 Bio (Schild) | Polaron | 83 Mrd | 56 % | 36 Mrd (Hülle)\n"
+                       "Infusion | 3,7 Bio | 0 % | 3,7 Bio (Hülle)\n"),
+        "both damage tables: made, blocked and arrived, without the types that did nothing");
+  Check(RunOf(view, "3,2 Bio (Schild)").color == kGreen && RunOf(view, "36 Mrd (Hülle)").color == kRed,
+        "dealt in green, taken in red");
+  const auto& in = long_summary->table_taken;
+  Check(std::abs(in.standard.Through() + in.isolytic.Through() + in.polaron.Through() + in.other.Through()
+                 - long_summary->hull_in - long_summary->shield_in)
+            < 1000,
+        "what arrived by type adds up to the damage taken");
+  Check(view.height <= kPanelHeight && view.width == kViewWidth, "the panel stays below the VS.");
+  Check(!ViewText(Layout(*summary, true)).contains("repariert"), "no repair without a repair");
+  Check(ViewText(Layout(*summary, true)).contains("\n1 Runde · ")
+            && ViewText(Layout(*summary, true)).contains("Rachel Garrett | Glorreiche Zukunft")
+            && ViewText(Layout(*summary, true)).contains("   als Captain | Befehlskette"),
+        "a seat's ability from the fleet section when the log does not have it");
   // A loss: the ship destroyed by its last hit, the shield untouched, and the loot section only a header.
   constexpr std::string_view kLossReport = R"csv(Spielername	Spielerlevel	Ergebnis	Schiffsname	Schiffslevel	Schiffsstärke	Schiff-EP	Offizier Eins	Offizier Zwei	Offizier Drei	Hüllen-TP	Verbleibende Hüllen-TP	Schild-TP	Verbleibende Schild-TP	Standort	Zeitstempel
 Spieler	75	NIEDERLAGE	PRAEFORTIS	35	1042625200128	0	Planetfall Kirk	Planetfall Scotty	Planetfall Uhura	1335244765	0	964361509610	964361509610	Xerionis ∃	22.11.2026 17:54:38
@@ -1258,15 +1840,29 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                "Planetfall Uhura; Unter Deck: B'Elanna Torres, Neelix; Tech: Quanten-Windschattenantrieb; Beute: "
                "keine",
         "the loss's summary line");
-  const auto loss_panel = PanelText(*loss);
-  Check(loss_panel.starts_with("<size=130%><b><color=#FF6B6B>") && loss_panel.contains("<pos=50%><color=#8FA3B8>Beute</color>")
-            && loss_panel.contains("<pos=50%>keine"),
+  const auto loss_view  = Layout(*loss, true);
+  const auto loss_panel = ViewText(loss_view);
+  Check(RunOf(loss_view, "NIEDERLAGE").color == kRed && loss_panel.contains("Deine Brücke | Beute\n")
+            && loss_panel.contains(" | keine\n"),
         "the panel shows a loss in red, without loot");
-  Check(loss->lost == std::vector<std::string>{"PRAEFORTIS"}
-            && loss_panel.contains("<color=#8FA3B8>Verluste</color><pos=22%><color=#FF6B6B><noparse>1 – PRAEFORTIS"
-                                   "</noparse></color>"),
-        "the destroyed own ship is named as lost, in red");
-  Check(summary->lost.empty() && !PanelText(*summary).contains("Verluste"), "no losses line without a loss");
+  Check(loss_panel.contains("\nDein Schiff wurde in Runde 1 zerstört · dem Gegner blieben "), "how it was lost");
+  Check(loss->lost == std::vector<std::string>{"PRAEFORTIS"} && loss_panel.contains(" · Verlust: PRAEFORTIS · "),
+        "the destroyed own ship is named as lost");
+  Check(summary->lost.empty() && !ViewText(Layout(*summary, true)).contains("Verlust"), "no loss named without a loss");
+  // The round limit: the decay destroys the ship. It is no weapon's damage.
+  std::string decayed(kLossReport);
+  decayed += "\n9\t14\tHyperthermischer Zerfall\tGegner\t--\tGegner\tNEIN\tSpieler\tAllianz\tPRAEFORTIS\tNEIN\t100\t0"
+             "\t--\t1335000000\t--\t0\t--\t--\t1335000000";
+  for (int cell = 20; cell <= 32; ++cell)
+    decayed += "\t--";
+  const auto decay = Parse(decayed);
+  Check(decay && decay->table_taken.decays == 1 && decay->table_taken.decay_round == 9
+            && decay->table_taken.decay.hull == 1335000000
+            && decay->table_taken.standard.raw == loss->table_taken.standard.raw,
+        "the decay is told from the hits");
+  Check(ViewText(Layout(*decay, true)).contains("\nRundenlimit: Zerfall in Runde 9 · dem Gegner blieben ")
+            && ViewText(Layout(*decay, true)).contains("Zerfall Runde 9 | 1,3 Mrd | 0 % | 1,3 Mrd (Hülle)"),
+        "the round limit decided the battle");
   Check(DescribeDamage(*loss)
             == "Schaden nach Art, raus / rein: Isolytisch 23 Bio / 0; Infusion 358 Mrd / 0; Polaron 0 / 9,6 Mrd; "
                "Abgemildert 1,5 Bio / 0; "
@@ -1354,12 +1950,13 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                "Schild; Schaden rein 17 Mrd Hülle + 45 Mrd Schild; Armada-Hülle danach 0 %; Beute: Ungewöhnliche "
                "Offene-Armada-Fragmente 1833, Riesentruhe 1",
         "the armada's summary line");
-  const auto armada_panel = PanelText(*armada);
-  Check(armada_panel.starts_with("<size=130%><b><color=#5EE07A><noparse>SIEG</noparse></color></b></size>\n"
-                                 "<noparse>3 Spieler</noparse> gegen <noparse>Ungewöhnliches klingonisches "
-                                 "Garnison</noparse> (<noparse>71</noparse>)"),
-        "the armada's panel: the players together against the armada");
-  Check(armada->lost.empty() && !armada_panel.contains("Verluste"), "an armada without losses");
+  const auto armada_panel = ViewText(Layout(*armada, true));
+  Check(armada_panel.starts_with("SIEG   3 Spieler gegen Ungewöhnliches klingonisches Garnison (71)\n"
+                                 "Armada in Runde 1 zerstört\n"
+                                 "Eure Verluste | Armada nach dem Kampf\n"
+                                 "keine | Hülle | 0 %\nSchild | 98 %\n"),
+        "the armada's panel: the players together against the armada, and what is left of it");
+  Check(armada->lost.empty() && !armada_panel.contains("Verlust:"), "an armada without losses");
 
   // The same armada with one player's ship destroyed, reported twice, and the armada's own end, which is no loss.
   const auto destroyed = [](std::string_view name, std::string_view ship, std::string_view in_armada) {
@@ -1378,15 +1975,12 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
             && lost_armada->hits_out == armada->hits_out && lost_armada->hits_in == armada->hits_in,
         "an armada's lost ships come from the battle log, each once, without the armada's own end");
   Check(Describe(*lost_armada).contains("; Armada-Hülle danach 0 %; Verluste 1 – USS VENGEANCE; Beute:")
-            && PanelText(*lost_armada).contains("<color=#FF6B6B><noparse>1 – USS VENGEANCE</noparse></color>"),
+            && RunOf(Layout(*lost_armada, true), "1 – USS VENGEANCE").color == kRed,
         "the armada's summary names the lost ship");
   Check(Lost({"KOS'KARII", "SNAKEHEAD"}) == "2 – KOS'KARII, SNAKEHEAD", "two lost ships are listed together");
-  Check(armada_panel.contains("<color=#8FA3B8>Armada-Hülle</color><pos=22%>0 % übrig")
-            && armada_panel.contains("<color=#8FA3B8>Armada-Schild</color><pos=22%>98 % übrig")
-            && armada_panel.contains("<pos=87%><color=#8FA3B8>von euch</color>")
-            && armada_panel.contains("<pos=87%><noparse>1.833</noparse>") && !armada_panel.contains("Brücke")
-            && !armada_panel.contains("Hülle danach"),
-        "what is left of the armada in place of the player's hull and bridge");
+  Check(armada_panel.contains("\nEuer Schaden | Schaden vom Gegner\n") && armada_panel.contains(" | 1.833\n")
+            && !armada_panel.contains("Brücke") && !armada_panel.contains("Du nach dem Kampf"),
+        "an armada has no crew to show");
   const auto armada_only = kArmadaReport.substr(0, kArmadaReport.find("\n\n"));
   Check(!Parse(armada_only), "a single row without a battle log is no report");
 }
@@ -1476,6 +2070,8 @@ void NgoSettingsFile()
   Check(NotificationList({.repaired = true, .mining_done = true, .destroyed = true}) == "repair, mining_done, destroyed"
             && NotificationList({.arrived = true, .research = true, .ship_built = true})
                    == "arrived, research, ship_built"
+            && NotificationList({.ship_built = true, .ship_tier_up = true, .away_team = true})
+                   == "ship_built, ship_tier_up, away_team"
             && NotificationList({}).empty(),
         "the notifications in the file's order");
   Check(ReminderText({30, 10}) == "30 und 10 Min vorher" && ReminderText({60, 30, 10}) == "60, 30 und 10 Min vorher"
@@ -3208,6 +3804,1506 @@ void WarBalance()
   Check(state.fights.size() == kMaxFights && state.fights.front().id == 15, "the oldest fights go past the limit");
 }
 
+// The summary's layout for what the exported reports above do not have.
+void BattleSummaryLayout()
+{
+  using namespace battle_summary;
+  Check(AbilityText({"A", "Leben", "0,35", 7}) == "Leben 35 % · 7×"
+            && AbilityText({"A", "Kraft", "50000", 1}) == "Kraft 50.000"
+            && AbilityText({"A", "Chance", "8", 1}) == "Chance" && AbilityText({"A", "", "0,85", 1}) == "1×"
+            && AbilityText({"A", "Mal", "1,125", 1}) == "Mal 112,5 %" && AbilityText({"A", "Mal", "", 2}) == "Mal · 2×",
+        "an ability with its value, when that is clear, and how often it fired");
+  Check(PercentLeft(5566, 100000) == "5,6 %" && PercentLeft(999, 10000) == "10 %" && PercentLeft(9996, 10000) == "99 %"
+            && PercentLeft(1, 1e9) == "unter 0,1 %" && PercentLeft(0, 5) == "0 %" && PercentLeft(5, 100) == "5 %",
+        "percent with a decimal only below 10");
+
+  // One hit at a time: polaron past the shield, infusion on top, the barrier shared, and a type not known yet.
+  DamageTable hit;
+  detail::AddHit(hit, 20, 0, 0, 0, 0, 0, 0, 100, 80, 0);
+  Check(hit.polaron.raw == 100 && hit.polaron.hull == 20 && hit.other.raw == 0, "polaron");
+  hit = {};
+  detail::AddHit(hit, 50, 10, 90, 90, 500, 490, 0, 0, 0, 50);
+  Check(hit.infusion.hull == 50 && hit.isolytic.shield == 10 && hit.isolytic.hull == 0 && hit.standard.Through() == 0,
+        "infusion into the hull, the rest into the shield");
+  hit = {};
+  detail::AddHit(hit, 25, 25, 100, 50, 100, 50, 50, 0, 0, 0);
+  Check(hit.standard.Through() == 25 && hit.isolytic.Through() == 25 && hit.standard.hull == 12.5,
+        "the barrier takes the same share of both");
+  hit = {};
+  detail::AddHit(hit, 100, 0, 40, 0, 0, 0, 0, 0, 0, 0);
+  Check(hit.standard.hull == 40 && hit.other.raw == 60 && hit.other.hull == 60,
+        "damage of a type the mod does not know");
+
+  Summary battle;
+  battle.sides                   = {Side{.name = "A", .result = "NIEDERLAGE", .ship = "S", .hull = 100},
+                                    Side{.name = "B", .level = "75", .ship = "T", .hull = 1000, .hull_left = 56}};
+  battle.rounds                  = 9;
+  battle.table_taken.decays      = 1;
+  battle.table_taken.decay_round = 9;
+  battle.hull_out                = 875;
+  battle.time                    = "22.12.2026 07:43:42";
+  battle.table_dealt.infusion    = {875, 875, 0};
+  auto shown                     = ViewText(Layout(battle, true));
+  Check(shown.contains("Rundenlimit: Zerfall in Runde 9 · dem Gegner blieben 5,6 % Hülle, es fehlten 6,4 % Schaden\n")
+            && shown.contains("Brennen u. a. | 69 | 0 % | 69 (Hülle)\n") && shown.contains(" · 22.12.2026 07:43\n"),
+        "the damage missing at the round limit, and what the hull lost beyond the hits");
+  battle.hull_out           = 200;
+  battle.sides[1].hull_left = 750;
+  Check(ViewText(Layout(battle, true)).contains("dem Gegner blieben 75 % Hülle, nötig wäre das 4,8-Fache an Schaden\n"),
+        "far too little damage as a multiple");
+
+  // Many officers and much loot: two officers in a row, and loot cut short on the panel only.
+  for (int i = 1; i <= 7; ++i) {
+    battle.below_deck.push_back("Offizier " + std::to_string(i));
+    battle.fired.push_back({battle.below_deck.back(), "Fähigkeit", "1", i});
+  }
+  for (int i = 1; i <= 40; ++i)
+    battle.rewards.emplace_back("Beute " + std::to_string(i), "1000");
+  // Folded up: the battle itself, without the crew, the tech and the loot, in the panel and the image alike.
+  for (const bool on_panel : {true, false}) {
+    auto whole        = battle;
+    whole.bridge      = {{"Kapitän", "Kraft", "Fokus"}};
+    whole.below_deck  = {"Bergmann"};
+    whole.tech        = {"Leitung"};
+    whole.rewards     = {{"Metall", "5"}};
+    const auto all    = Layout(whole, on_panel);
+    const auto folded = Layout(whole, on_panel, false);
+    for (const auto* text :
+         {"Deine Brücke", "Kapitän", "Unter Deck", "Bergmann", "Tech (", "Leitung", "Beute", "Metall"})
+      Check(ViewText(all).contains(text) && !ViewText(folded).contains(text), text);
+    Check(folded.height < all.height && ViewText(folded).contains("Schaden vom Gegner"), "the battle itself stays");
+    for (const auto& text : folded.texts)
+      Check(text.y + text.height <= folded.height - 48, "room for the buttons or the footer");
+  }
+
+  const auto panel = Layout(battle, true);
+  shown            = ViewText(panel);
+  Check(shown.contains("\nOffizier 1 1× | Offizier 2 2×") && shown.contains("\nOffizier 7 7×")
+            && shown.contains(" weitere\n") && !shown.contains("Beute 40") && panel.height <= kPanelHeight,
+        "the panel stays below its height");
+  const auto image = Layout(battle, false);
+  Check(ViewText(image).contains("Beute 40 | 1.000\n") && !ViewText(image).contains("weitere")
+            && image.height > panel.height,
+        "the image has all of the loot");
+  for (const auto& view : {panel, image})
+    for (const auto& text : view.texts)
+      Check(text.x >= 0 && text.x + text.width <= view.width && text.y + text.height <= view.height,
+            "every text is on the panel");
+}
+
+// The report's time in the computer's time zone, whichever that is.
+void BattleSummaryTime()
+{
+  using battle_summary::LocalTime;
+  constexpr std::time_t kTime = 1798027202; // 23.12.2026 12:00:02 UTC
+  std::tm               local{};
+#if _WIN32
+  localtime_s(&local, &kTime);
+#else
+  localtime_r(&kTime, &local);
+#endif
+  char expected[32];
+  std::strftime(expected, sizeof expected, "%d.%m.%Y %H:%M:%S", &local);
+  Check(LocalTime("23.12.2026 12:00:02") == expected, "the report's time in the own time zone");
+  for (const char* other : {"", "12/23/2026 12:00 PM", "31.02.2026 12:00:02", "23.12.2026 12:00:02 UTC"})
+    Check(LocalTime(other) == other, "a time in another format stays");
+}
+
+// The battle advisor's diagnosis and its window.
+void BattleAdvisor()
+{
+  using namespace battle_advisor;
+  using battle_summary::Side;
+  const auto battle = [](double mine, double theirs, int32_t rounds) {
+    Summary summary;
+    summary.sides  = {Side{.name = "A", .result = theirs > 0 ? "NIEDERLAGE" : "SIEG", .ship = "S", .shield = 100,
+                           .shield_left = 50, .hull = 1000, .hull_left = mine},
+                      Side{.name = "B", .level = "75", .ship = "T", .hull = 1000, .hull_left = theirs}};
+    summary.rounds = rounds;
+    summary.time   = "22.12.2026 08:43:42";
+    return summary;
+  };
+  const auto inside = [](const Summary& summary) {
+    const auto view = Window(summary, Diagnose(summary));
+    for (const auto& text : view.texts)
+      Check(text.y + text.height <= view.height && (text.after >= 0 || text.x + text.width <= view.width),
+            "every text is in the window");
+    for (const auto& box : view.boxes)
+      Check(box.y >= 0 && box.y + box.height <= view.height && box.x + box.width <= view.width
+                && box.behind < static_cast<int32_t>(view.texts.size()),
+            "every box is in the window");
+    return ViewText(view);
+  };
+
+  // The round limit: infusion alone reaches the hull, 55 % of the standard damage, and 6.4 % of the hits are missing.
+  auto limit                      = battle(0, 56, 9);
+  limit.hull_out                  = 875;
+  limit.hull_by_round             = {109, 109, 109, 109, 109, 110, 110, 110};
+  limit.table_dealt.standard      = {1591, 0, 0};
+  limit.table_dealt.isolytic      = {1000, 0, 20};
+  limit.table_dealt.infusion      = {875, 875, 0};
+  limit.table_taken.polaron       = {100, 29, 0};
+  limit.table_taken.decays        = 1;
+  limit.table_taken.decay_round   = 9;
+  auto found                      = Diagnose(limit);
+  Check(!found.won && found.headline == "Es fehlten 6,4 % Schaden." && found.findings.size() == 3,
+        "the damage missing at the round limit");
+  Check(found.findings[0].detail
+            == "Zerfall in Runde 9. Nur 8 Runden zählen, bis dahin hattest du erst 2,9 % Hüllenschaden.",
+        "the round limit, not the enemy, destroyed the ship");
+  Check(found.findings[1].title == "Nur Infusion trifft hier die Hülle."
+            && found.findings[1].detail
+                   == "Standardschaden wird zu 100 % abgewehrt, isolytischer Schaden wird zu 98 % abgewehrt und "
+                      "trifft nur den Schild. Brennen u. a. nahm ihm weitere 6,9 % der Hülle.",
+        "what happens to each damage type");
+  Check(found.findings[2].certainty == Certainty::kCalculated
+            && found.findings[2].detail
+                   == "Deine Infusion beträgt 55 % deines Standardschadens, nötig sind 58,6 %. Mehr Schutz oder "
+                      "Reparatur hilft hier nicht.",
+        "the infusion needed");
+  Check(found.hull_after.size() == 8 && std::abs(found.hull_after.back() - 5.6) < 0.01 && found.decay_round == 9,
+        "the enemy's hull ends at what the report says");
+  const auto window = inside(limit);
+  Check(window.contains("Zerfall") && window.contains("berechnet") && window.contains("geschätzt"),
+        "the window marks how sure each statement is");
+
+  // Without infusion the lever is estimated: how much of another type gets through may change with it.
+  limit.table_dealt.standard = {2000, 875, 0};
+  limit.table_dealt.infusion = {};
+  found                      = Diagnose(limit);
+  Check(found.findings[2].certainty == Certainty::kEstimated
+            && found.findings[2].detail.starts_with("Nötig wäre in denselben Runden etwa das 1,1-Fache."),
+        "more damage of other types is estimated");
+
+  // Destroyed before the round limit.
+  auto lost                 = battle(0, 400, 3);
+  lost.hull_out             = 600;
+  lost.hull_by_round        = {200, 200, 200};
+  lost.table_dealt.standard = {900, 600, 0};
+  lost.table_taken.polaron  = {5000, 1000, 0};
+  found                     = Diagnose(lost);
+  Check(found.headline == "Dein Schiff hielt nicht lange genug durch." && found.findings.size() == 4
+            && found.findings[1].title == "Am meisten schadet dir Polaronschaden (100 %)."
+            && found.findings[1].detail == "Davon wehrst du 80 % ab."
+            && found.findings[3].title == "Zum Sieg fehlten etwa 2 Runden."
+            && found.findings[3].certainty == Certainty::kEstimated,
+        "destroyed by the enemy");
+  inside(lost);
+
+  // Won, and a type the mod does not know.
+  auto won              = battle(990, 0, 40);
+  won.hull_out          = 1100;
+  won.table_dealt.other = {1100, 1100, 0};
+  won.hull_by_round.assign(40, 27.5);
+  found                 = Diagnose(won);
+  Check(found.won && found.headline == "Gewonnen in Runde 40." && found.hull_after.back() == 0
+            && found.findings[0].title == "Nur unbekannter Schaden trifft hier die Hülle."
+            && found.findings[1].title == "Dein Schiff war nicht in Gefahr."
+            && found.findings.back().certainty == Certainty::kUnknown,
+        "a win, with a damage type not known yet");
+  inside(won);
+
+  // Nobody destroyed and an empty report: no cause is made up.
+  found = Diagnose(battle(500, 500, 2));
+  Check(found.headline == "Kein Schiff wurde zerstört." && found.findings.back().certainty == Certainty::kUnknown
+            && found.hull_after.empty(),
+        "an end the report does not explain");
+  inside(battle(500, 500, 2));
+  Summary empty;
+  empty.sides = {Side{}, Side{}};
+  inside(empty);
+}
+
+// What the crew did in a battle the round limit ended, and which ranks would have won it. The officers are made up;
+// their numbers are of the kind the game has.
+void BattleCrew()
+{
+  using namespace battle_crew;
+  using battle_summary::Side;
+  const auto ranks = [] {
+    return std::vector<Rank>{{100, 5, {}},
+                             {200, 10, {{"Lorbeeren", 1000, 450}, {"EP", 10, 5000}}},
+                             {400, 15, {{"Lorbeeren", 2000, 450}}},
+                             {700, 20, {{"Lorbeeren", 6000, 450}}},
+                             {1500, 30, {{"Lorbeeren", 16000, 450}}}};
+  };
+  const std::vector<double> sure(5, 1.0);
+  Roster                    roster{
+      {.name = "Kapi\xC2\xADtän", .rank = 2, .level = 15, .shards = 572,
+                          .maneuver = {.name = "Fokus", .text = "+{0:#,# %} Schutz.", .modifier = 94006, .operation = 3,
+                                       .target = 1, .conditions = {17, 97008}, .values = {0.2}, .chances = sure},
+                          .bridge = {.name = "Kraft", .text = "<color=#fff>+{0:#}</color> Kondensatoren gegen Feinde.",
+                                     .modifier = 94005, .operation = 1, .target = 1, .conditions = {17, 97008},
+                                     .values = {2000, 20000, 50000, 90000, 150000}, .chances = sure},
+                          .ranks = ranks()},
+      {.name = "Ingenieur", .rank = 0, .level = 5, .shards = 496,
+                          .bridge = {.name = "Impuls", .text = "+{0:#,# %} Impuls gegen Feinde.", .modifier = 94005,
+                                     .operation = 3, .target = 1, .conditions = {17, 97008},
+                                     .values = {0.1, 0.15, 0.3, 0.5, 1}, .chances = sure},
+                          .ranks = ranks()},
+      {.name = "Pilotin", .rank = 2, .level = 15, .shards = 500,
+                          .bridge = {.name = "Ziel", .text = "+{0:#} Schutz.", .modifier = 94006, .operation = 1,
+                                     .target = 1, .conditions = {17, 97008},
+                                     .values = {5000, 15000, 100000}, .chances = sure},
+                          .ranks = ranks()},
+      {.name = "Funkerin", .rank = 2,
+                          .bridge = {.name = "Zellen", .text = "+{0:#} Kondensatoren.", .modifier = 94005,
+                                     .operation = 1, .target = 1, .conditions = {17, 97008},
+                                     .values = {750, 1000, 1250}, .chances = sure},
+                          .ranks = ranks()},
+      {.name = "Staffelführer", .rank = 0,
+                          .bridge = {.name = "Wild", .text = "+{0:#} Kondensatoren gegen Geschwader.",
+                                     .modifier = 94005, .operation = 1, .target = 1, .conditions = {17, 97005},
+                                     .values = {35000},
+                                     .chances = sure},
+                          .ranks = ranks()},
+      {.name = "Bergmann", .rank = 0,
+                          .bridge = {.name = "Abbau", .text = "+{0:#,# %} Abbau.", .modifier = 105, .operation = 3,
+                                     .target = 1, .values = {0.5}, .chances = sure},
+                          .below = {.name = "Glut", .text = "{1:#,# %}-Chance auf Brennen.", .modifier = 18,
+                                    .operation = 3, .target = 6, .conditions = {27}, .values = {1}, .chances = {0.3}},
+                          .ranks = ranks()},
+  };
+  battle_summary::Summary battle;
+  battle.sides  = {Side{.name = "A", .result = "NIEDERLAGE", .ship = "S", .hull = 1000},
+                   Side{.name = "B", .level = "75", .ship = "T", .hull = 1000, .hull_left = 56}};
+  battle.rounds = 9;
+  battle.time   = "22.12.2026 08:43:42";
+  battle.hull_out                = 880;
+  battle.hull_by_round           = {110, 110, 110, 110, 110, 110, 110, 110};
+  battle.table_dealt.standard    = {1600, 0, 0};
+  battle.table_dealt.infusion    = {880, 880, 0};
+  battle.table_taken.polaron     = {100, 29, 0};
+  battle.table_taken.decays      = 1;
+  battle.table_taken.decay_round = 9;
+  battle.bridge                  = {{"Kapitän", "Kraft", "Fokus"}, {"Ingenieur", "Impuls", ""},
+                                    {"Pilotin", "Ziel", ""}};
+  battle.below_deck              = {"Bergmann"};
+  battle.fired                   = {{"Kapitän", "Kraft", "50000", 1}, {"Ingenieur", "Impuls", "0,1", 1},
+                                    {"Kapitän", "Fokus", "1", 1}, {"Pilotin", "Ziel", "100000", 1},
+                                    {"Bergmann", "Glut", "1", 8}};
+
+  const auto crew = Assess(battle, roster);
+  Check(crew.members.size() == 4 && crew.members[0].name == "Kapitän"
+            && crew.members[0].effect == "+50.000 Kondensatoren"
+            && crew.members[0].verdict == "entscheidend, Rang 3 von 5"
+            && crew.members[1].verdict == "verstärkt die Infusion, Rang 1 von 5"
+            && crew.members[2].verdict == "Schutz war nicht knapp: 2,9 % Hüllenschaden"
+            && crew.members[3].name == "Bergmann (unter Deck)" && crew.members[3].effect == "30 %-Chance auf Brennen"
+            && crew.members[3].verdict == "hilft: rund 6,4 % der Gegnerhülle"
+            && crew.members[3].certainty == Certainty::kEstimated,
+        "what each officer did");
+  const auto plan = [&](const Crew& of, std::string_view change) {
+    const auto found = std::ranges::find(of.plans, change, &Plan::change);
+    return found != of.plans.end() ? *found : Plan{};
+  };
+  Check(std::abs(crew.infusion - 55) < 0.01 && std::abs(crew.needed - 58.5) < 0.01, "the infusion now and needed");
+  const auto third = plan(crew, "Ingenieur auf Rang 3");
+  Check(&crew.plans.front() == Best(crew) && crew.plans.front().change == third.change
+            && std::abs(third.infusion - 65) < 0.01 && third.outcome == Outcome::kMostly
+            && third.certainty == Certainty::kCalculated && third.verdict == "reicht meist, Sieg etwa in Runde 8"
+            && third.cost == "Splitter vorhanden · 3.000 Lorbeeren, es fehlen\xC2\xA0" "2.550",
+        "the cheapest rank that wins comes first, with the costs of both ranks");
+  const auto fourth = plan(crew, "Kapitän auf Rang 4");
+  Check(std::abs(fourth.infusion - 99) < 0.01 && fourth.outcome == Outcome::kEnough && fourth.shards == 128
+            && fourth.cost.starts_with("128 Splitter fehlen · "),
+        "another officer's rank with the shards missing");
+  Check(plan(crew, "Ingenieur auf Rang 2").outcome == Outcome::kNotEnough
+            && plan(crew, "Ingenieur auf Rang 2").verdict == "reicht nicht",
+        "a rank that does not win says so");
+  const auto swap = plan(crew, "Funkerin statt Pilotin");
+  Check(std::abs(swap.infusion - 56.375) < 0.01 && swap.cost == "sofort möglich, Polaron-Schutz entfällt",
+        "an own officer who works on this enemy");
+  Check(crew.notes.size() == 1 && crew.notes[0].starts_with("Nicht einwechseln: Staffelführer."),
+        "an officer whose infusion does not work on this enemy");
+
+  // A far stronger enemy takes both.
+  auto strong               = battle;
+  strong.hull_out           = 200;
+  strong.sides[1].hull_left = 750;
+  for (auto& hull : strong.hull_by_round)
+    hull = 25;
+  const auto both = Assess(strong, roster);
+  Check(both.plans.front().change == "Kapitän auf Rang 5 + Ingenieur auf Rang 5"
+            && std::abs(both.plans.front().infusion - 300) < 0.01 && both.plans.front().shards == 928 + 1004,
+        "two officers' ranks together");
+
+  // Something else adds to the infusion: the plans go by the share measured and are estimated.
+  auto more                      = battle;
+  more.table_dealt.infusion.raw  = 960;
+  const auto estimated           = Assess(more, roster);
+  Check(estimated.plans.front().certainty == Certainty::kEstimated
+            && std::abs(plan(estimated, "Ingenieur auf Rang 3").infusion - 60.0 * 65 / 55) < 0.01,
+        "infusion the crew does not explain");
+
+  // Promoted since the battle, nothing known of the crew, and won.
+  auto promoted    = roster;
+  promoted[1].rank = 2;
+  const auto now   = Assess(battle, promoted);
+  Check(std::abs(now.infusion - 65) < 0.01 && now.notes[0].starts_with("Seit diesem Kampf hast du befördert"),
+        "ranks gained since the battle");
+  const auto unknown = Assess(battle, {});
+  Check(!unknown.known && unknown.plans.empty() && !Best(unknown)
+            && unknown.members[0].verdict == "nicht in deinen Offiziersdaten gefunden",
+        "officers not among the player's");
+  auto won               = battle;
+  won.sides[0].hull_left = 900;
+  won.sides[1].hull_left = 0;
+  Check(Assess(won, roster).plans.empty() && Assess(won, roster).notes.empty(), "a win needs no change");
+
+  // Destroyed by polaron damage without infusion: protection against that damage, never armor.
+  auto lost                        = battle;
+  lost.table_taken.decays          = 0;
+  lost.table_dealt                 = {};
+  lost.table_dealt.standard        = {1600, 880, 0};
+  lost.table_taken.polaron         = {5000, 1000, 0};
+  auto helpers                     = roster;
+  helpers.push_back({.name = "Panzer", .rank = 0, .bridge = {.name = "P", .text = "P", .modifier = 12, .target = 1,
+                                                              .values = {5}, .chances = sure}});
+  helpers.push_back({.name = "Arzt", .rank = 0, .below = {.name = "H", .text = "+{0:#,# %} Hülle.", .modifier = 61,
+                                                          .operation = 3, .target = 1, .values = {0.5}, .chances = sure}});
+  helpers.push_back({.name = "Fremde", .rank = 0, .bridge = {.name = "F", .text = "F", .modifier = 10, .target = 1,
+                                                              .conditions = {28}, .values = {9}, .chances = sure}});
+  helpers.push_back({.name = "Kanonier", .rank = 0, .bridge = {.name = "K", .text = "+{0:#,# %} Krit.", .modifier = 10,
+                                                                .target = 1, .conditions = {27}, .values = {0.2},
+                                                                .chances = sure}});
+  auto help = Assess(lost, helpers);
+  battle_holodeck::Help(lost, {.officers = helpers}, help);
+  Check(help.needed == 0 && help.candidates.size() == 1 && help.candidates[0].name == "Arzt (unter Deck)"
+            && help.candidates[0].effect == "+50 % Hülle" && help.candidates[0].verdict == "bis zu +50 % Schutz"
+            && help.candidates[0].certainty == Certainty::kEstimated,
+        "own officers against what hurt: no infusion where none arrived, no critical hits, no armor");
+
+  // The window: the tabs come first among its boxes, and everything has room.
+  for (const auto& [summary, of] : {std::pair(battle, crew), std::pair(strong, both), std::pair(lost, help)})
+    for (const auto tab : {battle_advisor::Tab::kDiagnosis, battle_advisor::Tab::kCrew}) {
+      const auto view = battle_advisor::Window(summary, battle_advisor::Diagnose(summary, &of), &of, tab, nullptr, true);
+      Check(view.boxes.size() > 2 && view.boxes[0].width == 200 && view.boxes[1].width == 200
+                && view.boxes[static_cast<size_t>(tab)].color == "#21457A",
+            "the tabs");
+      for (const auto& text : view.texts)
+        Check(text.y + text.height <= view.height && (text.after >= 0 || text.x + text.width <= view.width + 0.01f),
+              "every text is in the window");
+    }
+  // The holodeck: the same battle with another crew, other ranks or a better ship.
+  namespace holodeck = battle_holodeck;
+  battle.sides[0].ship       = "S";
+  battle.sides[0].ship_level = 25;
+  Player owner{roster, {{.name = "S", .level = 25, .tier = 5,
+                         .weapons = {{.warm_up = 1, .cool_down = 1, .steps = {{5, 100}, {6, 110}, {7, 120}}}}}}};
+  owner.officers.push_back({.name = "Schütze", .rank = 1,
+                            .bridge = {.name = "Feuer", .text = "+{0:#,# %} Waffenschaden.", .modifier = 2,
+                                       .operation = 3, .target = 1, .values = {0.1, 0.2}, .chances = sure},
+                            .ranks = ranks()});
+  owner.officers.push_back({.name = "Fähnrich", .shards = 40,
+                            .bridge = {.name = "Laser", .text = "+{0:#,# %} Waffenschaden.", .modifier = 2,
+                                       .operation = 3, .target = 1, .values = {0.1}, .chances = sure},
+                            .ranks = ranks()});
+  const auto begun = holodeck::Begin(battle, owner);
+  const auto start = holodeck::Prepare(battle, owner, begun);
+  Check(start.closed.empty() && start.seats[0].name == "Kapitän" && start.seats[1].step == "Rang 1"
+            && !start.seats[1].lower && start.seats[1].higher && start.ship.step == "Stufe 5" && !start.ship.lower
+            && std::abs(start.result.damage - 1) < 1e-9 && start.result.outcome == Outcome::kNotEnough
+            && start.result.price.empty() && start.result.given_up.empty()
+            && start.result.certainty == Certainty::kCalculated,
+        "the holodeck begins with the battle's crew");
+  Check(start.offers.officers.size() == 3 && start.offers.officers[0].name == "Funkerin"
+            && start.offers.officers[0].damage == "102,5 %" && start.offers.officers[1].name == "Pilotin"
+            && start.offers.officers[1].aboard && start.offers.officers[2].name == "Schütze"
+            && start.offers.officers[2].damage == "höchstens +20 %"
+            && start.offers.officers[2].outcome == Outcome::kClose,
+        "without a search, those who help: the sure ones first");
+  const auto press = [&](holodeck::Program& program, int32_t action) {
+    holodeck::Click(battle, owner, holodeck::Suggest(battle, owner, program), action, program);
+    return holodeck::Simulate(battle, owner, program);
+  };
+  auto tried = begun;
+  press(tried, holodeck::kRankUp + 1);
+  auto result = press(tried, holodeck::kRankUp + 1);
+  Check(tried.seats[1].rank == 2 && std::abs(result.damage - 65.0 / 55) < 1e-9 && result.outcome == Outcome::kMostly
+            && result.certainty == Certainty::kCalculated
+            && result.price == "Ingenieur auf Rang 3: Splitter vorhanden · 3.000 Lorbeeren, es fehlen\xC2\xA0" "2.550",
+        "higher ranks, the same as the plan's");
+  result = press(tried, holodeck::kTake);
+  Check(tried.seats[2].officer == "Funkerin" && std::abs(result.damage - 51.25 * 1.3 / 55) < 1e-9
+            && result.certainty == Certainty::kEstimated && result.given_up == "+100.000 Schutz (Pilotin)"
+            && result.verdict.starts_with("reicht meist"),
+        "another officer is an estimate, and names what goes");
+  result = press(tried, holodeck::kTierUp);
+  Check(tried.tier == 6 && std::abs(result.damage - 51.25 * 1.3 / 55 * 1.1) < 1e-9
+            && result.price.starts_with("alle Teile auf Stufe 6 · "),
+        "a further upgraded ship");
+  press(tried, holodeck::kTierUp);
+  press(tried, holodeck::kTierUp);
+  Check(tried.tier == 7, "no tier above the last");
+  press(tried, holodeck::kTierDown);
+  press(tried, holodeck::kTierDown);
+  Check(tried.tier == 0 && (press(tried, holodeck::kTierDown), tried.tier == 0), "back to the ship as it is");
+  press(tried, holodeck::kReset);
+  Check(tried == begun, "the program ends");
+  press(tried, holodeck::kRankDown + 1);
+  Check(tried == begun, "no rank below the player's");
+
+  // The search, and officers it cannot calculate or who are elsewhere.
+  tried.search      = "schütze";
+  auto found        = holodeck::Suggest(battle, owner, tried);
+  Check(found.officers.size() == 1 && found.officers[0].damage == "höchstens +20 %", "an officer by name");
+  result = press(tried, holodeck::kTake);
+  Check(result.outcome == Outcome::kClose && result.verdict == "könnte reichen" && result.damage_at_most
+            && std::abs(result.damage - 1.2) < 1e-9 && result.certainty == Certainty::kEstimated
+            && result.counted.starts_with("+20 % Waffenschaden (Schütze): höchstens +20 %") && !result.note.empty(),
+        "what is only possible is never enough, and says so while the bonuses are not there");
+  tried.search = "ing";
+  found        = holodeck::Suggest(battle, owner, tried);
+  Check(found.officers.size() == 1 && found.officers[0].dim && found.officers[0].damage == "auf Platz 2",
+        "an officer on the bridge already");
+  Check((press(tried, holodeck::kTake), tried.seats[2].officer == "Schütze"), "nobody sits on two seats");
+  tried.search = "staffel";
+  Check(holodeck::Suggest(battle, owner, tried).officers[0].damage == "nur gegen Geschwader", "useless here");
+  tried.search = "bergmann";
+  Check(holodeck::Suggest(battle, owner, tried).officers[0].damage == "wirkt nicht im Kampf", "no use in battle");
+  tried.search = "nrich";
+  Check(holodeck::Suggest(battle, owner, tried).officers[0].locked, "an officer the player does not have");
+  result = press(tried, holodeck::kTake);
+  Check(result.price == "Fähnrich auf Rang 1: 60 Splitter fehlen · Material vorhanden", "and what they cost");
+  press(tried, holodeck::kClear);
+  Check(tried.search.empty(), "the search is cleared");
+
+  // The player's own bonuses make an officer's share smaller; only those that surely worked count.
+  auto strong_owner          = owner;
+  strong_owner.bonuses_known = true;
+  strong_owner.bonuses       = {{.modifier = 2, .operation = 3, .target = 1, .trigger = 24, .value = 7},
+                                {.modifier = 2, .operation = 3, .target = 1, .trigger = 25, .conditions = {27},
+                                 .value = 2},
+                                {.modifier = 2, .operation = 3, .target = 1, .trigger = 25, .conditions = {28},
+                                 .value = 90},
+                                {.modifier = 2, .operation = 3, .target = 1, .trigger = 25, .battle_types = {0, 4},
+                                 .value = 90}};
+  auto shooter               = begun;
+  shooter.seats[2]           = {"Schütze", 1};
+  result                     = holodeck::Simulate(battle, strong_owner, shooter);
+  Check(std::abs(result.damage - 1.02) < 1e-9 && result.verdict == "reicht nicht" && result.note.empty()
+            && result.counted.ends_with("du hast schon mindestens +900 % Waffenschaden"),
+        "weapon damage adds to the bonuses there are");
+  auto reported                       = battle;
+  reported.sides[0].stats.damage      = 100 * 20 * (1 + 0.5 * 2);
+  reported.sides[0].stats.crit_chance = 0.5;
+  reported.sides[0].stats.crit_damage = 2;
+  result                              = holodeck::Simulate(reported, strong_owner, shooter);
+  Check(std::abs(result.damage - (1 + 0.2 / 22)) < 1e-9, "the report's damage tells the bonuses at the launch");
+
+  // Protection that was tight: what is lost of it in numbers, and no promise without it otherwise. Won battles have
+  // nothing to try.
+  auto tight                = battle;
+  tight.table_taken.decays  = 0;
+  tight.table_taken.polaron = {5000, 900, 0};
+  auto risky                = begun;
+  risky.seats[1].rank       = 4;
+  risky.seats[2]            = {"Funkerin", 2};
+  result                    = holodeck::Simulate(tight, owner, risky);
+  // 0.18 of the damage got through: 227,778 of mitigation, of which the officer's 100,000 raised by 20 % go.
+  Check(std::abs(result.protection - 0.18 * (1 + (227777.78 - 120000) / 50000)) < 1e-4
+            && std::abs(result.protection_needed - result.needed / result.damage) < 1e-9
+            && result.outcome == Outcome::kNotEnough
+            && result.verdict == "reicht nicht, weil dein Schutz zu stark sinkt",
+        "giving up protection that was needed");
+  auto shy                 = owner;
+  shy.officers[2].bridge.modifier  = 2;
+  shy.officers[2].bridge.operation = 4;
+  shy.officers[2].bridge.target    = 6;
+  result                   = holodeck::Simulate(tight, shy, risky);
+  Check(result.outcome == Outcome::kClose && result.verdict.ends_with(", wenn dein Schutz hält"),
+        "giving up protection without a number");
+  auto plain_hits           = battle;
+  plain_hits.table_dealt    = {};
+  plain_hits.table_dealt.standard = {1600, 880, 0};
+  auto other                = begun;
+  other.tier                = 7;
+  Check(std::abs(holodeck::Simulate(plain_hits, owner, other).damage - 1.2) < 1e-9, "the ship counts in every battle");
+  other.seats[2] = {"Schütze", 1};
+  Check(std::abs(holodeck::Simulate(plain_hits, owner, other).damage - 1.44) < 1e-9, "and so does the crew");
+
+  // A battle that was won: ten rounds of the same damage, in which every round repaired most of the round before.
+  auto victory                    = plain_hits;
+  victory.rounds                  = 10;
+  victory.hull_by_round           = std::vector<double>(10, 100);
+  victory.hull_out                = 1000;
+  victory.hull_in                 = 500;
+  victory.table_taken             = {};
+  victory.table_taken.standard    = {1000, 500, 0};
+  victory.sides[0].hull           = 1000;
+  victory.sides[0].hull_left      = 900;
+  victory.sides[1].hull           = 1000;
+  victory.sides[1].hull_left      = 0;
+  auto winner                     = owner;
+  winner.ships[0].full_hull       = 2000;
+  winner.officers.push_back({.name = "Mechaniker", .rank = 0,
+                             .bridge = {.name = "Flicken", .text = "Repariert {0:#,# %}.", .modifier = 225,
+                                        .operation = 3, .target = 1, .values = {0.1}, .chances = sure},
+                             .ranks = ranks()});
+  const auto as_won = holodeck::Simulate(victory, winner, begun);
+  Check(holodeck::Prepare(victory, winner, begun).closed.empty() && as_won.won && as_won.loss == 100
+            && as_won.rounds == 10 && as_won.outcome == Outcome::kClose
+            && as_won.verdict == "Gleich gut: 20 Kämpfe je Hülle in 10 Runden",
+        "a won battle as it was: how often a full hull lasts");
+  auto cheaper     = begun;
+  cheaper.seats[2] = {"Mechaniker", 0};
+  result           = holodeck::Simulate(victory, winner, cheaper);
+  // Of 50 a round 8/9 were repaired, then 0.1 more: 50 * (10 - 9 * 0.98889) is lost.
+  Check(std::abs(result.loss - 55) < 1e-6 && result.rounds == 10 && result.outcome == Outcome::kEnough
+            && result.verdict == "Besser: bis zu 36 statt 20 Kämpfe je Hülle"
+            && result.certainty == Certainty::kEstimated,
+        "more repairs make it cheaper");
+  cheaper.seats[2] = {"Schütze", 1};
+  result           = holodeck::Simulate(victory, winner, cheaper);
+  Check(result.rounds == 9 && std::abs(result.loss - 850.0 / 9) < 1e-6
+            && result.verdict == "Besser: bis zu 21 statt 20 Kämpfe je Hülle, in 9 statt 10 Runden",
+        "a shorter battle costs less");
+  // The next tier: the same ten rounds for 1.05 times the damage, on a hull a quarter larger.
+  auto dockyard              = winner;
+  dockyard.ships[0].weapons[0].steps[1].damage = 105;
+  dockyard.ships[0].parts    = {{.steps = {{.tier = 5, .hull = 400}, {.tier = 6, .hull = 500}}}};
+  auto larger                = begun;
+  larger.tier                = 6;
+  result                     = holodeck::Simulate(victory, dockyard, larger);
+  Check(result.loss == 100 && result.protection == 1.25
+            && result.verdict == "Besser: 25 statt 20 Kämpfe je Hülle",
+        "a larger hull lasts for more battles");
+  Crew docked;
+  holodeck::Improve(victory, dockyard, docked);
+  Check(std::ranges::any_of(docked.win->better, [](const auto& row) {
+          return row.change == "Alle Teile auf Stufe 6" && row.effect == "+5 % Schaden, +25 % Schutz"
+                 && std::abs(row.fights - 25) < 1e-9;
+        }),
+        "and is named for a won battle");
+  auto repaired               = victory;
+  repaired.bridge[2].officer  = "Mechaniker";
+  const auto with_mechanic    = holodeck::Begin(repaired, winner);
+  auto       without_mechanic = with_mechanic;
+  without_mechanic.seats[2]   = {};
+  result                      = holodeck::Simulate(repaired, winner, without_mechanic);
+  Check(result.outcome == Outcome::kNotEnough && result.verdict == "Schlechter: nur 13 statt 20 Kämpfe je Hülle",
+        "fewer repairs");
+  const auto offered = holodeck::Suggest(victory, winner, begun).officers;
+  Check(offered[1].name == "Mechaniker" && offered[1].damage == "bis zu 36 Kämpfe",
+        "after the one on the seat the best officer first");
+  auto unhurt               = victory;
+  unhurt.hull_in            = 0;
+  unhurt.sides[0].hull_left = 1000;
+  unhurt.table_taken        = {};
+  Check(holodeck::Simulate(unhurt, winner, begun).verdict == "Gleich gut: über 1.000 Kämpfe je Hülle in 10 Runden"
+            && holodeck::Simulate(unhurt, winner, cheaper).verdict
+                   == "Besser: gleich viele Kämpfe je Hülle, aber in 9 statt 10 Runden",
+        "without a scratch only the rounds count");
+
+  // A hull breach is there or not, however many officers bring it about.
+  auto breached      = victory;
+  breached.hits_out  = 10;
+  breached.crits_out = 10;
+  auto breakers      = winner;
+  for (const auto* name : {"Brecher", "Rammer"})
+    breakers.officers.push_back({.name = name, .rank = 0,
+                                 .bridge = {.name = "Bruch", .text = "Hüllenbruch", .modifier = 18,
+                                            .operation = name[0] == 'B' ? 1 : 3, .target = 6, .state = 4,
+                                            .values = {1}, .chances = sure},
+                                 .ranks = ranks()});
+  auto breach     = begun;
+  breach.seats[2] = {"Brecher", 0};
+  const auto once = holodeck::Simulate(breached, breakers, breach).damage;
+  breach.seats[1] = {"Rammer", 0};
+  Check(std::abs(once - 1.5) < 1e-9
+            && std::abs(holodeck::Simulate(breached, breakers, breach).damage - once) < 1e-9,
+        "two officers who breach the hull are worth no more than one");
+
+  auto won_crew = Assess(victory, winner.officers, winner.ships);
+  holodeck::Improve(victory, winner, won_crew);
+  Check(won_crew.win && won_crew.win->fights == 20 && won_crew.win->full && won_crew.win->rounds == 10
+            && std::abs(won_crew.win->repair - 8.0 / 9) < 1e-9 && won_crew.win->better.size() == 2
+            && won_crew.win->better[0].change.starts_with("Mechaniker statt ")
+            && won_crew.win->better[1].change.starts_with("Schütze statt ") && won_crew.win->better[1].rounds == 9,
+        "what would have done better in a won battle, the best first");
+  auto lost_crew = Assess(battle, winner.officers, winner.ships);
+  holodeck::Improve(battle, winner, lost_crew);
+  Check(!lost_crew.win, "a lost battle has no such page");
+  winner.ships[0].full_hull = 0;
+  holodeck::Improve(victory, winner, won_crew);
+  Check(!won_crew.win->full && won_crew.win->hull == 1000 && won_crew.win->fights == 10,
+        "without the full hull, by the one the battle began with");
+  for (const auto tab : {battle_advisor::Tab::kCrew, battle_advisor::Tab::kHolodeck}) {
+    const auto stage = holodeck::Prepare(victory, winner, cheaper);
+    const auto view  = battle_advisor::Window(victory, battle_advisor::Diagnose(victory, &won_crew), &won_crew, tab,
+                                              &stage, true);
+    Check(ViewText(view).contains("Geht es noch besser?"), "the question for a won battle");
+    for (const auto& text : view.texts)
+      Check(text.y + text.height <= view.height && (text.after >= 0 || text.x + text.width <= view.width + 0.01f),
+            "every text is in the window for a won battle");
+  }
+
+  // What effects of each kind are worth, or why they are worth nothing.
+  const auto worth = [&](const battle_summary::Summary& of, const Ability& ability, double value) {
+    return battle_effects::Worth(battle_effects::Read(of, owner), ability, 0, value);
+  };
+  auto hits                 = plain_hits;
+  hits.hits_out             = 10;
+  hits.crits_out            = 10;
+  hits.sides[0].stats       = {.damage = 0, .armor_piercing = 100, .shield_piercing = 100, .accuracy = 100,
+                               .crit_damage = 5, .armor = 100, .deflection = 100, .dodge = 100};
+  hits.sides[1].stats       = hits.sides[0].stats;
+  Check(worth(hits, {.modifier = 9, .operation = 1, .target = 1}, 0.3).brief == "triffst immer kritisch",
+        "a higher chance when every hit was critical");
+  Check(std::abs(worth(hits, {.modifier = 10, .operation = 1, .target = 1}, 1).damage - 1.2) < 1e-9
+            && worth(hits, {.modifier = 10, .operation = 1, .target = 1}, 1).at_most,
+        "critical damage adds up");
+  hits.crits_out = 5;
+  Check(std::abs(worth(hits, {.modifier = 9, .operation = 1, .target = 1}, 0.1).damage - 3.4 / 3) < 1e-9,
+        "a higher chance when half of them were");
+  Check(std::abs(worth(hits, {.modifier = 18, .operation = 3, .target = 6, .state = 2}, 1).damage
+                 - (1 + 8 * 0.01 * 1000 / 880)) < 1e-9,
+        "burning takes 1 % of the hull a round");
+  // Armor as strong as the piercing takes off 1 / (1 + 4^0.1) of its weight.
+  hits.dealt.mitigated = 1600 * battle_effects::detail::Mitigation({1, 1, 1}, {0.3, 0.3, 0.3});
+  const auto pierced   = worth(hits, {.modifier = 74, .operation = 3, .target = 1}, 1);
+  Check(pierced.damage > 1.1 && pierced.damage < 1.5 && pierced.at_most, "piercing against defenses it can beat");
+  hits.dealt.mitigated = 1600 * 0.712;
+  Check(worth(hits, {.modifier = 74, .operation = 3, .target = 1}, 1).brief == "Gegner zu stark gepanzert",
+        "piercing against defenses it cannot");
+  Check(worth(battle, {.modifier = 74, .operation = 3, .target = 1}, 1).brief == "Infusion umgeht Schutz",
+        "piercing beside infusion");
+  hits.table_dealt.isolytic = {3200, 440, 0};
+  hits.table_dealt.standard = {1600, 440, 0};
+  Check(std::abs(worth(hits, {.modifier = 707, .operation = 3, .target = 1}, 0.5).damage - 1.375) < 1e-9,
+        "half of the damage is isolytic and grows with its cascade");
+  hits.table_taken                = {};
+  hits.table_taken.isolytic       = {1000, 200, 300};
+  hits.taken.isolytic_blocked     = 500;
+  Check(std::abs(worth(hits, {.modifier = 808, .operation = 1, .target = 1}, 2).protection - 2) < 1e-9,
+        "isolytic defense");
+  Check(worth(hits, {.modifier = 67001, .operation = 1, .target = 1}, 10000).protection == 2, "an Apex Barrier");
+  Check(std::abs(worth(hits, {.modifier = 61, .operation = 3, .target = 1}, 0.5).protection - 1.5) < 1e-9, "hull");
+  Check(worth(hits, {.modifier = 2, .operation = 4, .target = 6}, 0.3).more_protection
+            && worth(hits, {.modifier = 2, .operation = 5, .target = 1}, 3).brief == "fester Zuschlag",
+        "what works without a number says what it does");
+
+  // Shares of one kind add up: what the player has already makes each further one count for less.
+  auto       fitted   = owner;
+  const auto worth_to = [&](const battle_summary::Summary& of, const Ability& ability, double value) {
+    return battle_effects::Worth(battle_effects::Read(of, fitted), ability, 0, value);
+  };
+  auto shielded                  = hits;
+  shielded.dealt.apex            = 880;
+  const Ability shredder{.modifier = 76001, .operation = 1, .target = 6};
+  Check(std::abs(worth_to(shielded, shredder, 1).damage - 2 / 1.5) < 1e-9, "an Apex Shredder where there was none");
+  const battle_crew::Bonus shred{.modifier = 76001, .operation = 1, .target = 6, .conditions = {27, 131}, .value = 1};
+  fitted.bonuses               = {shred, shred};
+  fitted.bonuses[1].conditions = {28};
+  Check(std::abs(worth_to(shielded, shredder, 1).damage - 2 / (1 + 1 / 1.5)) < 1e-9
+            && worth_to(shielded, shredder, 1).at_most,
+        "beside one that works on hostiles already");
+  // Half of what is left of the barrier is the enemy's doing: so is half of what is added.
+  shielded.taken.apex = 500;
+  const Ability barrier{.modifier = 67001, .operation = 1, .target = 1};
+  Check(std::abs(worth_to(shielded, barrier, 10000).protection - 1.5) < 1e-9, "a barrier the enemy leaves alone");
+  fitted.bonuses = {{.modifier = 67001, .operation = 1, .target = 1, .trigger = 25, .value = 20000}};
+  Check(std::abs(worth_to(shielded, barrier, 10000).protection - 1.25) < 1e-9,
+        "a barrier the enemy's shredder takes half of");
+  hits.dealt.mitigated = 1600 * battle_effects::detail::Mitigation({1, 1, 1}, {0.3, 0.3, 0.3});
+  const auto alone     = worth_to(hits, {.modifier = 74, .operation = 3, .target = 1}, 1).damage;
+  fitted.bonuses       = {{.modifier = 74, .operation = 3, .target = 1, .trigger = 24, .value = 9}};
+  Check(worth_to(hits, {.modifier = 74, .operation = 3, .target = 1}, 1).damage < alone
+            && worth_to(hits, {.modifier = 74, .operation = 3, .target = 1}, 10).damage
+                   == worth(hits, {.modifier = 74, .operation = 3, .target = 1}, 1).damage,
+        "piercing beside what the player has");
+
+  Check(battle_effects::detail::Share(1.24777) == "+24,7 %" && holodeck::detail::Percent(1.24777) == "124,7 %"
+            && battle_effects::detail::Share(1.2) == "+20 %" && battle_effects::detail::Share(0.8766) == "-12,4 %"
+            && holodeck::detail::Percent(0.8766) == "87,6 %",
+        "a gain and its total are rounded alike");
+
+  // Conditions: whom, on which ship and in which state it works, and a captain's group.
+  const auto     read = battle_effects::Read(battle, owner);
+  const auto     why  = [&](std::set<int32_t> conditions, battle_effects::States states = {}) {
+    const auto* text = battle_effects::detail::Blocked(conditions, 0, nullptr, read, states);
+    return std::string(text ? text : "");
+  };
+  Check(why({27, 131, 170}).empty() && why({28}) == "nur gegen Spieler" && why({17}) == "nur bestimmte Gegner"
+            && why({17, 97005}) == "nur gegen Geschwader" && why({37}) == "nur bei Hüllenbruch"
+            && why({37}, {.enemy = 4}).empty() && why({247}, {.enemy = 2}).empty()
+            && why({178}) == "nur unter Bedingung",
+        "why an ability does not work here");
+  // Those on the player's and the enemy's ship.
+  battle_crew::Ship cruiser{.hull = 1, .faction = 669838839, .grade = 6};
+  cruiser.weapons = {{.kind = 1, .steps = {{.damage = 30}}}, {.kind = 2, .steps = {{.damage = 10}}}};
+  auto known          = read;
+  known.ship          = &cruiser;
+  known.enemy_faction = 77;
+  known.enemy_type    = 2;
+  const auto fits     = [&](std::set<int32_t> conditions, int64_t faction = 0) {
+    return !battle_effects::detail::Blocked(conditions, faction, nullptr, known, {});
+  };
+  Check(fits({137, 131, 69002, 251}) && fits({176}) && !fits({83003}), "a ship's grade or a higher one");
+  Check(fits({240}) && fits({125}) && !fits({124}) && fits({1, 6}) && !fits({0}) && !fits({4}), "ship and enemy");
+  Check(fits({17, 27}, 77) && !fits({17, 27}, 78) && !fits({17, 28}, 77), "the enemy's faction");
+  Check(fits({39}) && battle_effects::detail::WeaponShare(known, {39}) == 0.75
+            && battle_effects::detail::WeaponShare(known, {40}) == 0.25
+            && battle_effects::detail::WeaponShare(known, {27}) == 1,
+        "bonuses for one kind of weapon");
+  const Officer          first{.name = "A", .group = 7, .kind = 1}, second{.name = "B", .group = 7, .kind = 1},
+      third_one{.name = "C", .group = 7, .kind = 2}, stranger{.name = "D", .group = 8, .kind = 2};
+  const std::vector<double> steps{0.2, 0.1, 0.4, 0, 0};
+  const auto synergy = [&](const battle_effects::Bridge& bridge)
+  { return battle_effects::detail::WithSynergy(bridge, steps); };
+  Check(std::abs(synergy({{{&first, 0}, {&second, 0}, {&third_one, 0}}}) - 0.7) < 1e-9
+            && std::abs(synergy({{{&first, 0}, {&stranger, 0}, {}}}) - 0.2) < 1e-9,
+        "a captain's maneuver grows with their group");
+  // The rule for weapon damage: only without values is it no maneuver.
+  Check(battle_crew::detail::EffectOf({.modifier = 2}) == battle_crew::detail::Effect::kNone
+            && battle_crew::detail::EffectOf({.modifier = 2, .target = 1, .values = {0.05}})
+                   == battle_crew::detail::Effect::kDamage
+            && battle_crew::detail::EffectOf({.modifier = 2, .target = 6, .values = {0.05}})
+                   == battle_crew::detail::Effect::kProtection,
+        "weapon damage");
+  // Everything has room, and the clickable boxes do different things.
+  for (const auto& program : {begun, tried, other, risky}) {
+    const auto stage = holodeck::Prepare(battle, owner, program);
+    const auto view  = battle_advisor::Window(battle, battle_advisor::Diagnose(battle, &crew), &crew,
+                                              battle_advisor::Tab::kHolodeck, &stage);
+    for (const auto& text : view.texts)
+      Check(text.y + text.height <= view.height && (text.after >= 0 || text.x + text.width <= view.width + 0.01f),
+            "every text of the holodeck is in the window");
+    std::set<int32_t> actions;
+    for (const auto& box : view.boxes)
+      Check(box.action == 0 || actions.insert(box.action).second, "each action once");
+    Check(actions.contains(holodeck::kSeat) && actions.contains(holodeck::kSearchBox)
+              && actions.contains(holodeck::kReset),
+          "the holodeck can be used");
+  }
+  Check(ViewText(battle_advisor::Window(battle, battle_advisor::Diagnose(battle), nullptr,
+                                        battle_advisor::Tab::kHolodeck))
+            .contains("noch nicht geladen"),
+        "the holodeck without the officers' data");
+
+  const auto hint = battle_advisor::Diagnose(battle, &crew).findings.back();
+  Check(hint.title == "So schaffst du es am ehesten:"
+            && hint.detail.starts_with("Ingenieur auf Rang 3 ergibt 65 %, reicht meist, Sieg etwa in Runde 8."),
+        "the diagnosis names the change that helps");
+  Check(ViewText(battle_advisor::Window(battle, battle_advisor::Diagnose(battle), nullptr, battle_advisor::Tab::kCrew))
+            .contains("noch nicht geladen"),
+        "without the officers' data");
+}
+
+// The player's officers who would have done most in a battle that was lost. Made up.
+void BattleHelpers()
+{
+  using battle_crew::Ability;
+  using battle_crew::Certainty;
+  const auto ability = [](int32_t modifier, int32_t target, double value, std::set<int32_t> conditions = {}) {
+    return Ability{.name = "F", .text = "+{0:#,# %}", .modifier = modifier, .operation = 3, .target = target,
+                   .conditions = std::move(conditions), .values = {value}, .chances = {1}};
+  };
+  battle_summary::Summary battle;
+  battle.sides                = {{.ship = "TESTSCHIFF", .hull = 1000, .hull_left = 0},
+                                 {.name = "Gegner", .hull = 2000, .hull_left = 1000}};
+  battle.rounds               = 5;
+  battle.hull_out             = 1000;
+  battle.hull_in              = 1000;
+  battle.table_dealt.standard = {1000, 1000, 0};
+  battle.table_taken.standard = {1000, 1000, 0};
+  battle.bridge               = {{"Kapitän", "", ""}, {"Sanitäter", "F", ""}, {"Koch", "", ""}};
+  battle.below_deck           = {"Heizer"};
+  battle.fired                = {{"Sanitäter", "F", "1", 1}};
+  battle_crew::Player player{.bonuses_known = true};
+  const auto add = [&](const char* name, Ability bridge, Ability below = {}, int32_t rank = 0) {
+    player.officers.push_back({.name = name, .rank = rank, .bridge = std::move(bridge), .below = std::move(below),
+                               .ranks = {{}}});
+  };
+  add("Kapitän", {});
+  add("Sanitäter", ability(61, 1, 1));
+  add("Koch", {});
+  add("Heizer", {}, ability(2, 1, 9));
+  add("Schütze", ability(2, 1, 0.5));
+  add("Schützin", ability(2, 1, 0.4));
+  add("Lader", {}, ability(2, 1, 0.3));
+  add("Arzt", {}, ability(61, 1, 0.5));
+  add("Jäger", ability(2, 1, 9, {28}));
+  add("Fremder", ability(2, 1, 9), {}, -1);
+  add("Bergmann", ability(66, 1, 9));
+  const auto helpers = [&](const battle_summary::Summary& of) {
+    battle_crew::Crew crew;
+    battle_holodeck::Help(of, player, crew);
+    return crew.candidates;
+  };
+  const auto found = helpers(battle);
+  Check(found.size() == 2 && found[0].name == "Schütze statt Koch" && found[0].verdict == "bis zu +50 % Schaden"
+            && found[0].certainty == Certainty::kEstimated && found[1].name == "Arzt (unter Deck)"
+            && found[1].verdict == "bis zu +50 % Schutz",
+        "the best of each kind, on the seat where nothing is lost");
+
+  // Where every seat costs something: 1 + 20 with the player's own, less what the cook did.
+  player.officers[2].bridge = ability(2, 1, 3);
+  battle.fired.push_back({"Koch", "F", "3", 1});
+  player.officers[0].bridge = ability(2, 1, 3);
+  battle.fired.push_back({"Kapitän", "F", "3", 1});
+  add("Kanone", ability(2, 1, 20));
+  const auto costly = helpers(battle);
+  Check(!costly.empty() && costly[0].name == "Kanone statt Koch" && costly[0].verdict == "bis zu +1.700 % Schaden",
+        "against what the one replaced did");
+  player.officers.back().bridge = ability(2, 1, 9);
+  battle.bridge[0].officer.clear();
+  Check(helpers(battle)[0].name == "Kanone auf den freien Platz als Captain", "a free seat");
+  battle.bridge[0].officer = "Kapitän";
+
+  // At the round limit only damage counts, and a win asks for nothing.
+  auto late                    = battle;
+  late.table_taken.decays      = 1;
+  late.table_taken.decay_round = 5;
+  Check(std::ranges::none_of(helpers(late), [](const auto& one) { return one.name.starts_with("Arzt"); }),
+        "no protection where the round limit decided");
+  auto won               = battle;
+  won.sides[0].hull_left = 500;
+  won.sides[1].hull_left = 0;
+  Check(helpers(won).empty(), "not after a win");
+
+  // Those without a number say what they do, last and without a tag.
+  battle.sides[0].shield = 100;
+  add("Redner", {}, {.name = "F", .text = "Moral", .modifier = 18, .operation = 3, .target = 1, .state = 8,
+                     .values = {1}, .chances = {1}});
+  battle_crew::Crew crew;
+  battle_holodeck::Help(battle, player, crew);
+  const auto& last = crew.candidates.back();
+  Check(last.name == "Redner (unter Deck)" && last.certainty == Certainty::kUnknown && last.verdict.contains("Moral"),
+        "an officer without a number");
+  const auto view = battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew,
+                                           battle_advisor::Tab::kCrew, nullptr, true);
+  Check(!ViewText(view).contains("noch nicht berechenbar") && ViewText(view).contains("Nutzen in diesem Kampf"),
+        "says it in the window as well");
+}
+
+// What the ship's tech changes about the calculation. Made up.
+void BattleTech()
+{
+  using battle_crew::Ability;
+  using battle_crew::Tech;
+  const auto breach = Ability{.modifier = 18, .target = 6, .trigger = 18, .state = 4, .conditions = {27},
+                              .values = {0, 0}, .chances = {0.1, 0.85}};
+  const auto bonus  = [](int32_t modifier, int32_t operation, double value, std::set<int32_t> conditions = {}) {
+    return Ability{.modifier = modifier, .operation = operation, .target = 1, .trigger = 25,
+                   .conditions = std::move(conditions), .values = {0, value}, .chances = {1, 1}};
+  };
+  battle_summary::Summary battle;
+  battle.sides                = {{.ship = "TESTSCHIFF", .hull = 1000, .hull_left = 0},
+                                 {.name = "Gegner", .hull = 2000, .hull_left = 1000}};
+  battle.sides[0].ship_level  = 25;
+  battle.rounds               = 5;
+  battle.hits_out             = 10;
+  battle.crits_out            = 10;
+  battle.hull_out             = 1000;
+  battle.hull_in              = 1000;
+  battle.table_dealt.standard = {1000, 1000, 0};
+  battle.table_taken.standard = {1000, 1000, 0};
+  battle.hull_by_round        = {100, 225, 225, 225, 225};
+  battle.tech                 = {"Rohr\u00ADleitung"};
+  battle.fired                = {{"Rohr\u00ADleitung", "", "", 2, {2, 4}}};
+  battle_crew::Player player{.ships = {{.name = "TESTSCHIFF", .id = 7, .level = 25}}, .bonuses_known = true};
+  player.bonuses = {{.modifier = 2, .operation = 3, .target = 1, .trigger = 25, .value = 1}};
+  player.tech    = {{.name = "Rohrleitung", .level = 2, .slot = 1, .ship = 9, .effects = {{breach, {}, 2}}},
+                    {.name = "Verlegt", .level = 2, .slot = 1, .ship = 7, .effects = {{bonus(2, 3, 50)}}},
+                    {.name = "Antrieb", .level = 2, .slot = 2, .ship = 7,
+                     .effects = {{bonus(2, 3, 3)}, {bonus(60, 3, 40)}, {bonus(2, 3, 9, {28})}, {bonus(2, 3, 9), {}, 3},
+                                 {bonus(67001, 1, 10000, {27, 131, 246})}}},
+                    {.name = "Anderswo", .level = 2, .slot = 2, .ship = 8, .effects = {{bonus(2, 3, 70)}}}};
+  const auto read = battle_effects::Read(battle, player);
+  Check(read.tech.size() == 2 && read.weapons == 5 && read.shield == 41 && read.barrier == 1,
+        "the tech on the ship, but for what the report has in its slot, and only what works here");
+  Check(read.breached.by == "Rohrleitung" && read.breached.rounds == 4 && read.breached.open_rounds == 1
+            && std::abs(read.breached.open_damage - 0.1) < 1e-9 && (read.states.enemy & battle_effects::kBreached)
+            && read.burning.by.empty(),
+        "the rounds it held, by when it fired");
+  Check(battle_effects::TechText(read)
+            == "Die Technologie deines Schiffs ist eingerechnet: Rohrleitung (Hüllenbruch in 4 von 5 Runden), Antrieb.",
+        "said in a sentence");
+
+  // Another breach only helps in the round without one; what needs one works in the others.
+  const auto again = Ability{.modifier = 18, .target = 6, .state = 4};
+  const auto gain  = battle_effects::Worth(read, again, 0, 1);
+  Check(std::abs(gain.damage - 1.05) < 1e-9 && gain.reason.contains("4 von 5"), "only what is left of it");
+  Check(battle_effects::detail::Blocked({37}, 0, nullptr, read, read.states) == nullptr
+            && std::abs(battle_effects::detail::WorkShare(read, {37}) - 0.9) < 1e-9
+            && std::abs(battle_effects::detail::WorkShare(read, {247}) - 0.9) < 1e-9
+            && battle_effects::detail::WorkShare(read, {27}) == 1,
+        "what needs a breach works while it holds");
+  // Burning that needs the breach: 1 % of the enemy's hull in four rounds.
+  const auto burn = Ability{.modifier = 18, .target = 6, .state = 2, .conditions = {37}};
+  Check(std::abs(battle_effects::Worth(read, burn, 0, 1).damage - 1.08) < 1e-9, "a state no longer than the one it needs");
+  battle.fired[0].rounds = {1, 3, 5};
+  const auto always = battle_effects::Worth(battle_effects::Read(battle, player), again, 0, 1);
+  Check(always.Nothing() && always.reason.contains("Rohrleitung"), "nothing is left of it");
+
+  // Without the report naming it, a state is not taken for granted.
+  battle.tech.clear();
+  battle.fired.clear();
+  player.tech[0].ship = 7;
+  player.tech[1].ship = 0;
+  const auto silent = battle_effects::Read(battle, player);
+  Check(silent.tech.size() == 2 && silent.breached.by.empty() && silent.states.enemy == 0
+            && std::abs(battle_effects::Worth(silent, again, 0, 1).damage - 1.5) < 1e-9,
+        "no breach the report does not show");
+
+  // The window says so, and that it is a beta.
+  battle_crew::Crew crew{.tech = battle_effects::TechText(read)};
+  const auto text = ViewText(battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew,
+                                                    battle_advisor::Tab::kCrew));
+  Check(text.contains("BETA") && text.contains("noch nachgeschärft") && text.contains("Rohrleitung"), "in the window");
+}
+
+// Other tech for the ship and what the commanders could do. Made up.
+void BattleFittings()
+{
+  using battle_crew::Ability;
+  const auto bonus = [](int32_t modifier, double value, std::set<int32_t> conditions = {}) {
+    return Ability{.modifier = modifier, .operation = modifier == 9 ? 1 : 3, .target = 1, .trigger = 25,
+                   .conditions = std::move(conditions), .values = {value}, .chances = {1}};
+  };
+  battle_summary::Summary battle;
+  battle.sides                = {{.ship = "TESTSCHIFF", .hull = 1000, .hull_left = 400},
+                                 {.name = "Gegner", .hull = 20000, .hull_left = 19000}};
+  battle.sides[0].ship_level  = 25;
+  battle.rounds               = 4;
+  battle.hits_out             = 10;
+  battle.crits_out            = 10;
+  battle.hull_out             = 1000;
+  battle.hull_in              = 600;
+  battle.table_dealt.standard = {1000, 1000, 0};
+  battle.table_taken.standard = {600, 600, 0};
+  battle.hull_by_round        = {400, 200, 200, 200};
+  battle.tech                 = {"Rohrleitung"};
+  battle.fired                = {{"Rohrleitung", "", "", 1, {1}}};
+  const auto state = [](int32_t which, double chance) {
+    return Ability{.modifier = 18, .target = 6, .trigger = 18, .state = which, .values = {0}, .chances = {chance}};
+  };
+  battle_crew::Player player{.ships = {{.name = "TESTSCHIFF", .id = 7, .level = 25, .slots = {953301906, 3502081615}},
+                                       {.name = "ANDERES", .id = 8}},
+                             .bonuses_known = true};
+  // The weapons do 10 times as much as without any bonus.
+  player.bonuses = {{.modifier = 2, .operation = 3, .target = 1, .trigger = 25, .value = 9}};
+  player.tech    = {{.name = "Rohrleitung", .tier = 2, .level = 1, .slot = 953301906, .ship = 7,
+                     .effects = {{state(4, 1), {}, 1}}},
+                    {.name = "Henkerposten", .tier = 1, .level = 1, .slot = 953301906,
+                     .effects = {{state(2, 0.5), {}, 2}}},
+                    {.name = "Nichts", .tier = 1, .level = 1, .slot = 953301906, .effects = {{bonus(2, 90, {28})}}},
+                    {.name = "Kurz", .tier = 3, .level = 1, .slot = 3502081615, .ship = 8,
+                     .effects = {{bonus(2, 5), {}, 1}}}};
+  const auto skill = [](const char* name, int32_t kind, int64_t row, int32_t level, bool active, Ability does) {
+    does.values.resize(2, does.values[0]);
+    does.chances.resize(2, 1);
+    return battle_crew::Skill{name, kind, row, level, 2, active, {{std::move(does)}}};
+  };
+  player.commanders = {
+      {"Eingesetzt", true, {skill("Faust", 4, 0, 2, false, bonus(2, 3)), skill("Dienst", 2, 1, 2, true, bonus(2, 1)),
+                            skill("Gewählt", 3, 2, 2, true, bonus(2, 1)), skill("Ungewählt", 3, 2, 2, false, bonus(2, 2))}},
+      {"Wertvoll", true, {skill("Stark", 2, 1, 2, true, bonus(2, 5))}},
+      {"Wartend", false, {skill("Neu", 2, 1, 2, false, bonus(2, 4)), skill("Andere", 3, 2, 1, false, bonus(2, 1)),
+                          skill("Bessere", 3, 2, 1, false, bonus(2, 2)),
+                          skill("Spieler", 2, 1, 2, false, bonus(2, 90, {28}))}}};
+  const auto found = battle_fittings::Find(battle, player);
+  Check(found && found->tech.size() == 2 && found->known, "a row for each slot of the ship");
+  // 1 % of 20,000 in four rounds, each with three chances in four, for the breach in the first round.
+  Check(found->tech[1].place == "Chaos" && found->tech[1].change && found->tech[1].other == "Henkerposten"
+            && found->tech[1].verdict == "Wechseln: bis zu +38,6 % Schaden"
+            && found->tech[1].where == "liegt auf keinem Schiff"
+            && found->tech[1].reason == "mehr Brand, aber weniger Hüllenbruch",
+        "what goes with the old tech is taken off");
+  // Half as much again, in the round with 40 % of the damage.
+  Check(found->tech[0].place == "Verboten" && found->tech[0].now == "leer"
+            && found->tech[0].verdict == "Einsetzen: bis zu +20 % Schaden" && found->tech[0].where == "liegt auf ANDERES",
+        "for the rounds it lasts, in a free slot");
+  // 6 more for the 2 of the weaker one: +40 %.
+  Check(found->commanders.size() == 2 && found->commanders[0].name == "Wartend" && !found->commanders[0].deployed
+            && found->commanders[0].action == "statt Eingesetzt einsetzen"
+            && found->commanders[0].verdict == "bis zu +40 % Schaden"
+            && found->commanders[0].detail == "vor allem „Neu“, Stufe 2 von 2",
+        "for the one worth least, with one skill of a row");
+  Check(found->commanders[1].action == "„Faust“ vor dem Kampf auslösen"
+            && found->commanders[1].verdict == "bis zu +30 % Schaden",
+        "one that is set off");
+  Check(found->verdict.contains("20-Fache"), "why it is not enough");
+
+  auto       free  = player;
+  free.free_commander_slot = true;
+  Check(battle_fittings::Find(battle, free)->commanders[0].action == "auf den freien Platz einsetzen"
+            && battle_fittings::Find(battle, free)->commanders[0].verdict == "bis zu +60 % Schaden",
+        "nobody has to go for a free place");
+  auto row = player;
+  row.commanders.pop_back();
+  row.commanders[0].skills.erase(row.commanders[0].skills.begin());
+  Check(battle_fittings::Find(battle, row)->commanders[0].action == "„Ungewählt“ statt „Gewählt“ wählen"
+            && battle_fittings::Find(battle, row)->commanders[0].verdict == "bis zu +10 % Schaden",
+        "another one of the row");
+  // Raised from the first stage to the last.
+  row.commanders[0].skills = {skill("Wächst", 2, 1, 1, true, bonus(2, 1))};
+  row.commanders[0].skills[0].effects[0].ability.values = {1, 3};
+  Check(battle_fittings::Find(battle, row)->commanders[0].action == "„Wächst“ bis Stufe 2 steigern"
+            && battle_fittings::Find(battle, row)->commanders[0].verdict == "bis zu +20 % Schaden",
+        "one that can be raised");
+  // The one not deployed is told of even when it does not pay.
+  auto weak = player;
+  weak.commanders[2].skills = {skill("Schwach", 2, 1, 2, false, bonus(2, 0.5))};
+  const auto told = battle_fittings::Find(battle, weak)->commanders;
+  Check(told.size() == 2 && told[1].name == "Wartend" && !told[1].good
+            && told[1].verdict == "Lohnt nicht: bis zu -15 % Schaden",
+        "why not to deploy one");
+  player.bonuses_known = false;
+  Check(!battle_fittings::Find(battle, player), "nothing without the player's bonuses");
+
+  battle_crew::Crew crew{.fittings = found};
+  const auto        text = ViewText(battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew,
+                                                           battle_advisor::Tab::kCrew, nullptr, true));
+  Check(text.contains("Deine Kommandanten") && text.contains("nicht eingesetzt") && text.contains("Henkerposten"),
+        "in the window");
+
+  // Below the crew stands only the button, until it is clicked.
+  for (const bool open : {false, true}) {
+    const auto view   = battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew,
+                                               battle_advisor::Tab::kCrew, nullptr, open);
+    const auto button = std::ranges::find(view.boxes, battle_advisor::kAnalysis, &battle_summary::Box::action);
+    const auto shown  = ViewText(view);
+    Check(button != view.boxes.end() && button->y + button->height <= view.height, "a button to click");
+    Check(shown.contains("Deine Crew in diesem Kampf") && shown.contains(open ? "–  Erweiterte" : "+  Erweiterte")
+              && shown.contains("Deine Kommandanten") == open,
+          "the crew always, the rest when it is open");
+  }
+}
+
+// The research that helps most against the enemy of a battle. Made up.
+void BattleResearch()
+{
+  namespace research = battle_research;
+  using battle_crew::Ability;
+  // How far one goes: the building stops the third stage, another research the second.
+  const std::vector<std::vector<research::Need>> stages{{{1, 25, 60}}, {{1, 25, 70}, {2, 5, 3}}, {{1, 25, 80}}};
+  const auto reach = [&](int64_t building, std::optional<int64_t> other) {
+    return research::ReachOf(4, stages, [&](const research::Need& need) -> std::optional<int64_t> {
+      return need.kind == 1 ? std::optional(building) : other;
+    });
+  };
+  Check(reach(75, 3).possible == 6 && reach(75, 2).possible == 5 && reach(50, 3).possible == 4
+            && !reach(50, 3).unknown && reach(75, std::nullopt).possible == 5 && !reach(75, std::nullopt).unknown,
+        "as far as the buildings and the other research go");
+  const auto untold = research::ReachOf(0, {{{3, 1, 9}}}, [](const auto&) { return std::optional<int64_t>(); });
+  Check(untold.possible == 0 && untold.unknown, "what the server does not tell");
+
+  // 1,000 of 2,000 hull points in ten rounds, all of it standard damage.
+  battle_summary::Summary battle;
+  battle.sides                = {{.ship = "TESTSCHIFF", .hull = 1000, .hull_left = 0},
+                                 {.name = "Gegner", .hull = 2000, .hull_left = 1000}};
+  battle.rounds               = 10;
+  battle.hull_out             = 1000;
+  battle.hull_in              = 1000;
+  battle.table_dealt.standard = {1000, 1000, 0};
+  battle.table_taken.standard = {1000, 1000, 0};
+  battle.enemy_hull           = 8;
+  battle_crew::Player player{.bonuses_known = true, .research_known = true};
+  player.hulls[8] = {.faction = 77, .type = 1};
+  const auto add  = [&](const char* name, Ability ability, int32_t possible, std::vector<battle_crew::Cost> cost) {
+    battle_crew::Research one{.name = name, .tree = "Kampf", .highest = 10, .building = 60, .possible = possible};
+    one.costs.assign(static_cast<size_t>(possible), std::move(cost));
+    one.effects.push_back({.ability = std::move(ability)});
+    player.research.push_back(std::move(one));
+  };
+  const auto damage = [](std::vector<double> values, std::set<int32_t> conditions = {}, int64_t faction = 0) {
+    return Ability{.modifier = 2, .operation = 3, .target = 1, .faction = faction,
+                   .conditions = std::move(conditions), .values = std::move(values)};
+  };
+  add("Gleich", damage({0.1, 0.2, 0.3}), 1, {{"Erz", 10, 100}});
+  add("Weit", damage({0.05, 0.1, 0.5}), 3, {{"Erz", 40, 100}, {"Gas", 10, 5}});
+  add("Gruppe", damage({0.2, 0.3}, {17, 27}, 77), 2, {{"Erz", 60, 100}});
+  add("Fremd", damage({9, 9}, {17, 27}, 78), 2, {});
+  add("Spieler", damage({9, 9}, {28}), 2, {});
+  add("Unklar", damage({9, 9}, {178}), 2, {});
+  add("Fracht", {.modifier = 66, .operation = 3, .target = 1, .values = {9, 9}}, 2, {});
+  add("Klein", damage({0.02, 0.03}), 2, {});
+  const auto found = research::Find(battle, player);
+  Check(found && found->top.size() == 3 && found->top[0].name == "Weit" && found->top[1].name == "Gruppe"
+            && found->top[2].name == "Gleich" && found->open == 1,
+        "the three that help most, by what is possible now");
+  Check(found->top[0].next == "bis zu +5 % Schaden" && found->top[0].most == "bis zu +50 % Schaden"
+            && found->top[0].affordable == 0 && found->top[0].missing_next == "5 Gas"
+            && found->top[0].missing_most == "20 Erz",
+        "what is missing for the next stage, and what else for all");
+  Check(found->top[1].affordable == 1 && found->top[1].missing_next.empty() && found->top[1].missing_most == "20 Erz"
+            && found->top[2].affordable == 1 && found->top[2].missing_most.empty(),
+        "as far as the materials last");
+  Check(found->verdict.empty(), "1.5 x 1.3 x 1.1 is as much damage as was missing");
+  battle.sides[1].hull_left = 1999;
+  Check(research::Find(battle, player)->verdict.contains("Dir fehlt das 3-Fache an Schaden."), "far too little");
+  battle.sides[1].hull_left = 1000;
+
+  // Protection helps a ship that was destroyed, not one that ran out of rounds.
+  add("Hülle", {.modifier = 61, .operation = 3, .target = 1, .values = {1, 2}}, 2, {});
+  Check(research::Find(battle, player)->top[0].most == "bis zu +200 % Schutz", "a larger hull");
+  auto late                    = battle;
+  late.table_taken.decays      = 1;
+  late.table_taken.decay_round = 10;
+  Check(research::Find(late, player)->top[0].name == "Weit", "at the round limit only damage counts");
+
+  battle_crew::Crew crew{.studies = found};
+  const auto        view = battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew,
+                                                  battle_advisor::Tab::kCrew, nullptr, true);
+  const auto        text = ViewText(view);
+  for (const auto* part : {"Forschung: Top 3 gegen diesen Gegner", "Zweig Kampf", "ab Level 60", "Stufe 1 von 10",
+                           "bis Stufe 3", "Für Stufe 1 fehlen 5 Gas", "Bis Stufe 3 fehlen auch 20 Erz",
+                           "Reicht bis Stufe 1", "Für Stufe 2 fehlen 20 Erz", "Eine weitere Kampfforschung"})
+    Check(text.contains(part), part);
+  for (const auto& line : view.texts)
+    Check(line.y + line.height <= view.height && (line.after >= 0 || line.x + line.width <= view.width + 0.01f),
+          "every text of the research is in the window");
+  player.research.clear();
+  crew.studies = research::Find(battle, player);
+  Check(ViewText(battle_advisor::Window(battle, battle_advisor::Diagnose(battle), &crew, battle_advisor::Tab::kCrew,
+                                        nullptr, true))
+            .contains("Keine Forschung, die du jetzt starten kannst"),
+        "none to start");
+  player.research_known = false;
+  Check(!research::Find(battle, player), "without the player's research");
+}
+
+// The ship of a battle on higher tiers, with today's crew and with better ranks. Made up as well.
+void BattleShip()
+{
+  using namespace battle_crew;
+  using battle_summary::Side;
+  // Weapons that fire in the rounds 2, 5, 8 and 1, 4, 7 of eight; each tier adds a tenth.
+  const auto weapon = [](int32_t warm_up, double damage) {
+    return Weapon{.warm_up   = warm_up,
+                  .cool_down = 3,
+                  .steps     = {
+                      {5, damage}, {6, damage * 1.1}, {7, damage * 1.2}, {8, damage * 1.3}, {9, damage * 1.4}}};
+  };
+  const Ship armed{.name = "S", .level = 25, .tier = 5, .weapons = {weapon(2, 300), weapon(1, 100)}};
+  Check(detail::Fires(armed.weapons[0], 8) == 3 && detail::Fires(armed.weapons[0], 1) == 0
+            && detail::Fires(armed.weapons[1], 1) == 1,
+        "how often a weapon fires");
+  const auto upgrades = detail::Upgrades(armed, 8);
+  Check(upgrades.size() == 4 && upgrades[0].tier == 6 && std::abs(upgrades[0].damage - 1.1) < 1e-9
+            && upgrades[3].tier == 9 && std::abs(upgrades[3].damage - 1.4) < 1e-9,
+        "the tiers the weapons can reach");
+  // One weapon is a tier ahead, and one does not go as far.
+  auto uneven = armed;
+  uneven.weapons[0].steps.erase(uneven.weapons[0].steps.begin());
+  uneven.weapons[1].steps.resize(2);
+  const auto mixed = detail::Upgrades(uneven, 8);
+  Check(mixed.size() == 4 && mixed[0].tier == 6 && std::abs(mixed[0].damage - 440.0 / 430) < 1e-9
+            && std::abs(mixed[1].damage - 470.0 / 430) < 1e-9,
+        "weapons on different tiers");
+  Check(detail::Upgrades({.name = "S"}, 8).empty() && detail::Upgrades(armed, 0).empty(), "a ship without weapons");
+  // Armor, shield and engine grow as well, but not what the level adds; piercing by what each weapon does today.
+  auto built         = armed;
+  built.level_hull   = 100;
+  built.level_shield = 60;
+  built.parts        = {{.steps = {{.tier = 5, .hull = 900, .armor = 10}, {.tier = 6, .hull = 1000, .armor = 12}}},
+                        {.steps = {{.tier = 5, .shield = 540, .deflection = 20},
+                                   {.tier = 7, .shield = 600, .deflection = 30}}},
+                        {.steps = {{.tier = 5, .dodge = 8}, {.tier = 10, .dodge = 16}}}};
+  built.weapons[0].steps[0].armor_piercing = built.weapons[1].steps[0].armor_piercing = 100;
+  built.weapons[0].steps[1].armor_piercing = 120;
+  built.weapons[1].steps[1].armor_piercing = 100;
+  const auto whole = detail::Upgrades(built, 9);
+  Check(whole.size() == 5 && whole[0].hull == 1.1 && whole[0].shield == 1 && whole[0].defenses[0] == 1.2
+            && whole[0].defenses[1] == 1 && std::abs(whole[1].shield - 1.1) < 1e-9 && whole[1].defenses[1] == 1.5
+            && whole[3].defenses[2] == 1 && whole[4].tier == 10 && whole[4].defenses[2] == 2
+            && std::abs(whole[0].piercing[0] - 1.15) < 1e-9 && whole[0].piercing[1] == 1,
+        "every part of the ship on a higher tier");
+
+  auto low = armed, high = armed;
+  low.level = 20;
+  low.tier  = 9;
+  high.tier = 6;
+  const Ships fleet{low, armed, high};
+  Check(detail::FindShip(fleet, "S", 25) == &fleet[2] && detail::FindShip(fleet, "S", 1) == &fleet[0]
+            && !detail::FindShip(fleet, "T", 25) && !detail::FindShip({{.name = ""}}, "", 0),
+        "the battle's ship among the player's");
+
+  battle_summary::Summary battle;
+  battle.sides  = {Side{.name = "A", .result = "NIEDERLAGE", .ship = "S", .hull = 1000, .ship_level = 25},
+                   Side{.name = "B", .level = "75", .ship = "T", .hull = 1000, .hull_left = 56}};
+  battle.rounds = 9;
+  battle.time   = "22.12.2026 08:43:42";
+  battle.hull_out                = 944;
+  battle.hull_by_round           = {118, 118, 118, 118, 118, 118, 118, 118};
+  battle.table_dealt.standard    = {1600, 944, 0};
+  battle.table_taken.standard    = {100, 29, 0};
+  battle.table_taken.decays      = 1;
+  battle.table_taken.decay_round = 9;
+  // Without infusion every hit counts, and no rank is named.
+  const auto plain = Assess(battle, {}, {armed});
+  Check(plain.damage && plain.plans.empty() && plain.ship == "S, Stufe 5, Level 25" && plain.tiers.size() == 3
+            && plain.tiers[0].tier == 6 && std::abs(plain.tiers[0].more - 10) < 0.01
+            && plain.tiers[0].outcome == Outcome::kClose && plain.tiers[0].verdict == "knapp, nur mit Glück"
+            && plain.tiers[0].sure.empty() && plain.tiers[1].outcome == Outcome::kMostly
+            && plain.tiers[2].outcome == Outcome::kEnough,
+        "tiers up to the first that is enough");
+  Check(battle_advisor::Diagnose(battle, &plain).findings.back().detail.starts_with("Alle Teile auf Stufe 7: reicht"),
+        "the diagnosis names the tier");
+
+  // A ship that was destroyed also wins by lasting longer: its hull and the shield it had lost. The round limit does
+  // not wait for it.
+  auto sturdy  = armed;
+  sturdy.parts = {{.steps = {{.tier = 5, .hull = 100, .shield = 100}, {.tier = 6, .hull = 110, .shield = 110}}}};
+  auto shot                       = battle;
+  shot.sides[0].shield            = 500;
+  shot.sides[1].hull_left         = 160;
+  shot.hull_out                   = 840;
+  shot.table_taken                = {};
+  shot.table_taken.standard       = {2000, 1000, 0};
+  const auto longer = Assess(shot, {}, {sturdy});
+  // 1.1 the damage for (1100 of hull + 50 of shield) / 1000 of the time.
+  Check(std::abs(longer.tiers[0].more - 10) < 0.01 && std::abs(longer.tiers[0].safer - 15) < 0.01
+            && longer.tiers[0].outcome == Outcome::kClose
+            && longer.tiers[1].outcome == Outcome::kEnough
+            && longer.tiers[1].verdict.starts_with("reicht"),
+        "a ship that lasts longer");
+  auto weak               = shot;
+  weak.sides[1].hull_left = 150;
+  weak.hull_out           = 750;
+  const auto barely = Assess(weak, {}, {sturdy});
+  Check(barely.tiers[0].outcome == Outcome::kClose && barely.tiers[1].outcome == Outcome::kEnough
+            && barely.tiers[1].verdict.starts_with("reicht, "),
+        "the ship's protection counts as surely as its damage");
+  weak.sides[0].shield_left = 1;
+  Check(std::abs(Assess(weak, {}, {sturdy}).tiers[0].safer - 10) < 0.01, "a shield that held needs no more");
+  const auto limited = Assess(battle, {}, {sturdy});
+  Check(limited.tiers[0].outcome == plain.tiers[0].outcome && std::abs(limited.tiers[0].more - 10) < 0.01
+            && limited.tiers[0].safer > 9.9
+            && std::ranges::any_of(limited.notes, [](const auto& note) { return note.contains("Rundenlimit"); }),
+        "against the round limit only damage helps");
+
+  // With infusion, what the crew needs besides the ship. The second rank makes 60 % of 50 %.
+  const Roster roster{{.name = "Kapitän", .rank = 0, .level = 5, .shards = 100,
+                       .bridge = {.name = "Kraft", .text = "+{0:#} Kondensatoren.", .modifier = 94005, .operation = 1,
+                                  .target = 1, .values = {50000, 60000}, .chances = {1, 1}},
+                       .ranks = {{100, 5, {}}, {200, 10, {{"Metall", 100, 500}}}}}};
+  auto infused                 = battle;
+  infused.sides[1].hull_left   = 240;
+  infused.hull_out             = 760;
+  infused.hull_by_round        = std::vector<double>(8, 95);
+  infused.table_dealt          = {};
+  infused.table_dealt.standard = {1520, 0, 0};
+  infused.table_dealt.infusion = {760, 760, 0};
+  infused.bridge               = {{"Kapitän", "Kraft", ""}};
+  infused.fired                = {{"Kapitän", "Kraft", "50000", 1}};
+  const auto both = Assess(infused, roster, {armed});
+  Check(!both.damage && std::abs(both.needed - 65.79) < 0.01 && both.plans.size() == 1
+            && both.plans[0].outcome == Outcome::kNotEnough && both.tiers.size() == 3
+            && both.tiers[0].outcome == Outcome::kNotEnough
+            && both.tiers[0].sure == "auch nicht mit höchsten Rängen" && both.tiers[2].tier == 8
+            && both.tiers[2].sure == "Kapitän auf Rang 2",
+        "the ranks that make a tier sure");
+  Check(std::ranges::find(both.notes, "Mit der heutigen Crew reicht das Schiff allein auch auf Stufe 9 nicht sicher.")
+            != both.notes.end(),
+        "a ship that does not do it alone");
+  // The first tier that is enough is named, however far it is.
+  auto near                = infused;
+  near.sides[1].hull_left  = 160;
+  near.hull_out            = 840;
+  const auto far = Assess(near, {}, {armed});
+  Check(!far.known && far.tiers.size() == 4 && far.tiers[3].tier == 9 && far.tiers[3].outcome == Outcome::kEnough
+            && far.tiers[3].sure.empty(),
+        "the tier that is enough");
+  for (const auto& [summary, of] : {std::pair(battle, plain), std::pair(infused, both), std::pair(near, far)}) {
+    const auto view = battle_advisor::Window(summary, battle_advisor::Diagnose(summary, &of), &of,
+                                             battle_advisor::Tab::kCrew, nullptr, true);
+    Check(ViewText(view).contains("Dein Schiff: S, Stufe 5, Level 25"), "the ship's part of the window");
+    for (const auto& text : view.texts)
+      Check(text.y + text.height <= view.height && (text.after >= 0 || text.x + text.width <= view.width + 0.01f),
+            "every text is in the window");
+  }
+}
+
+// [ngo] battle_rating: how clearly a battle between two players' ships was decided.
+void BattleRating()
+{
+  using namespace battle_summary;
+  constexpr std::array<int32_t, 3> kLimits{70, 30, 10};
+  const auto battle = [](double mine, double theirs, double my_strength = 0, double their_strength = 0,
+                         int32_t rounds = 10) {
+    Summary summary;
+    summary.sides  = {Side{.name = "A", .result = mine > 0 ? "SIEG" : "NIEDERLAGE", .ship = "S",
+                           .strength = my_strength, .hull = 1000, .hull_left = mine},
+                      Side{.name = "B", .ship = "T", .strength = their_strength, .hull = 1000, .hull_left = theirs}};
+    summary.rounds = rounds;
+    return summary;
+  };
+  const auto verdict = [&](double mine, double theirs) {
+    return Rate(battle(mine, theirs), mine > 0, kLimits)->verdict;
+  };
+  Check(verdict(1000, 0) == "Vernichtender Sieg" && verdict(710, 0) == "Vernichtender Sieg"
+            && verdict(709, 0) == "Klarer Sieg" && verdict(300, 0) == "Klarer Sieg"
+            && verdict(299, 0) == "Knapper Sieg" && verdict(100, 0) == "Knapper Sieg"
+            && verdict(99, 0) == "Sieg um Haaresbreite",
+        "a win by the hull left, in the whole percent shown");
+  Check(verdict(0, 800) == "Haushohe Niederlage" && verdict(0, 500) == "Klare Niederlage"
+            && verdict(0, 220) == "Knappe Niederlage" && verdict(0, 5) == "Niederlage um Haaresbreite",
+        "a loss by the enemy's hull left");
+  Check(Rate(battle(180, 0), true, kLimits)->reason == "dir blieben 18 % Hülle"
+            && Rate(battle(0, 220), false, kLimits)->reason == "dem Gegner blieben 22 % Hülle"
+            && Rate(battle(4, 0), true, kLimits)->reason == "dir blieben unter 1 % Hülle",
+        "the hull behind the verdict");
+  Check(Rate(battle(500, 0), true, {90, 60, 20})->verdict == "Knapper Sieg", "own limits");
+
+  // A ship that was damaged when the battle began: the hull left counts from the undamaged one, as in the game, and the
+  // verdict from what it began with.
+  auto damaged               = battle(950, 0);
+  damaged.sides[0].hull_full = 1250;
+  damaged.sides[1].hull_full = 1000;
+  Check(Rate(damaged, true, kLimits)->verdict == "Vernichtender Sieg"
+            && Rate(damaged, true, kLimits)->reason == "dir blieben 76 % Hülle, 4 % verloren",
+        "the undamaged hull in the rating");
+  const auto healthy = Layout(damaged, true);
+  Check(ViewText(healthy).contains("Gegner in Runde 10 zerstört · dir blieben 76 % Hülle, 4 % verloren\n")
+            && ViewText(healthy).contains("Hülle | 76 % | Hülle | 0 %\n")
+            && !ViewText(healthy).contains("von der Hülle zu Beginn"),
+        "the undamaged hull in the summary");
+  const auto lost = std::ranges::find(healthy.boxes, std::string(kRed), &Box::color);
+  Check(lost != healthy.boxes.end() && lost + 1 != healthy.boxes.end() && (lost + 1)->color == kGreen
+            && std::abs(lost->width / (lost - 1)->width - 0.8f) < 0.001f
+            && std::abs((lost + 1)->width / (lost - 1)->width - 0.76f) < 0.001f,
+        "what the battle took behind what is left");
+  Check(battle_advisor::Diagnose(damaged).findings[1].detail == "Dir blieben 76 % Hülle (4 % verloren).",
+        "the undamaged hull in the diagnosis");
+  auto fresh               = damaged;
+  fresh.sides[0].hull_full = 1000;
+  Check(ViewText(Layout(fresh, true)).contains("dir blieben 95 % Hülle\n"), "a ship that began undamaged");
+  fresh.sides[0].hull_full = 0;
+  Check(ViewText(Layout(fresh, true)).contains("Du nach dem Kampf (von der Hülle zu Beginn)"),
+        "an undamaged hull that is not known");
+
+  const auto draw = Rate(battle(410, 550), true, kLimits);
+  Check(draw->verdict == "Unentschieden" && draw->reason == "dir blieben 41 %, dem Gegner 55 % Hülle"
+            && draw->outcome == Rating::Outcome::kDraw && draw->notes.empty()
+            && Rate(battle(0, 0), false, kLimits)->reason == "beide Schiffe wurden zerstört",
+        "both surviving or both destroyed is a draw");
+
+  using Notes = std::vector<std::string>;
+  Check(Rate(battle(180, 0, 2.1e9, 3e9), true, kLimits)->notes
+            == Notes{"Überraschungssieg: Der Gegner war 42 % stärker (3 Mrd zu 2,1 Mrd)"},
+        "a win against a stronger ship is a surprise");
+  Check(Rate(battle(180, 0, 100, 119), true, kLimits)->notes.empty()
+            && Rate(battle(180, 0, 300, 100), true, kLimits)->notes.empty()
+            && Rate(battle(180, 0, 0, 100), true, kLimits)->notes.empty(),
+        "no surprise when about equal, when stronger, or without the strengths");
+  Check(Rate(battle(0, 220, 4e9, 3e9), false, kLimits)->notes
+            == Notes{"Unerwartete Niederlage: Der Gegner war 25 % schwächer (3 Mrd zu 4 Mrd)",
+                     "Was hat gefehlt? Etwa 3 Runden mehr bei gleichem Schaden"},
+        "a loss against a weaker ship, and the rounds missing");
+  const auto missing = [&](double theirs) { return Rate(battle(0, theirs), false, kLimits)->notes.at(0); };
+  Check(missing(50) == "Was hat gefehlt? Etwa eine Runde mehr bei gleichem Schaden"
+            && missing(900) == "Was hat gefehlt? Weit mehr als 20 Runden bei gleichem Schaden"
+            && missing(1000) == "Was hat gefehlt? Die Hülle des Gegners blieb unversehrt"
+            && Rate(battle(0, 500, 0, 0, 0), false, kLimits)->notes.empty(),
+        "the guess of the rounds missing");
+
+  // The report lists the other side first: the game's word on who won tells the player's side.
+  const auto swapped = Rate(battle(220, 0), false, kLimits);
+  Check(swapped->verdict == "Knappe Niederlage" && swapped->reason == "dem Gegner blieben 22 % Hülle",
+        "the player's side is the one that lost");
+  Summary armada        = battle(180, 0);
+  armada.armada_players = 3;
+  Check(!Rate(armada, true, kLimits) && !Rate(Summary{}, true, kLimits), "no rating for an armada or without sides");
+
+  auto shown = battle(180, 0, 2.1e9, 3e9);
+  Check(!ViewText(Layout(shown, true)).contains("Knapper Sieg"), "no rating unless it is set");
+  shown.rating = Rate(shown, true, kLimits);
+  const auto rated = Layout(shown, true);
+  Check(ViewText(rated).starts_with("SIEG   S gegen B ()\nKnapper Sieg – dir blieben 18 % Hülle\nÜberraschungssieg: ")
+            && RunOf(rated, "Knapper Sieg – dir blieben 18 % Hülle").color == kGreen,
+        "the rating right below the result");
+
+  toml::table effective;
+  const auto  defaults = Config::Parse(toml::table{}, effective, false);
+  Check(defaults->ui.battle_rating && defaults->ui.battle_rating_limits == kLimits
+            && effective["ngo"]["battle_rating_limits"].value<std::string>() == "70, 30, 10",
+        "on by default, recorded under [ngo]");
+  const auto limits = [&](std::string_view text) {
+    return Config::Parse(toml::parse("[ngo]\nbattle_rating_limits = \"" + std::string(text) + "\""), effective, false)
+        ->ui.battle_rating_limits;
+  };
+  Check(limits("80,50, 5") == std::array<int32_t, 3>{80, 50, 5} && limits("30, 70, 10") == kLimits
+            && limits("70, 30") == kLimits && limits("70, 30, 10, 5") == kLimits && limits("70, 30, x") == kLimits
+            && limits("100, 30, 10") == kLimits && limits("") == kLimits,
+        "own limits only when they step down");
+}
+
+// The statistics kept for good: each day the day book drops, once, with its resources in a running total.
+void LifetimeStats()
+{
+  using namespace session_stats;
+  using battle_stats::Kind;
+  using lifetime_stats::Archive;
+  const auto     day   = battle_stats::DayFromKey("2026-12-09").value();
+  constexpr auto kNoon = int64_t{12} * 3600;
+
+  Book book;
+  book.AddBattle(1, day * 86400 + kNoon, 5, Group::kRaid, Kind::kRaid, true, true, {}, 0);
+  book.AddBattle(2, day * 86400 + kNoon, 5, Group::kPlayer, Kind::kPlayer, false, false, {"Kirk"}, 0);
+  book.Played(900, day * 86400 + kNoon, day * 86400 + kNoon + 60, 5);
+  book.Moved(900, day * 86400 + kNoon, 5, {{7, 100}, {kFactions[0].reputation, 50}}, {{8, 30}}, 3, 50);
+  book.AddBattle(3, (day + 1) * 86400 + kNoon, 5, Group::kRaid, Kind::kRaid, true, true, {}, 0);
+  book.Moved(0, (day + 1) * 86400 + kNoon, 5, {{7, 11}}, {}, 1, 0);
+
+  Archive archive;
+  Check(archive.KeepExpired(book, day + 13) == 0 && archive.Lines().empty(), "a day the book keeps is not taken in");
+  Check(archive.KeepExpired(book, day + 14) == 1 && archive.KeepExpired(book, day + 14) == 0
+            && archive.Gained().at(7) == 100,
+        "a day the book drops is taken in once, also when the book still has it after a crash");
+  book.Prune(day + 14);
+  Check(!book.Days().contains(day) && book.Days().contains(day + 1), "the book drops just the day taken in");
+  Check(archive.KeepExpired(book, day + 15) == 1 && archive.Gained().at(7) == 111 && archive.Spent().at(8) == 30,
+        "the resources add up over the days");
+
+  // The battle statistics' old file: only days the book does not have.
+  battle_stats::Store old;
+  old.Add({.id = 20, .kind = Kind::kRaid, .won = false, .lost = {"Spock"}}, day - 5);
+  old.Add({.id = 21, .kind = Kind::kHostile, .won = true}, day + 1);
+  std::ostringstream old_text;
+  old_text << old.ToToml();
+  Check(archive.Import(toml::parse(old_text.str()), book) == 1, "a day of the old statistics is taken over");
+
+  std::ostringstream text;
+  text << archive.ToToml();
+  const auto back = Archive::FromToml(toml::parse(text.str()));
+  Check(back.has_value() && back->Lines().size() == 3 && back->Gained() == archive.Gained()
+            && back->Spent() == archive.Spent(),
+        "the file keeps the days and the totals");
+  const auto& line = back->Lines().at(day);
+  Check(line.counts.total.battles == 2 && line.counts[Group::kRaid].wins == 1 && line.counts[Group::kPlayer].losses == 1
+            && line.counts[Kind::kRaid].battles == 1 && line.counts.rewarded == 1 && line.lost.at("Kirk") == 1
+            && line.chests == 3 && line.seconds == 60 && line.reputation == 50,
+        "a day's line keeps battles, losses, chests, time and reputation");
+  Check(back->Lines().at(day - 5).lost.at("Spock") == 1 && back->Lines().at(day - 5).counts.Ungrouped() == 1,
+        "an old day knows its battles by kind only");
+  Check(!Archive::FromToml(toml::table{}) && !Archive::FromToml(toml::parse("version = 2\n[days]"))
+            && !Archive::FromToml(toml::parse("version = 1\n[days]\nmorgen = {}")),
+        "a file that is not understood is not taken for an empty one");
+
+  // A day book that cannot be read is renamed, not written over.
+  Check(Book::Readable(Book{}.ToToml()) && !Book::Readable(toml::table{}) && !Book::Readable(toml::parse("days = 1")),
+        "an empty day book is readable, another file is not");
+  const auto folder = std::filesystem::temp_directory_path() / "stfc_lifetime_stats_test";
+  std::filesystem::remove_all(folder);
+  std::filesystem::create_directories(folder);
+  const auto file = folder / "book.toml";
+  const auto time = day * 86400 + kNoon + 61;
+  std::ofstream(file, std::ios::binary) << "[days";
+  const auto aside = SetAside(file, time);
+  Check(aside && aside->filename() == "book_unlesbar_2026-12-09_120101.toml" && !std::filesystem::exists(file)
+            && std::filesystem::file_size(*aside) == 5,
+        "an unreadable file is kept under a new name");
+  std::ofstream(file, std::ios::binary) << "x";
+  Check(!SetAside(file, time) && std::filesystem::file_size(*aside) == 5 && std::filesystem::exists(file),
+        "a file set aside earlier is never replaced");
+  Check(!SetAside(folder / "missing.toml", time), "nothing to set aside");
+  std::filesystem::remove_all(folder);
+}
+
 int main()
 {
   ShipHints();
@@ -3227,14 +5323,30 @@ int main()
   DailyFactionSettings();
   DefenseSchedule();
   TerritorySchedule();
+  BattleRating();
+  LifetimeStats();
   DailyReminders();
+  FreeChests();
+  Briefing();
   FleetBar();
   ChatHighlight();
   NgoSection();
   Announcements();
   BattleSummary();
+  BattleSummaryLayout();
+  BattleSummaryTime();
+  BattleAdvisor();
+  BattleCrew();
+  BattleShip();
+  BattleHelpers();
+  BattleTech();
+  BattleFittings();
+  BattleResearch();
   BattleStats();
   SessionStats();
+  Logbook();
+  AlphaParts();
+  Medals();
   OfficerTabs();
   WarModeLists();
   RaidList();

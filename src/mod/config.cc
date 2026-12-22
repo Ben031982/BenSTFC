@@ -163,6 +163,9 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "shield_reminders"},
     {"ui", "chest_reminder"},
     {"ui", "buff_reminder"},
+    {"ui", "free_chests"},
+    {"ui", "briefing"},
+    {"ui", "medal_notice"},
     {"ui", "fleet_bar"},
     {"ui", "fleet_bar_side"},
     {"ui", "fleet_bar_compact"},
@@ -177,6 +180,8 @@ constexpr std::pair<std::string_view, std::string_view> kNgoSettings[] = {
     {"ui", "announcements"},
     {"ui", "announcement_max_days"},
     {"ui", "battle_summary"},
+    {"ui", "battle_rating"},
+    {"ui", "battle_rating_limits"},
     {"ui", "battle_stats_reset_hour"},
     {"ui", "session_stats"},
     {"ui", "refinery_all"},
@@ -425,6 +430,33 @@ std::vector<int32_t> ReadReminderMinutes(Reader& reader, std::string_view key, c
   return minutes;
 }
 
+// "70, 30, 10": three hull percents from 99 to 1, each below the one before; anything else is the default.
+std::array<int32_t, 3> ReadRatingLimits(Reader& reader)
+{
+  constexpr std::array<int32_t, 3> kDefault{70, 30, 10};
+  const auto                       value = reader.Get<std::string>("ui", "battle_rating_limits", "70, 30, 10");
+  std::array<int32_t, 3>           limits{};
+  size_t                           count    = 0;
+  int32_t                          previous = 100;
+  for (const auto& token : StrSplit(value, ',')) {
+    const auto text         = StripAsciiWhitespace(token);
+    int32_t    limit        = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), limit);
+    if (count == limits.size() || error != std::errc{} || end != text.data() + text.size() || limit < 1
+        || limit >= previous) {
+      count = 0;
+      break;
+    }
+    limits[count++] = previous = limit;
+  }
+  if (count != limits.size()) {
+    spdlog::warn("invalid config value ui.battle_rating_limits: '{}'; using 70, 30, 10", value);
+    limits = kDefault;
+  }
+  reader.Record("ui", "battle_rating_limits", std::format("{}, {}, {}", limits[0], limits[1], limits[2]));
+  return limits;
+}
+
 // A comma list of kKnownFactions, or "none", which wins over the others. Blank means all of them.
 std::vector<std::string> ReadFactions(Reader& reader)
 {
@@ -466,7 +498,8 @@ FleetNotifications ReadFleetNotifications(Reader& reader)
       {"cargo_full", &FleetNotifications::cargo_full}, {"mining_done", &FleetNotifications::mining_done},
       {"destroyed", &FleetNotifications::destroyed},   {"protected_cargo", &FleetNotifications::protected_cargo},
       {"building", &FleetNotifications::building},     {"research", &FleetNotifications::research},
-      {"ship_built", &FleetNotifications::ship_built},
+      {"ship_built", &FleetNotifications::ship_built}, {"ship_tier_up", &FleetNotifications::ship_tier_up},
+      {"away_team", &FleetNotifications::away_team},
   };
   FleetNotifications wanted;
   for (const auto& token : StrSplit(reader.Get<std::string>("ui", "fleet_notifications", ""), ',')) {
@@ -476,7 +509,7 @@ FleetNotifications ReadFleetNotifications(Reader& reader)
     const auto found = std::ranges::find(kNames, text, &std::pair<std::string_view, bool FleetNotifications::*>::first);
     if (found == std::end(kNames)) {
       spdlog::warn("invalid config value ui.fleet_notifications: '{}'; ignoring it (expected repair, arrived, "
-                   "cargo_full, mining_done, destroyed, protected_cargo, building, research or ship_built)",
+                   "cargo_full, mining_done, destroyed, protected_cargo, building, research, ship_built, ship_tier_up or away_team)",
                    text);
       continue;
     }
@@ -1249,6 +1282,9 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
               [](int32_t v) { return v == 0 || v == 30 || v == 60 || v == 120 || v == 180; });
   r.ReadValid("ui", "buff_reminder", u.buff_reminder,
               [](int32_t v) { return v == 0 || v == 5 || v == 10 || v == 15 || v == 30; });
+  r.Read("ui", "free_chests", u.free_chests);
+  r.Read("ui", "briefing", u.briefing);
+  r.Read("ui", "medal_notice", u.medal_notice);
   r.Read("ui", "fleet_bar", u.fleet_bar);
   r.Choose("ui", "fleet_bar_side", u.fleet_bar_side, kFleetBarSide);
   r.Read("ui", "fleet_bar_compact", u.fleet_bar_compact);
@@ -1267,6 +1303,8 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "announcements", u.announcements);
   r.ReadValid("ui", "announcement_max_days", u.announcement_max_days, [](int32_t v) { return v >= 1 && v <= 365; });
   r.Read("ui", "battle_summary", u.battle_summary);
+  r.Read("ui", "battle_rating", u.battle_rating);
+  u.battle_rating_limits = ReadRatingLimits(r);
   r.ReadValid("ui", "battle_stats_reset_hour", u.battle_stats_reset_hour, [](int32_t v) { return v >= 0 && v <= 23; });
   r.Read("ui", "session_stats", u.session_stats);
   r.Read("ui", "refinery_all", u.refinery_all);

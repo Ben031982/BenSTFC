@@ -13,9 +13,11 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <format>
 #include <functional>
 #include <iterator>
@@ -314,6 +316,8 @@ struct Label {
   std::string key;
   std::string text;
   bool        reputation = false;
+  // False when the text is only the game's internal or English name.
+  bool        known      = true;
 };
 
 inline std::string_view Rarity(char digit)
@@ -475,10 +479,10 @@ inline Label LabelOf(std::string_view id, std::string_view plain, std::string_vi
     if (rest == internal || plain == internal)
       return own(std::string(german));
   if (!plain.empty() && plain != id && !plain.starts_with("Resource_"))
-    return own(std::string(plain));
+    return {std::string(id), std::string(plain), false, false};
   std::string text(rest);
   std::ranges::replace(text, '_', ' ');
-  return own(text);
+  return {std::string(id), std::move(text), false, false};
 }
 
 // One row of the loot list: a resource, or several summed under one label.
@@ -1170,6 +1174,62 @@ struct Day {
   }
 };
 
+// Tallies as [battles, wins, losses] each, and amounts by resource id, as the statistics' files keep them.
+inline toml::array TallyArray(const auto& list)
+{
+  toml::array array;
+  for (const auto& tally : list)
+    array.push_back(toml::array{tally.battles, tally.wins, tally.losses});
+  return array;
+}
+
+inline toml::table AmountTable(const std::map<int64_t, int64_t>& map)
+{
+  toml::table table;
+  for (const auto& [id, amount] : map)
+    if (amount != 0)
+      table.insert(std::to_string(id), amount);
+  return table;
+}
+
+inline void ReadTallies(const toml::node_view<const toml::node>& node, auto& list)
+{
+  const auto* array = node.as_array();
+  for (size_t i = 0; array && i < array->size() && i < list.size(); ++i)
+    if (const auto* values = array->get(i)->as_array(); values && values->size() == 3)
+      list[i] = {values->get(0)->value_or(0), values->get(1)->value_or(0), values->get(2)->value_or(0)};
+}
+
+inline void ReadAmounts(const toml::node_view<const toml::node>& node, std::map<int64_t, int64_t>& map)
+{
+  if (const auto* table = node.as_table())
+    for (const auto& [key, value] : *table) {
+      int64_t    id     = 0;
+      const auto text   = key.str();
+      const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id);
+      if (parsed.ec == std::errc() && parsed.ptr == text.data() + text.size())
+        if (const auto amount = value.value<int64_t>(); amount && *amount != 0)
+          map[id] = *amount;
+    }
+}
+
+// Renames a file that cannot be read to "<name>_unlesbar_<date>_<time>.toml" beside it (`local` in seconds), so it is
+// not written over. The new path, or nothing when that failed and the file is still where it was.
+inline std::optional<std::filesystem::path> SetAside(const std::filesystem::path& path, int64_t local)
+{
+  const std::chrono::sys_seconds time{std::chrono::seconds{local}};
+  auto                           aside = path;
+  aside.replace_filename(path.stem().string() + std::format("_unlesbar_{:%Y-%m-%d_%H%M%S}", time)
+                         + path.extension().string());
+  std::error_code error;
+  if (std::filesystem::exists(aside, error) || error)
+    return std::nullopt;
+  std::filesystem::rename(path, aside, error);
+  if (error)
+    return std::nullopt;
+  return aside;
+}
+
 // The game days the sessions saw, kept for kKeptDays, and the ids of the last battles counted, so a battle the game
 // lists again (also after a restart) is not counted twice. The game day starts at `reset` local time.
 class Book
@@ -1253,9 +1313,13 @@ public:
     }
   }
 
-  // Drops the days before the last kKeptDays up to `today`.
+  // Whether `day` is before the last kKeptDays up to `today`.
+  static bool Expired(int64_t day, int64_t today)
+  { return day <= today - kKeptDays; }
+
+  // Drops the expired days.
   void Prune(int64_t today)
-  { std::erase_if(days_, [&](const auto& entry) { return entry.first <= today - kKeptDays; }); }
+  { std::erase_if(days_, [&](const auto& entry) { return Expired(entry.first, today); }); }
 
   // The day, or an empty one.
   Day Of(int64_t day) const
@@ -1300,19 +1364,6 @@ public:
 
   toml::table ToToml() const
   {
-    const auto tallies = [](const auto& list) {
-      toml::array array;
-      for (const auto& tally : list)
-        array.push_back(toml::array{tally.battles, tally.wins, tally.losses});
-      return array;
-    };
-    const auto amounts = [](const std::map<int64_t, int64_t>& map) {
-      toml::table table;
-      for (const auto& [id, amount] : map)
-        if (amount != 0)
-          table.insert(std::to_string(id), amount);
-      return table;
-    };
     toml::table root;
     root.insert("version", 1);
     toml::array ids;
@@ -1325,8 +1376,8 @@ public:
       entry.insert("seconds", day.seconds);
       entry.insert("chests", day.chests);
       entry.insert("rewarded", day.counts.rewarded);
-      entry.insert("groups", tallies(day.counts.groups));
-      entry.insert("kinds", tallies(day.counts.kinds));
+      entry.insert("groups", TallyArray(day.counts.groups));
+      entry.insert("kinds", TallyArray(day.counts.kinds));
       toml::array hours, reputation;
       for (size_t i = 0; i < 24; ++i) {
         hours.push_back(day.hours[i]);
@@ -1338,12 +1389,12 @@ public:
       for (const auto& [name, count] : day.lost)
         lost.insert(name, count);
       entry.insert("lost", std::move(lost));
-      entry.insert("gained", amounts(day.gained));
-      entry.insert("spent", amounts(day.spent));
+      entry.insert("gained", AmountTable(day.gained));
+      entry.insert("spent", AmountTable(day.spent));
       toml::table sources;
       for (size_t i = 0; i < kSources; ++i)
         if (!day.sources[i].empty())
-          sources.insert(kSourceKeys[i], amounts(day.sources[i]));
+          sources.insert(kSourceKeys[i], AmountTable(day.sources[i]));
       if (!sources.empty())
         entry.insert("sources", std::move(sources));
       toml::array sessions;
@@ -1365,26 +1416,13 @@ public:
     return root;
   }
 
+  // Whether `root` is a day book at all: ToToml always writes its days, also when there are none.
+  static bool Readable(const toml::table& root)
+  { return root["days"].is_table(); }
+
   // Reads what ToToml wrote; what does not fit is left out.
   static Book FromToml(const toml::table& root)
   {
-    const auto read_tallies = [](const toml::node_view<const toml::node>& node, auto& list) {
-      const auto* array = node.as_array();
-      for (size_t i = 0; array && i < array->size() && i < list.size(); ++i)
-        if (const auto* values = array->get(i)->as_array(); values && values->size() == 3)
-          list[i] = {values->get(0)->value_or(0), values->get(1)->value_or(0), values->get(2)->value_or(0)};
-    };
-    const auto read_amounts = [](const toml::node_view<const toml::node>& node, std::map<int64_t, int64_t>& map) {
-      if (const auto* table = node.as_table())
-        for (const auto& [key, value] : *table) {
-          int64_t    id     = 0;
-          const auto text   = key.str();
-          const auto parsed = std::from_chars(text.data(), text.data() + text.size(), id);
-          if (parsed.ec == std::errc() && parsed.ptr == text.data() + text.size())
-            if (const auto amount = value.value<int64_t>(); amount && *amount != 0)
-              map[id] = *amount;
-        }
-    };
     Book book;
     if (const auto* ids = root["recent"].as_array())
       for (const auto& node : *ids)
@@ -1400,8 +1438,8 @@ public:
         day.seconds                                 = entry["seconds"].value_or(int64_t{0});
         day.chests                                  = entry["chests"].value_or(0);
         day.counts.rewarded                         = entry["rewarded"].value_or(0);
-        read_tallies(entry["groups"], day.counts.groups);
-        read_tallies(entry["kinds"], day.counts.kinds);
+        ReadTallies(entry["groups"], day.counts.groups);
+        ReadTallies(entry["kinds"], day.counts.kinds);
         for (const auto& tally : day.counts.kinds)
           day.counts.total += tally;
         const auto* hours      = entry["hours"].as_array();
@@ -1416,10 +1454,10 @@ public:
           for (const auto& [name, count] : *lost)
             if (const auto value = count.value<int32_t>(); value && *value > 0)
               day.lost[std::string(name.str())] = *value;
-        read_amounts(entry["gained"], day.gained);
-        read_amounts(entry["spent"], day.spent);
+        ReadAmounts(entry["gained"], day.gained);
+        ReadAmounts(entry["spent"], day.spent);
         for (size_t i = 0; i < kSources; ++i)
-          read_amounts(entry["sources"][kSourceKeys[i]], day.sources[i]);
+          ReadAmounts(entry["sources"][kSourceKeys[i]], day.sources[i]);
         if (const auto* sessions = entry["sessions"].as_array())
           for (const auto& row_node : *sessions) {
             const auto* row = row_node.as_table();

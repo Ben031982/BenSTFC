@@ -676,6 +676,11 @@ enum class CanvasRenderMode : int32_t {
   ScreenSpaceOverlay = 0,
 };
 
+#ifdef NGO_ALPHA
+// alpha_report.cc: logs the mod's button under a click.
+void AlphaMouseHit(unity::RectTransform* rect);
+#endif
+
 // The mouse is over `rect`, on the canvas it is drawn on. The mod's panels read their clicks themselves.
 inline bool MouseOver(unity::RectTransform* rect)
 {
@@ -688,7 +693,12 @@ inline bool MouseOver(unity::RectTransform* rect)
   if (canvas && canvas->Get<"renderMode", CanvasRenderMode>() != CanvasRenderMode::ScreenSpaceOverlay)
     camera = canvas->Get<"worldCamera", unity::Camera*>();
   const auto mouse = unity::Input::mousePosition();
-  return RectTransformUtility::Class::Call<"RectangleContainsScreenPoint",
-                                           bool(unity::RectTransform*, unity::Vector2, unity::Camera*)>(
+  const bool over = RectTransformUtility::Class::Call<"RectangleContainsScreenPoint",
+                                                      bool(unity::RectTransform*, unity::Vector2, unity::Camera*)>(
       rect, unity::Vector2{mouse.x, mouse.y}, camera);
+#ifdef NGO_ALPHA
+  if (over)
+    AlphaMouseHit(rect);
+#endif
+  return over;
 }

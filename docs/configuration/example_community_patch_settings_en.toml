@@ -339,8 +339,8 @@ fleet_bar_protected_red = 1.0
 # Windows notifications when one of your ships 1 to 8 changes state (comma separated): repair (repair done), arrived
 # (warp or impulse ended), cargo_full (cargo hold full while mining), mining_done, destroyed, protected_cargo (the
 # protected cargo dot turns amber or red while mining). Also when a job
-# finishes: building (a station building), research, ship_built (a ship construction). Blank means none. Also while
-# fleet_bar is hidden or off. German text.
+# finishes: building (a station building), research, ship_built (a ship construction), ship_tier_up (a ship's tier-up),
+# away_team (an away team's assignment). Blank means none. Also while fleet_bar is hidden or off. German text.
 fleet_notifications = ""
 
 # Send [ui] notify_banner_types and fleet_notifications only while the game window is not in front (Windows)
@@ -366,15 +366,24 @@ announcements = true
 # Days after which an announcement disappears on its own, from 1 to 365
 announcement_max_days = 7
 
-# A summary of an opened battle report next to it: result, rounds, hits, crits, damage dealt and taken (with the hull
-# repaired during the battle), hull afterwards, bridge crew and loot. It is drawn at fleet_bar_scale. German text.
+# A summary of an opened battle report between the ships: what decided the battle, hull and shield left on both sides,
+# damage by type with the share blocked. Its "Details" button unfolds the crew and tech with what they did, and loot. It
+# is drawn at fleet_bar_scale. German text.
 battle_summary = true
+
+# In that summary, how clearly a battle between two players' ships was decided, by the hull the winner has left, with a
+# note when the weaker ship won and, after a loss, roughly how many rounds were missing. German text.
+battle_rating = true
+
+# The rating's steps in percent: above the first crushing, from the second clear, from the third close, below that by a
+# hair's breadth.
+battle_rating_limits = "70, 30, 10"
 
 # Statistics: a "Statistik" button in the own profile's title bar opens a large panel with the tabs Sitzung
 # (session), Heute (today) and Woche (week): battles by enemy group, loot, reputation, chests, time played, own
 # ships lost and event places, from what the game receives anyway, without asking the server. A day book per game
-# day is kept in community_patch_session_history.toml (14 days); on Windows the open tab can be copied as an image
-# for Discord. German text.
+# day is kept in community_patch_session_history.toml (14 days), older days stay as a short line in
+# community_patch_lifetime.toml; on Windows the open tab can be copied as an image for Discord. German text.
 session_stats = true
 
 # The local hour the statistics' game day starts at, 0 to 23; a week starts on Monday at that hour.
@@ -435,6 +444,19 @@ chest_reminder = 60
 # Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
 # The daily "7-Tage-Serie" streak gets none. Follows notify_only_in_background. Windows only; the text is German.
 buff_reminder = 10
+
+# Send a Windows notification when free chests can be collected in the shop, at most every 30 minutes. Chests locked for
+# 30 minutes or less never count. Follows notify_only_in_background. Windows only; the text is German.
+free_chests = true
+
+# Show a card "Lagebericht" in the station, system and galaxy views after half an hour or more away: attacks on your
+# station and ships lost meanwhile, what can be done now, and what ends soon. It stays until you close it; the NGO
+# settings panel opens it at any time. The text is German.
+briefing = true
+
+# Show a card for a few seconds when you earn one of the NGO medals ("Orden") or their next level. The medals come from
+# the statistics (session_stats); their tab in the statistics panel stays also when this is off. The text is German.
+medal_notice = true
 
 # Subgroup: Loading screen
 # ------------------------

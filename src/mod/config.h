@@ -124,16 +124,18 @@ struct FleetNotifications {
   bool destroyed   = false;
   // While mining, the cargo went beyond the protected cargo.
   bool protected_cargo = false;
-  // A station building, a research or a ship construction finished.
-  bool building   = false;
-  bool research   = false;
-  bool ship_built = false;
+  // A station building, a research, a ship construction, a ship's tier-up or an away team's assignment finished.
+  bool building     = false;
+  bool research     = false;
+  bool ship_built   = false;
+  bool ship_tier_up = false;
+  bool away_team    = false;
 
   // One of the ship changes the fleet bar watches.
   bool AnyShip() const
   { return repaired || arrived || cargo_full || mining_done || destroyed || protected_cargo; }
   bool Any() const
-  { return AnyShip() || building || research || ship_built; }
+  { return AnyShip() || building || research || ship_built || ship_tier_up || away_team; }
 };
 
 enum class MissionHudVisibility {
@@ -473,6 +475,12 @@ public:
     int32_t chest_reminder = 60;
     // Minutes before a buff the game shows by name ends to send a Windows notification: 5, 10, 15 or 30; 0 for none.
     int32_t buff_reminder = 10;
+    // A Windows notification when free chests with a lock of more than 30 minutes can be collected in the shop.
+    bool free_chests = true;
+    // A card after half an hour or more away: what happened, what can be done, what ends soon.
+    bool briefing = true;
+    // A card for a few seconds when one of the medals from the statistics is new.
+    bool medal_notice = true;
     // The ships 1 to 8 with status and remaining time at the side of the system and galaxy views.
     bool         fleet_bar         = true;
     FleetBarSide fleet_bar_side    = FleetBarSide::kLeft;
@@ -495,6 +503,10 @@ public:
     int32_t announcement_max_days = 7;
     // A summary of an opened battle report next to it.
     bool battle_summary = true;
+    // In it, how clearly a battle between two players' ships was decided, by the hull percent the winner has left:
+    // above the first crushing, from the second clear, from the third close, below by a hair's breadth.
+    bool                   battle_rating = true;
+    std::array<int32_t, 3> battle_rating_limits{70, 30, 10};
     // The statistics' game day starts at this local hour, a week on Monday at that hour.
     int32_t battle_stats_reset_hour = 5;
     // The statistics of the current session, today and this week (battles, loot, reputation, events), with a day

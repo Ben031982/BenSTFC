@@ -9,6 +9,7 @@
 // the game's order.
 
 #include "config.h"
+#include "config_save.h"
 #include "features/features.h"
 #include "file.h"
 #include "mod.h"
@@ -212,6 +213,7 @@ void SavePinnedShips(const std::vector<std::vector<std::string>>& names)
     }
   }
 
+  BackUpConfigText(path, settings, updated);
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out << updated;
   if (!out)

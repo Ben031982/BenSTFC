@@ -8,6 +8,7 @@
 
 #include "config.h"
 #include "features/defense_schedule.h"
+#include "features/briefing.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
 #include "features/territory_schedule.h"
@@ -488,3 +489,6 @@ std::time_t GameTerritoriesReadAt()
 { return Config::Get().ui.defenses_from_game ? game_territories_read : 0; }
 
 const Feature kGameDefenses{"GameDefenses", nullptr, nullptr, GameDefensesFrame};
+
+int64_t BriefingShield()
+{ return GameDefensesShieldLeft().value_or(0); }

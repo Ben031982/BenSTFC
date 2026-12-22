@@ -47,8 +47,8 @@ fleet_bar_protected_red = 1.0
 
 # Bei: repair, arrived, cargo_full, mining_done, destroyed, protected_cargo (der Punkt der geschützten Fracht wird
 # gelb oder rot); dazu fertige Aufträge: building (Gebäude der Station), research (Forschung), ship_built
-# (Schiffsbau). Leer = keine
-fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, protected_cargo, building, research, ship_built"
+# (Schiffsbau), ship_tier_up (Schiffsaufstieg), away_team (Außeneinsatz). Leer = keine
+fleet_notifications = "repair, arrived, cargo_full, mining_done, destroyed, protected_cargo, building, research, ship_built, ship_tier_up, away_team"
 
 # Nur melden, wenn das Spiel nicht im Vordergrund ist
 notify_only_in_background = true
@@ -63,6 +63,18 @@ chest_reminder = 60
 # Buff läuft ab: Meldung so viele Minuten vor dem Ende eines Buffs, den das Spiel mit Namen zeigt
 # (5, 10, 15 oder 30; 0 = aus). Die „7-Tage-Serie“ bekommt keine Meldung
 buff_reminder = 10
+
+# Gratis-Truhen: Meldung, wenn kostenlose Truhen im Shop abholbar sind, höchstens alle 30 Minuten. Truhen mit einer
+# Sperrzeit bis 30 Minuten (10-Minuten-Truhen) zählen nicht
+free_chests = true
+
+# Lagebericht: Karte nach dem Einloggen, wenn du mindestens 30 Minuten weg warst: Angriffe auf deine Station und
+# zerstörte Schiffe, was du jetzt tun kannst und was bald abläuft (false = aus). ALT-E öffnet sie jederzeit
+briefing = true
+
+# NGO-Orden: kurze Meldung bei einem neuen Orden oder einer neuen Stufe (false = aus). Die Orden selbst stehen in der
+# Statistik (session_stats) im Reiter „Orden“
+medal_notice = true
 
 # --- Chat ---
 
@@ -134,13 +146,21 @@ galaxy_zoom_speed = 5.0
 
 # --- Kampf ---
 
-# Kurzfassung im Kampfbericht: Crew, Runden, Schaden, Beute
+# Kurzfassung im Kampfbericht: was entschieden hat, Schaden und Abwehr nach Art; der Knopf „Details“ klappt Crew mit
+# Wirkung, Tech und Beute auf
 battle_summary = true
+
+# Darin bei PvP (Schiff gegen Schiff): wie klar der Kampf entschieden wurde, nach der Resthülle des Siegers
+battle_rating = true
+
+# Grenzen der Stufen in Prozent: über der ersten „vernichtend“, ab der zweiten „klar“, ab der dritten „knapp“,
+# darunter „um Haaresbreite“
+battle_rating_limits = "70, 30, 10"
 
 # Statistik: Knopf "Statistik" im eigenen Spielerprofil mit den Reitern Sitzung, Heute und Woche: Kämpfe nach
 # Gegnergruppe, Beute, Ruf, Kisten, Spielzeit, eigene Verluste und Event-Plätze, ohne Anfragen an den Server. Ein
-# Tagesbuch je Spieltag liegt in community_patch_session_history.toml (14 Tage); unter Windows "Für Discord
-# kopieren" als Bild.
+# Tagesbuch je Spieltag liegt in community_patch_session_history.toml (14 Tage), ältere Tage bleiben als
+# Kurzfassung in community_patch_lifetime.toml; unter Windows "Für Discord kopieren" als Bild.
 session_stats = true
 
 # Stunde, zu der der Spieltag der Statistik beginnt, Ortszeit 0 bis 23. Die Woche beginnt montags zu dieser Stunde.

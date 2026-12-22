@@ -49,8 +49,34 @@ Digit.PrimeServer.Models.ResourcesResponse
 Digit.PrimeServer.Models.ServiceResponse
 Digit.PrimeServer.Models.StarbaseDetailedScanResponse
 Digit.PrimeServer.Models.StarbaseModulesResponse
-# Read by the store read test (store_probe.cc, read tests only).
+# The player's bonuses for the battle advisor (player_roster.cc).
+Digit.PrimeServer.Models.StaticSyncConsumableBuffsSpecsResponse
+Digit.PrimeServer.Models.StaticSyncForbiddenTechBuffsSpecsResponse
+Digit.PrimeServer.Models.StaticSyncResearchTreeSpecsResponse
+Digit.PrimeServer.Models.StaticSyncStarbaseBuffsSpecsResponse
+# Read by the bonus read test (bonus_probe.cc, read tests only).
+Digit.PrimeServer.Models.StaticSyncCommanderSkillSpecsResponse
+Digit.PrimeServer.Models.StaticSyncForbiddenTechSpecsResponse
+# Read by the hostile read test (hostile_probe.cc, read tests only).
+Digit.PrimeServer.Models.StaticSyncMarauderInfoResponse
+Digit.PrimeServer.Models.StaticSyncShipBonusSpecsResponse
+# Read by the ship upgrade read test (ship_probe.cc, read tests only).
+Digit.PrimeServer.Models.StaticSyncBaseShipTierSpecsResponse
+Digit.PrimeServer.Models.StaticSyncBlueprintSpecsResponse
+Digit.PrimeServer.Models.StaticSyncShipLevelUpBonusBuffSpecResponse
+Digit.PrimeServer.Models.StaticSyncShipTierSpecsResponse
+Digit.PrimeServer.Models.StaticSyncShipXpConfResponse
+# Read by the battle advisor (player_roster.cc), with MyDeployedFleetsResponse from above.
+Digit.PrimeServer.Models.ComponentSpecResponse
+Digit.PrimeServer.Models.StaticSyncHullSpecsResponse
+Digit.PrimeServer.Models.StaticSyncOfficerAbilitySpecsResponse
 Digit.PrimeServer.Models.StaticSyncOfficerSpecsResponse
+# Read by the officer read test (officer_probe.cc, read tests only).
+Digit.PrimeServer.Models.StaticSyncOfficerCoreStatSpecsResponse
+Digit.PrimeServer.Models.StaticSyncOfficerIntelRequirementSpecsResponse
+Digit.PrimeServer.Models.StaticSyncOfficerPromotionSpecsResponse
+Digit.PrimeServer.Models.StaticSyncOfficerSynergyFactorSpecsResponse
+# Read by the store read test (store_probe.cc, read tests only).
 Digit.PrimeServer.Models.StaticSyncPlanetarySpecsResponse
 Digit.PrimeServer.Models.StaticSyncResourceSpecsResponse
 Digit.PrimeServer.Models.TerritoriesStaticDataResponse
