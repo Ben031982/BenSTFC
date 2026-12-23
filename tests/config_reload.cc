@@ -8,6 +8,7 @@
 #include <spdlog/spdlog.h>
 #include <toml++/toml.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -18,6 +19,11 @@
 #include <mutex>
 #include <stdexcept>
 #include <thread>
+#include <vector>
+
+#if _WIN32
+#include <Windows.h>
+#endif
 
 namespace
 {
@@ -36,6 +42,107 @@ void Write(std::string_view settings)
   std::ofstream file(directory / config_name);
   file.exceptions(std::ios::failbit | std::ios::badbit);
   file << settings;
+}
+
+// The settings backups, oldest first.
+std::vector<std::filesystem::path> Backups(const std::filesystem::path& folder)
+{
+  std::vector<std::filesystem::path> found;
+  if (std::filesystem::exists(folder))
+    for (const auto& entry : std::filesystem::directory_iterator(folder))
+      if (const auto name = entry.path().filename().string();
+          name.starts_with("settings_2") && !name.ends_with("_mine.toml"))
+        found.push_back(entry.path());
+  std::ranges::sort(found, {}, [](const auto& file) { return std::filesystem::last_write_time(file); });
+  return found;
+}
+
+void TestBackups()
+{
+  const auto base   = directory / "backup-test";
+  const auto path   = base / config_name;
+  const auto folder = base / "community_patch_backups";
+  std::filesystem::create_directories(base);
+  const auto write = [&](const std::filesystem::path& to, std::string_view text) {
+    std::ofstream file(to, std::ios::binary);
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << text;
+  };
+  const auto state = [](int n) { return std::format("# keep me\r\n[ngo]\r\nvalue = {}\r\n", n); };
+  // Game starts are never within the same instant, so the backups there age by a minute first.
+  const auto start = [&](std::string_view text) {
+    for (const auto& file : Backups(folder))
+      std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) - std::chrono::minutes(1));
+    write(path, text);
+    BackUpConfigFile(path);
+  };
+  const auto newest = [&] { return ReadConfigText(Backups(folder).back()); };
+
+  BackUpConfigFile(path);
+  Check(!std::filesystem::exists(folder), "a missing settings file makes no backup");
+  start(state(1));
+  Check(Backups(folder).size() == 1 && newest() == state(1), "the first start backs the file up byte for byte");
+  BackUpConfigFile(path);
+  Check(Backups(folder).size() == 1, "an unchanged file is not backed up again");
+
+  // Clicks in the panel: every save goes through ReplaceConfigText.
+  for (int n = 2; n < 12; ++n)
+    Check(ReplaceConfigText(path, state(n), state(n - 1)), "the mod saves");
+  Check(Backups(folder).size() == 1 && newest() == state(1), "the mod's own saves do not push out older states");
+  write(path, state(50));
+  Check(ReplaceConfigText(path, state(51), state(50)) && Backups(folder).size() == 2 && newest() == state(50),
+        "a change by hand is backed up before the mod saves over it");
+
+  for (const auto* broken : {"", "# only a comment\n", "[broken"}) {
+    start(broken);
+    Check(Backups(folder).size() == 2 && newest() == state(50), "a broken or empty file is not backed up");
+  }
+
+  write(folder / "settings_2020-01-01_mine.toml", "mine = true\n");
+  write(folder / "settings.toml", "mine = true\n");
+  for (int n = 100; n < 107; ++n)
+    start(state(n));
+  auto kept = Backups(folder);
+  Check(kept.size() == 5, "five states are kept");
+  for (int i = 0; i < 5; ++i)
+    Check(ReadConfigText(kept[i]) == state(102 + i), "the five newest states are kept");
+  Check(std::filesystem::exists(folder / "settings_2020-01-01_mine.toml")
+            && std::filesystem::exists(folder / config_name) && !std::filesystem::exists(folder / "settings.tmp"),
+        "other files in the folder stay, and nothing half written is left");
+  start(state(103));
+  kept = Backups(folder);
+  Check(kept.size() == 5 && ReadConfigText(kept.back()) == state(103)
+            && std::ranges::count_if(kept, [&](const auto& file) { return ReadConfigText(file) == state(103); }) == 1,
+        "a state that comes back is kept once, as the newest");
+
+#if _WIN32
+  // Another program holds the file: neither reading nor saving may touch it.
+  {
+    const auto handle = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+    Check(handle != INVALID_HANDLE_VALUE, "the settings file is locked for the test");
+    bool read = true, saved = true;
+    try {
+      (void)ReadConfigText(path);
+    } catch (const std::exception&) {
+      read = false;
+    }
+    try {
+      saved = ReplaceConfigText(path, state(200), state(103));
+    } catch (const std::exception&) {
+      saved = false;
+    }
+    BackUpConfigFile(path);
+    CloseHandle(handle);
+    Check(!read && !saved && ReadConfigText(path) == state(103), "a locked settings file stays as it is");
+  }
+#endif
+
+  // A file where the folder should be: the save itself still works.
+  std::filesystem::remove_all(folder);
+  write(folder, "in the way");
+  write(path, state(300));
+  Check(ReplaceConfigText(path, state(301), state(300)) && ReadConfigText(path) == state(301),
+        "a failed backup does not stop a save");
 }
 } // namespace
 
@@ -78,6 +185,7 @@ int main()
   std::filesystem::create_directories(directory);
   int result = 0;
   try {
+    TestBackups();
     Check(Config::Get().patches.uiscalehooks, "generated settings activate default hooks");
     auto       generated = toml::parse_file((directory / config_name).string());
     const auto vars      = toml::parse_file((directory / vars_name).string());

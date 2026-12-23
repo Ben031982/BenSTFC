@@ -28,6 +28,9 @@ pub const Options = struct {
     /// NGO: build the War Edition (features/war_* and the code under NGO_WAR). Off by default, so no release carries
     /// it; CI builds it on beside the release build only to keep it compiling.
     war: bool,
+    /// NGO: build an alpha for a few testers (features/alpha_* and the code under NGO_ALPHA): the tour at the first
+    /// start, a detailed log and the error report. CI turns it on for the alpha branches only.
+    alpha: bool,
     /// A custom loading screen, relative to the working directory; empty for the built-in one.
     bg_image: []const u8,
     /// Fixture optimization; null keeps assertions and diagnostics in Debug.
@@ -52,6 +55,7 @@ pub const Options = struct {
             ) orelse false,
             .read_tests = b.option(bool, "read-tests", "Build the NGO read tests (spielwiese only)") orelse false,
             .war = b.option(bool, "war", "Build the NGO War Edition (off in every release)") orelse false,
+            .alpha = b.option(bool, "alpha", "Build the NGO alpha for testers (off in every release)") orelse false,
             .bg_image = b.option([]const u8, "bg_image", "Custom loading screen image") orelse "",
             .test_optimize = b.option(
                 OptimizeMode,
@@ -262,6 +266,19 @@ pub const Ctx = struct {
             const batch = files[start..@min(start + 4, files.len)];
             ctx.addCxxBatch(module, ctx.b.fmt("{s}-{d}", .{ name, start / 4 }), root, batch, flags);
         }
+    }
+
+    /// NGO: make a change to any header under `src` rebuild `module`'s library. Zig checks a static library by its
+    /// sources alone and only looks at the headers of each once one of them changed, so an edit to a header alone would
+    /// leave the old library in place. The folder of this empty source is named by what the headers contain; the other
+    /// sources still compile only where they include what changed.
+    pub fn trackHeaders(ctx: *const Ctx, module: *Build.Module) void {
+        const b = ctx.b;
+        const generated = b.addWriteFiles();
+        for (globFiles(b, b.path("src"), "", &.{".h"}, &.{})) |header|
+            _ = generated.addCopyFile(b.path(b.pathJoin(&.{ "src", header })), b.fmt("headers/{s}", .{header}));
+        const source = generated.add("headers.cc", "// Changes with the headers beside it.\n");
+        module.addCSourceFile(.{ .file = source, .flags = ctx.cxxFlags("c++23", &.{}) });
     }
 
     /// C flags for this target, then `extra`. On Windows, -fms-runtime-lib=static selects the static CRT that

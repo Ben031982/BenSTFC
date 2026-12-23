@@ -35,6 +35,9 @@ Preserve upstream licenses and notices when distributing source or binaries.
 | `third_party/libil2cpp` | Unity IL2CPP SDK headers. Two sparsehash includes use its public include path. Individual Unity notices are retained. |
 | `third_party/sparsehash/include/sparsehash` | Header snapshot with BSD-3-Clause notices. |
 
+`assets/bridge.html` embeds the Latin subset of [Antonio](https://github.com/googlefonts/antonioFont) (SIL Open Font
+License 1.1, Copyright 2013 The Antonio Project Authors), unmodified as Google Fonts serves it.
+
 SPUD uses its C++ sources only. Clang reads the hook context register inline, so the MSVC-only MASM helper is not assembled.
 The build consumes IL2CPP headers only.
 

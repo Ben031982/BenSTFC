@@ -4,6 +4,8 @@
 #include "mod.h"
 
 #include "config.h"
+#include "config_save.h"
+#include "features/alpha_intro.h"
 #include "features/features.h"
 #include "file.h"
 #include "ngo_settings_file.h"
@@ -62,7 +64,15 @@ void StartLogging()
   logger->sinks().push_back(std::make_shared<spdlog::sinks::stdout_color_sink_mt>());
   spdlog::set_default_logger(logger);
 
-  const auto level = File::Trace() ? spdlog::level::trace : File::Debug() ? spdlog::level::debug : spdlog::level::info;
+  // The alpha logs in detail from the start, for its testers' error reports.
+#ifdef NGO_ALPHA
+  constexpr bool kDetailed = true;
+#else
+  constexpr bool kDetailed = false;
+#endif
+  const auto level = File::Trace() ? spdlog::level::trace
+                     : File::Debug() || kDetailed ? spdlog::level::debug
+                                                  : spdlog::level::info;
   spdlog::set_level(level);
   spdlog::flush_on(level);
   if (!rotation_error.empty())
@@ -81,6 +91,9 @@ void LogSeparator()
 void LogBanner()
 {
   spdlog::info("Initializing STFC Community Mod ({})", ModVersion());
+#ifdef NGO_ALPHA
+  spdlog::info("{}", alpha_intro::kName);
+#endif
   spdlog::info("");
   spdlog::info("{}", File::Profile().empty() ? "Using standard names" : "Using custom names");
   spdlog::info("  Log: {}", File::Log());
@@ -216,6 +229,20 @@ constexpr const Feature* kFeatures[] = {
 #endif
     // daily_reminders.cc
     &kDailyReminders,
+    // free_chests.cc
+    &kFreeChests,
+    // briefing.cc
+    &kBriefing,
+    // bridge.cc
+    &kBridge,
+    // medals.cc
+    &kMedalsFeature,
+    // player_roster.cc
+    &kPlayerRoster,
+#ifdef NGO_ALPHA
+    // alpha_intro.cc
+    &kAlphaIntro,
+#endif
 #ifdef NGO_READ_TESTS
     // daily_probe.cc (temporary read test, spielwiese only)
     &kDailyProbe,
@@ -225,6 +252,16 @@ constexpr const Feature* kFeatures[] = {
     &kSessionProbe,
     // store_probe.cc (store read test for the STFC Planner export, read tests only)
     &kStoreProbe,
+    // officer_probe.cc (officer read test for the planned battle advisor, read tests only)
+    &kOfficerProbe,
+    // hostile_probe.cc (hostile read test for the planned battle advisor, read tests only)
+    &kHostileProbe,
+    // ship_probe.cc (ship upgrade read test for the planned battle advisor, read tests only)
+    &kShipProbe,
+    // battle_probe.cc (battle read test for the planned Holodeck, read tests only)
+    &kBattleProbe,
+    // bonus_probe.cc (bonus read test for the planned Holodeck, read tests only)
+    &kBonusProbe,
 #endif
 #ifdef NGO_WAR
 #ifdef NGO_READ_TESTS
@@ -255,6 +292,12 @@ constexpr const Feature* kFeatures[] = {
 #endif
     // sync/sync.cc
     &kSync,
+#ifdef NGO_ALPHA
+    // alpha_report_window.cc
+    &kAlphaReportWindow,
+    // alpha_report.cc; last, so the others' clicks come before it notes the mouse button
+    &kAlphaReport,
+#endif
 };
 
 // The installed features with frame work, in install order.
@@ -359,7 +402,13 @@ void ScreenManager_Update_Hook(auto original, ScreenManager* _this)
   }
   RunGuarded("Settings", Config::ReloadIfChanged);
   for (const auto* feature : frame_features) {
+#ifdef NGO_ALPHA
+    const auto started = std::chrono::steady_clock::now();
+#endif
     RunGuarded(feature->name, feature->frame);
+#ifdef NGO_ALPHA
+    AlphaFrameTook(feature->name, std::chrono::steady_clock::now() - started);
+#endif
     if (reload_gate.suspended) {
       original(_this);
       return;
@@ -427,6 +476,7 @@ int il2cpp_init_Hook(auto original, const char* domain_name)
     // A new player starts from the NGO settings. Older files move to their new place first, so they are found.
     File::MigrateLegacyFiles();
     CreateNgoSettingsFile();
+    BackUpConfigFile(File::Path(File::Config()));
     config = &Config::Get();
     LogSeparator();
   } catch (const std::exception& error) {

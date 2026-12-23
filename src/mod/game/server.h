@@ -548,20 +548,59 @@ enum class BattleType : int32_t {
   DefensiveOutpost            = 18,
 };
 
-// One side of a battle as the journal sums it up: each ship's hull and its hull points at the end. Read on its runtime
-// class, Digit.PrimeServer.Models.JournalFleetSummaryProto.
-struct JournalFleetSummary : il2cpp::Object {
-  // The hull points each ship had left, in the order of its hulls; a destroyed ship has 0.
-  std::vector<int64_t> FinalHullPoints()
+// One side of a battle in the journal, read on its runtime class.
+struct JournalFleet : il2cpp::Object {
+protected:
+  // The values of a protobuf RepeatedField<long>: those in `array`, the first `count` of them in use.
+  template <il2cpp::Name kName> std::vector<int64_t> Values()
   {
-    std::vector<int64_t> points;
-    // A protobuf RepeatedField<long>: the values in `array`, the first `count` of them in use.
-    auto*         repeated = Field<"finalShipHps_", il2cpp::Object*>();
-    auto*         values   = repeated ? repeated->Field<"array", il2cpp::Array<int64_t>*>() : nullptr;
-    const int32_t count    = repeated ? repeated->Field<"count", int32_t>() : 0;
+    std::vector<int64_t>    points;
+    il2cpp::Object*         repeated = Field<kName, il2cpp::Object*>();
+    il2cpp::Array<int64_t>* values   = repeated ? repeated->Field<"array", il2cpp::Array<int64_t>*>() : nullptr;
+    const int32_t           count    = repeated ? repeated->Field<"count", int32_t>() : 0;
     for (int32_t i = 0; values && i < count && static_cast<size_t>(i) < values->size(); ++i)
       points.push_back((*values)[static_cast<size_t>(i)]);
     return points;
+  }
+
+  // The messages of a protobuf RepeatedField, without empty ones.
+  static std::vector<il2cpp::Object*> Objects(il2cpp::Object* repeated)
+  {
+    std::vector<il2cpp::Object*>    messages;
+    il2cpp::Array<il2cpp::Object*>* values =
+        repeated ? repeated->Field<"array", il2cpp::Array<il2cpp::Object*>*>() : nullptr;
+    const int32_t count = repeated ? repeated->Field<"count", int32_t>() : 0;
+    for (int32_t i = 0; values && i < count && static_cast<size_t>(i) < values->size(); ++i)
+      if (auto* message = (*values)[static_cast<size_t>(i)])
+        messages.push_back(message);
+    return messages;
+  }
+};
+
+// One side as a battle's header sums it up: each ship's hull and its hull points at the end
+// (Digit.PrimeServer.Models.JournalFleetSummaryProto).
+struct JournalFleetSummary : JournalFleet {
+  // The hull points each ship had left, in the order of its hulls; a destroyed ship has 0.
+  std::vector<int64_t> FinalHullPoints()
+  { return Values<"finalShipHps_">(); }
+};
+
+// One side in a battle's full report (Digit.PrimeServer.Models.JournalFleetData): each ship's hull points when the
+// battle began, those of its undamaged hull, and the officers aboard.
+struct JournalFleetData : JournalFleet {
+  std::vector<int64_t> InitialHullPoints()
+  { return Values<"initialShipHps_">(); }
+  std::vector<int64_t> MaxHullPoints()
+  { return Values<"maxShipHps_">(); }
+  // The ids of the officers of all fleets on this side, the bridge's and those below deck; a seat may be empty.
+  std::vector<int64_t> Officers()
+  {
+    std::vector<int64_t> ids;
+    for (auto* fleet : Objects(Field<"fleetsOfficers_", il2cpp::Object*>()))
+      for (auto* officer : Objects(fleet->Field<"officers_", il2cpp::Object*>()))
+        if (const auto id = officer->Field<"id_", int64_t>(); id != 0)
+          ids.push_back(id);
+    return ids;
   }
 };
 

@@ -52,6 +52,11 @@ struct BattleResultData : il2cpp::Object {
   // A List<IBattleLogEntry>: boxed BattleAction structs, as BattleAction reads them.
   il2cpp::List<il2cpp::Object*>* BattleLogEntries()
   { return Get<"BattleLogEntries", il2cpp::List<il2cpp::Object*>*>(); }
+  // The player's side and the other one.
+  JournalFleetData* PlayerFleet()
+  { return static_cast<JournalFleetData*>(Field<"_playerFleet", il2cpp::Object*>()); }
+  JournalFleetData* TargetFleet()
+  { return static_cast<JournalFleetData*>(Field<"_targetFleet", il2cpp::Object*>()); }
 };
 
 // The battle report screen.

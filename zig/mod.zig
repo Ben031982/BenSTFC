@@ -27,6 +27,7 @@ pub fn il2cpp(ctx: *const Ctx, spud: Lib) Lib {
         .files = &.{ "src/api.cc", "src/hook.cc", "src/il2cpp.cc", "src/scan.cc" },
         .flags = ctx.cxxFlags("c++23", &.{}),
     });
+    ctx.trackHeaders(module);
     const artifact = ctx.staticLib("il2cpp", module);
     b.step("il2cpp", "Build the IL2CPP integration static library").dependOn(&b.addInstallArtifact(artifact, .{}).step);
     lib.artifact = artifact;
@@ -46,6 +47,7 @@ pub fn unity(ctx: *const Ctx, runtime: Lib, spud: Lib) Lib {
         .files = &.{ "src/input.cc", "src/tracker.cc" },
         .flags = ctx.cxxFlags("c++23", &.{}),
     });
+    ctx.trackHeaders(module);
     const artifact = ctx.staticLib("unity", module);
     b.step("unity", "Build the Unity bindings static library").dependOn(&b.addInstallArtifact(artifact, .{}).step);
     lib.artifact = artifact;
@@ -72,9 +74,11 @@ pub fn add(ctx: *const Ctx, libs: []const Lib) void {
     if (ctx.options.use_original_bg) module.addCMacro("_USE_ORIGINAL_BG", "1");
     if (ctx.options.read_tests) module.addCMacro("NGO_READ_TESTS", "1");
     if (ctx.options.war) module.addCMacro("NGO_WAR", "1");
+    if (ctx.options.alpha) module.addCMacro("NGO_ALPHA", "1");
     for (libs) |lib| lib.includeInto(module);
     embedImages(ctx, module);
     addModSources(ctx, module, flags);
+    ctx.trackHeaders(module);
     const mods = ctx.staticLib("mods", module);
     const mods_step = b.step("mods", "Build the core mod static library");
     mods_step.dependOn(&b.addInstallArtifact(mods, .{}).step);
@@ -90,6 +94,7 @@ pub fn add(ctx: *const Ctx, libs: []const Lib) void {
         .files = globFiles(b, entry_root, "", &.{".cc"}, &.{}),
         .flags = flags,
     });
+    ctx.trackHeaders(entry);
     const library = b.addLibrary(.{
         .name = if (ctx.isWindows()) "version" else "stfc-community-mod",
         .linkage = .dynamic,
@@ -128,10 +133,12 @@ fn addModSources(ctx: *const Ctx, module: *std.Build.Module, flags: []const []co
     const b = ctx.b;
     const root = b.path("src/mod");
     // NGO: the read tests (features/*_probe.cc) are left out unless -Dread-tests is on, the War Edition
-    // (features/war_*, its read test included) unless -Dwar is on.
+    // (features/war_*, its read test included) unless -Dwar is on, the testers' tour and error report
+    // (features/alpha_*) unless -Dalpha is on.
     const probes: []const []const u8 = if (ctx.options.read_tests) &.{} else &.{"_probe.cc"};
     const war: []const []const u8 = if (ctx.options.war) &.{} else &.{"features/war_"};
-    const skip = std.mem.concat(b.allocator, []const u8, &.{ probes, war }) catch @panic("OOM");
+    const alpha: []const []const u8 = if (ctx.options.alpha) &.{} else &.{"features/alpha_"};
+    const skip = std.mem.concat(b.allocator, []const u8, &.{ probes, war, alpha }) catch @panic("OOM");
     if (ctx.isMacos() and ctx.optimize == OptimizeMode.ReleaseFast) {
         // Release builds on macOS spend most of their time parsing game headers. Batches of four features share
         // that work; the heavy sync units stay separate so they keep compiling in parallel.
@@ -196,6 +203,17 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
         .{ "embedded_war_arrow_image.h", "g_embeddedWarArrowImage", b.path("assets/war_banner_arrow.png") },
         .{ "embedded_logo_image.h", "g_embeddedLogoImage", b.path("assets/stfc-mod-logo.png") },
         .{ "embedded_cc_logo_image.h", "g_embeddedCCLogoImage", b.path("assets/official-cc-logo.png") },
+        // The pictures of the alpha's tour, with made-up names and numbers.
+        .{ "embedded_alpha_logo_image.h", "g_embeddedAlphaLogoImage", b.path("assets/alpha/logo.png") },
+        .{ "embedded_alpha_summary_image.h", "g_embeddedAlphaSummaryImage", b.path("assets/alpha/summary.png") },
+        .{ "embedded_alpha_advisor_image.h", "g_embeddedAlphaAdvisorImage", b.path("assets/alpha/advisor.png") },
+        .{ "embedded_alpha_crew_image.h", "g_embeddedAlphaCrewImage", b.path("assets/alpha/crew.png") },
+        .{ "embedded_alpha_holodeck_image.h", "g_embeddedAlphaHolodeckImage", b.path("assets/alpha/holodeck.png") },
+        .{ "embedded_alpha_bridge_image.h", "g_embeddedAlphaBridgeImage", b.path("assets/alpha/bridge.png") },
+        .{ "embedded_alpha_briefing_image.h", "g_embeddedAlphaBriefingImage", b.path("assets/alpha/briefing.png") },
+        .{ "embedded_alpha_logbook_image.h", "g_embeddedAlphaLogbookImage", b.path("assets/alpha/logbook.png") },
+        // Not an image: the page of features/bridge.cc, with its font and logo inside.
+        .{ "embedded_bridge_page.h", "g_embeddedBridgePage", b.path("assets/bridge.html") },
         // Not an image: the settings file a new NGO player starts from, written when there is none yet.
         .{
             "embedded_ngo_settings.h",
@@ -207,6 +225,8 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
         const header, const symbol, const path = entry;
         // NGO: without -Dwar the War Edition's images stay out.
         if (!ctx.options.war and std.mem.startsWith(u8, header, "embedded_war_")) continue;
+        // The alpha's pictures stay out without -Dalpha.
+        if (!ctx.options.alpha and std.mem.startsWith(u8, header, "embedded_alpha_")) continue;
         const data = compat.readFile(b, path, .limited(64 * 1024 * 1024));
         var out: std.Io.Writer.Allocating = .init(b.allocator);
         // Adjacent string literals of \x escapes. An initializer list of one expression per byte costs Clang far

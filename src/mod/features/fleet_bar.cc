@@ -7,8 +7,10 @@
 // already holds; all Unity work runs on the frame tick, and there are no detours of its own.
 
 #include "config.h"
+#include "features/briefing.h"
 #include "features/features.h"
 #include "features/fleet_bar.h"
+#include "features/medals.h"
 #include "features/overlay_host.h"
 #include "shortcuts.h"
 
@@ -521,7 +523,7 @@ void FleetBarMouse()
   fleet_bar_mouse    = down;
 
   int32_t hovered = -1;
-  auto*   rows    = fleet_bar_visible ? fleet_bar_rows.Get<unity::RectTransform>() : nullptr;
+  auto*   rows    = fleet_bar_visible && !AlphaWindowOpen() ? fleet_bar_rows.Get<unity::RectTransform>() : nullptr;
   if (unity::Alive(rows) && MouseOver(rows)) {
     const auto shown = std::min(fleet_bar_row_keys.size(), kFleetBarShips);
     for (std::size_t i = 0; i < shown; ++i) {
@@ -612,3 +614,70 @@ const Feature kFleetBar{"FleetBar", nullptr, nullptr, FleetBarFrame};
 
 int64_t ModOverlaysHiddenAt()
 { return fleet_bar_hidden_at; }
+
+std::vector<fleet_bar::Row> BridgeShips()
+{ return FleetBarRows(); }
+
+std::vector<briefing::Ship> BriefingShips()
+{
+  using briefing::ShipState;
+  auto* bar     = unity::Newest<FleetBarViewController>();
+  auto* context = bar ? bar->CanvasContext() : nullptr;
+  if (!context)
+    return {};
+  std::vector<briefing::Ship> ships;
+  int32_t                     key = 0;
+  for (auto* fleet : il2cpp::Items(context->FleetData())) {
+    if (++key > static_cast<int32_t>(kFleetBarShips))
+      break;
+    if (!fleet || !fleet->HasShip())
+      continue;
+    const auto state = fleet->CurrentState();
+    // A ship stops mining once its hold is full and waits at the node.
+    const bool full = (state == FleetState::Mining || state == FleetState::IdleInSpace)
+                      && FleetBarCargo(fleet).value_or(0) >= 100;
+    ships.push_back({.key   = key,
+                     .name  = FleetBarName(fleet),
+                     .state = full                                ? ShipState::kCargoFull
+                              : state == FleetState::IdleInSpace ? ShipState::kIdleInSpace
+                              : state == FleetState::Docked      ? ShipState::kDocked
+                              : state == FleetState::Destroyed   ? ShipState::kDestroyed
+                                                                 : ShipState::kBusy});
+  }
+  return ships;
+}
+
+float BriefingRightEdge()
+{
+  const auto& ui = Config::Get().ui;
+  if (!ui.fleet_bar || fleet_bar_hidden || ui.fleet_bar_side != FleetBarSide::kRight)
+    return 0;
+  return kFleetBarMargin + (ui.fleet_bar_compact ? kFleetBarCompactWide : kFleetBarWidth) * ui.fleet_bar_scale;
+}
+
+std::vector<medals::FleetCargo> MedalFleets()
+{
+  using medals::FleetMode;
+  auto* bar     = unity::Newest<FleetBarViewController>();
+  auto* context = bar ? bar->CanvasContext() : nullptr;
+  if (!context)
+    return {};
+  std::vector<medals::FleetCargo> fleets;
+  for (auto* fleet : il2cpp::Items(context->FleetData())) {
+    if (fleets.size() >= kFleetBarShips)
+      break;
+    if (!fleet || !fleet->HasShip() || fleet->CurrentState() == FleetState::Unknown)
+      continue;
+    const auto state   = fleet->CurrentState();
+    auto*      hold    = fleet->CargoHoldData();
+    auto*      current = hold ? hold->CurrentCargo() : nullptr;
+    fleets.push_back({.id    = fleet->Id(),
+                      .mode  = state == FleetState::Mining                                         ? FleetMode::kMining
+                               : state == FleetState::Docked || state == FleetState::TieringUp     ? FleetMode::kDocked
+                               : state == FleetState::Destroyed || state == FleetState::Repairing ? FleetMode::kLost
+                                                                                                   : FleetMode::kOther,
+                      .cargo = current ? static_cast<int64_t>(current->CurrentValue()) : 0,
+                      .name  = FleetBarName(fleet)});
+  }
+  return fleets;
+}

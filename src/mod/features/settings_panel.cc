@@ -9,7 +9,9 @@
 // work runs on the frame tick.
 
 #include "config.h"
+#include "config_save.h"
 #include "features/announcements.h"
+#include "features/briefing.h"
 #include "features/daily_reminders.h"
 #include "features/features.h"
 #include "features/ngo_settings.h"
@@ -40,7 +42,6 @@
 #include <cstdint>
 #include <ctime>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <span>
@@ -69,6 +70,10 @@ enum class SettingKind : uint8_t {
   // A reminder with one lead time from `choices`, 0 for off: on or off, and which lead time.
   kLeadSwitch,
   kLeadChoice,
+  // No setting: a button that opens the briefing's card.
+  kBriefing,
+  // A switch with a button beside it that opens the page beside the game.
+  kBridge,
 };
 
 // Where a setting stands: the tab (general or notifications) and the column.
@@ -131,11 +136,19 @@ const SettingItem kSettingItems[] = {
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.graphics.remember_window ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralLeft, "Fenster und Updates", "Auf neue NGO-Version prüfen", "update_check",
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.update_check ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Lagebericht", "Nach dem Einloggen zeigen", "briefing", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.briefing ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralLeft, "Lagebericht", "Jetzt ansehen", "briefing", SettingKind::kBriefing, 0, 0, 0, 0, false,
+     [](const Config&) { return 0.0; }},
     // General, right: buttons and panels the mod adds to the game's screens.
     {SettingSpot::kGeneralRight, "Kampf", "Kampfzusammenfassung", "battle_summary", SettingKind::kBool, 0, 0, 0, 0,
      false, [](const Config& c) { return c.ui.battle_summary ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Kampf", "Kampfwertung bei PvP", "battle_rating", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.battle_rating ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Kampf", "Statistik (Knopf im Profil)", "session_stats", SettingKind::kBool, 0,
      0, 0, 0, false, [](const Config& c) { return c.ui.session_stats ? 1.0 : 0.0; }},
+    {SettingSpot::kGeneralRight, "Kampf", "Neue NGO-Orden melden", "medal_notice", SettingKind::kBool, 0, 0, 0, 0,
+     false, [](const Config& c) { return c.ui.medal_notice ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Raffinerie", "Alle Reiter raffinieren", "refinery_all", SettingKind::kBool, 0, 0, 0,
      0, false, [](const Config& c) { return c.ui.refinery_all ? 1.0 : 0.0; }},
     {SettingSpot::kGeneralRight, "Offizier-Voreinstellungen", "Eigene Reiter und Reihenfolge", "officer_tabs",
@@ -149,6 +162,8 @@ const SettingItem kSettingItems[] = {
     {SettingSpot::kGeneralRight, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share",
      SettingKind::kNumber, 0.1, 0, 1, 1, true,
      [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
+    {SettingSpot::kGeneralRight, "Die Brücke (Seite im Browser)", "Aktuell halten", "bridge", SettingKind::kBridge, 0,
+     0, 0, 0, false, [](const Config& c) { return c.ui.bridge ? 1.0 : 0.0; }},
     // Notifications, left: the ones sent when something happens.
     {SettingSpot::kNotifyLeft, "Allgemein", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.notify_only_in_background ? 1.0 : 0.0; }},
@@ -170,6 +185,10 @@ const SettingItem kSettingItems[] = {
      0, 0, false, nullptr, &FleetNotifications::research},
     {SettingSpot::kNotifyLeft, "Station", "Schiffsbau fertig", "fleet_notifications", SettingKind::kNotification, 0, 0,
      0, 0, false, nullptr, &FleetNotifications::ship_built},
+    {SettingSpot::kNotifyLeft, "Station", "Schiffsaufstieg fertig", "fleet_notifications", SettingKind::kNotification,
+     0, 0, 0, 0, false, nullptr, &FleetNotifications::ship_tier_up},
+    {SettingSpot::kNotifyLeft, "Station", "Außeneinsatz fertig", "fleet_notifications", SettingKind::kNotification, 0,
+     0, 0, 0, false, nullptr, &FleetNotifications::away_team},
     // Notifications, right: the reminders with a lead time, each followed by its lead time.
     {SettingSpot::kNotifyRight, "Erinnerungen", "Friedensschild läuft ab", "shield_reminders",
      SettingKind::kShieldSwitch, 0, 0, 0, 0, false,
@@ -190,6 +209,8 @@ const SettingItem kSettingItems[] = {
     {SettingSpot::kNotifyRight, "Erinnerungen", "Vorlauf", "buff_reminder", SettingKind::kLeadChoice, 0, 0, 0, 0, false,
      [](const Config& c) { return static_cast<double>(c.ui.buff_reminder); }, nullptr, daily_reminders::kBuffChoices,
      daily_reminders::kBuffDefault},
+    {SettingSpot::kNotifyRight, "Shop", "Gratis-Truhen bereit", "free_chests", SettingKind::kBool, 0, 0, 0, 0, false,
+     [](const Config& c) { return c.ui.free_chests ? 1.0 : 0.0; }},
 };
 
 double SettingValue(const SettingItem& item, const Config& config)
@@ -228,6 +249,9 @@ enum class SettingsAction : uint8_t {
   kRaidEnemiesOnly,
   kRaidRemove,
   kRaidClear,
+  kBriefing,
+  kBridge,
+  kErrorReport,
 };
 
 struct SettingsControl {
@@ -466,42 +490,37 @@ void SetSettingsStatus(std::string text, std::chrono::seconds shown = std::chron
   settings_rebuild      = true;
 }
 
-std::string ReadSettingsText()
+// The settings file as it is on disk. Nothing when it cannot be read, which is not the same as an empty file: saving
+// over that would drop every other setting.
+std::optional<std::string> ReadSettingsText()
 {
-  std::string text;
-  if (std::ifstream in(File::Path(File::Config()), std::ios::binary); in)
-    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-  return text;
+  try {
+    return ReadConfigText(File::Path(File::Config()));
+  } catch (const std::exception& error) {
+    spdlog::warn("[Settings] could not read {}: {}", File::Config(), error.what());
+    return std::nullopt;
+  }
 }
 
-// Replaces the settings file with `written` in one step, so a crash leaves either the old or the new one.
-bool ReplaceSettingsFile(const std::string& written)
+// Replaces `original`, the settings file as it was read, with `written` in one step. The file stays as it is when it
+// has changed since or anything fails.
+bool ReplaceSettingsFile(const std::string& written, const std::string& original)
 {
-  const auto path      = File::Path(File::Config());
-  auto       temporary = path;
-  temporary += ".ngo-tmp";
-  bool saved = false;
-  {
-    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-    out << written;
-    saved = static_cast<bool>(out);
+  try {
+    if (written == original || ReplaceConfigText(File::Path(File::Config()), written, original))
+      return true;
+    spdlog::warn("[Settings] {} changed while saving", File::Config());
+  } catch (const std::exception& error) {
+    spdlog::warn("[Settings] could not replace {}: {}", File::Config(), error.what());
   }
-  std::error_code error;
-  if (saved)
-    std::filesystem::rename(temporary, path, error);
-  if (!saved || error) {
-    std::filesystem::remove(temporary, error);
-    std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    out << written;
-    saved = static_cast<bool>(out);
-  }
-  return saved;
+  return false;
 }
 
 // Writes `key = value` into [ngo] of the settings file and applies it.
 bool WriteSetting(std::string_view key, std::string_view value, std::string_view what)
 {
-  if (!ReplaceSettingsFile(ngo_settings::SetValue(ReadSettingsText(), "ngo", key, value))) {
+  const auto text = ReadSettingsText();
+  if (!text || !ReplaceSettingsFile(ngo_settings::SetValue(*text, "ngo", key, value), *text)) {
     spdlog::warn("[Settings] could not write {} to {}", key, File::Config());
     SetSettingsStatus("Speichern hat nicht geklappt");
     return false;
@@ -534,10 +553,15 @@ ngo_settings::SpocksTarget SettingsSpocksTarget(const std::string& text)
 // as it is.
 void WriteSyncToken(const std::string& token)
 {
-  const auto text    = ReadSettingsText();
-  const auto target  = SettingsSpocksTarget(text);
-  const auto section = "sync.targets." + target.name;
-  auto       written = ngo_settings::SetValue(text, section, "token", ngo_settings::Quoted(token));
+  const auto read = ReadSettingsText();
+  if (!read) {
+    SetSettingsStatus("Speichern hat nicht geklappt");
+    return;
+  }
+  const auto& text    = *read;
+  const auto  target  = SettingsSpocksTarget(text);
+  const auto  section = "sync.targets." + target.name;
+  auto        written = ngo_settings::SetValue(text, section, "token", ngo_settings::Quoted(token));
   if (!target.has_url)
     written = ngo_settings::SetValue(written, section, "url",
                                      ngo_settings::Quoted(ngo_settings::SpocksTarget::kSpocksUrl));
@@ -556,7 +580,7 @@ void WriteSyncToken(const std::string& token)
     SetSettingsStatus(problem.status, std::chrono::seconds(10));
     return;
   }
-  if (!ReplaceSettingsFile(written)) {
+  if (!ReplaceSettingsFile(written, text)) {
     spdlog::warn("[Settings] could not write the sync token to {}", File::Config());
     SetSettingsStatus("Speichern hat nicht geklappt");
     return;
@@ -574,7 +598,10 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
   const auto  what   = std::string(item.group) + " " + item.label;
   switch (item.kind) {
   case SettingKind::kBool:
+  case SettingKind::kBridge:
     WriteSetting(item.key, SettingValue(item, config) != 0 ? "false" : "true", what);
+    break;
+  case SettingKind::kBriefing:
     break;
   case SettingKind::kSide:
     WriteSetting(item.key, direction > 0 ? "\"right\"" : "\"left\"", what);
@@ -792,6 +819,26 @@ void RunSettingsAction(const SettingsControl& control)
   case SettingsAction::kOpenFile:
     OpenSettingsFile();
     break;
+  case SettingsAction::kBriefing:
+    // The card is under the panel.
+    settings_open = false;
+    OpenBriefing();
+    break;
+  case SettingsAction::kBridge:
+    if (!OpenBridge())
+      SetSettingsStatus("Die Brücke ließ sich nicht öffnen", std::chrono::seconds(15));
+    else if (Config::Get().ui.bridge)
+      SetSettingsStatus("Die Brücke ist im Browser geöffnet");
+    else
+      SetSettingsStatus("Die Brücke ist offen, wird aber nicht aktualisiert (Schalter aus)", std::chrono::seconds(15));
+    break;
+  case SettingsAction::kErrorReport:
+#ifdef NGO_ALPHA
+    // Its window comes in the panel's place.
+    settings_open = false;
+    AlphaOpenReport();
+#endif
+    break;
   case SettingsAction::kDay:
     if (row < defenses.size()) {
       ngo_settings::ShiftDay(defenses[row], control.direction);
@@ -982,12 +1029,18 @@ float BuildSettingItems(SettingsBuilder& b, const Config& config, bool notify)
         b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
         break;
       }
+      case SettingKind::kBridge:
+        b.Button(end - 70 - 8 - 90, top, 90, 26, "Öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kBridge);
+        [[fallthrough]];
       case SettingKind::kBool:
       case SettingKind::kNotification:
       case SettingKind::kShieldSwitch:
       case SettingKind::kLeadSwitch:
         b.Button(end - 70, top, 70, 26, value != 0 ? "An" : "Aus", value != 0 ? kSettingsOn : kSettingsOff,
                  value != 0 ? kSettingsGreen : kSettingsGrey, SettingsAction::kToggle, index);
+        break;
+      case SettingKind::kBriefing:
+        b.Button(end - 90, top, 90, 26, "Öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kBriefing);
         break;
       case SettingKind::kSide:
         b.Button(end - 140, top, 70, 26, "Links", value == 0 ? kSettingsButton : kSettingsOff,
@@ -1207,7 +1260,7 @@ float BuildSync(SettingsBuilder& b)
   b.Text(x, y, width, 28, "Sync mit next.spocks.club", kSettingsText, kSettingsGrey);
   b.Box(x, y + 30, width, 1, kSettingsLine);
   y += kSettingsHeader;
-  const auto target  = SettingsSpocksTarget(ReadSettingsText());
+  const auto target  = SettingsSpocksTarget(ReadSettingsText().value_or(std::string()));
   const auto active  = Config::Sync::Get();
   const bool syncing = active && active->targets.contains(target.name);
   b.Text(x, y, width, 26,
@@ -1595,6 +1648,10 @@ void BuildSettings(unity::RectTransform* panel, il2cpp::Object* font)
          kSettingsText * 0.85f, kSettingsGrey);
   b.Button(kSettingsWidth - kSettingsPadding - 34, 24, 34, 34, "X", kSettingsButton, kSettingsWhite,
            SettingsAction::kClose);
+#ifdef NGO_ALPHA
+  b.Button(kSettingsWidth - kSettingsPadding - 34 - 12 - 230, 24, 230, 34, "Fehlerbericht erstellen",
+           kSettingsNoticeButton, kSettingsNoticeText, SettingsAction::kErrorReport);
+#endif
   if (const auto update = AvailableUpdate()) {
     const float width = kSettingsWidth - 2 * kSettingsPadding;
     b.Box(kSettingsPadding, 88, width, 38, kSettingsNotice);
@@ -1839,3 +1896,6 @@ void ResetSettingsPanel()
 } // namespace
 
 const Feature kSettingsPanel{"SettingsPanel", nullptr, nullptr, SettingsPanelFrame, ResetSettingsPanel};
+
+bool SettingsPanelOpen()
+{ return settings_open; }

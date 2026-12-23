@@ -227,14 +227,557 @@ Feind im System und Spieler-Suche erledigt 21.12.):
   zwei größten von Parstahl, Tritanium, Dilithium), Station (System, gescannt vor …). „–“ klappt es zu einem Reiter
   „AKTUELLER STAND ▸“ zusammen, gemerkt in `[ngo] war_status_shown`. Offen: Karte eines fremden Schiffs.
 
+## Fahrplan ab Januar 2027 (festgelegt 23.12.2026)
+
+Vom Admiral festgelegt, Pause bis Januar. In dieser Reihenfolge:
+
+1. **Rückmeldungen der Alphatester auswerten**: Fehler und Berichte, was sie anders erwartet hätten. Danach je Punkt
+   entscheiden, was behoben oder geändert wird.
+2. **Prüfen, was für Release 3.0 noch offen ist** (Liste unten).
+3. **Release 3.0 veröffentlichen**, wenn alles fertig ist.
+4. **Release 3.5**: die Überarbeitung der Oberfläche als eigenes Release (Abschnitt „Release 3.5“).
+
+**Offen für 3.0, Stand 23.12.2026**
+- Im Spiel noch zu sehen:
+  - Meldungen: Schiffsaufstieg, Außeneinsatz, Bau, Forschung und Schiffsbau fertig.
+  - Kampfwertung nach einem PvP-Kampf, auch Niederlage und Unentschieden.
+  - Kampfberater: Schlacht- und Forschungsschiffe, eine Zahl für Moral, die Tabellen der „Erweiterten Analyse“.
+  - Lagebericht nach Angriffen auf die Station und nach Verlusten. NGO-Orden: Meldung bei einem neuen Orden.
+- Bekannte Lücken im Kampfberater: Pelia und das Captain-Manöver von M'Benga ohne Zahl, Armadas nicht ausgewertet.
+- Zu entscheiden: `SavePinnedShips` (`dock.cc`) kann eine nicht lesbare Einstellungsdatei überschreiben.
+- Fürs Veröffentlichen: 3.0-Bild ohne Computerstimme, dafür mit der Brücke, Spieler-Guide 3.0, Release-Text und
+  Discord-Text. Rundgang und Fehlerbericht sind bisher nur in der Alpha: mitnehmen oder nicht?
+- Der Stand vom 23.12. liegt auf GitHub im Branch `spielwiese`.
+
+## Release 3 – Reihenfolge (festgelegt 22.12.2026)
+
+Vom Admiral am 22.12. bestätigt. Die Reihenfolge ist keine Freigabe zum Bau: Jeder Punkt bekommt vorher einen Vorschlag
+und, wo etwas zu sehen ist, ein Mockup. Einzelheiten stehen in den beiden Abschnitten darunter.
+
+| Etappe | Reihenfolge | Grund |
+|---|---|---|
+| 1 – Kleine Helfer | 1. Sicherung der Einstellungsdatei, 2. Weitere Auftragsmeldungen, 3. Gratis-Truhen bereit | Wenig Aufwand; die Sicherung zuerst, weil danach viele neue Einstellungen dazukommen |
+| 2 – Besser kämpfen | 4. Kampfwertung für PvP, 5. Kampfberater mit Crew-Vergleich (früher 6. Crew-Labor) | Beide werten Kämpfe aus; die Lesetests für den Kampfberater sind bestanden |
+| 3 – Bordcomputer | 8. Lagebericht, 9. Logbuch des Captains, 10. NGO-Orden (7. Computerstimme verworfen) | Der Lagebericht nutzt die Meldungen aus Etappe 1, Logbuch und Orden die Statistik |
+| 4 – Alles im Blick | 13. Die Brücke (11. Galaxie-Finder und 12. Minen-Übersicht am 23.12. geparkt) | Die Systemkarte des Spiels zeigt schon, was es in einem System gibt; die Brücke zeigt, was das Spiel so nicht kann |
+
+- Ausnahme: Das dauerhafte Zählen für die NGO-Orden schon in Etappe 1 starten, weil das Tagesbuch nur 14 Tage reicht.
+  *Gebaut 22.12., Tageswechsel am 23.12. im Spiel bestätigt*: Jeder Tag, der aus dem Tagesbuch fällt, bleibt als kurze Zeile in
+  `community_patch_lifetime.toml` (Kämpfe je Gruppe, Verluste, Kisten, Spielzeit, Ruf), Rohstoffe als Gesamtsumme. Beim
+  ersten Start kommen Tage aus der alten Kampfstatistik dazu. Ist die Datei nicht lesbar, bleibt sie unberührt und das
+  Tagesbuch behält seine Tage. Ein unlesbares Tagesbuch benennt die Mod um (`…_unlesbar_<Datum>_<Uhrzeit>.toml`) und
+  beginnt ein neues, statt es zu überschreiben (freigegeben 22.12.). Gesamtstand = diese Datei plus die Tage im Tagesbuch.
+  Test 23.12.: Der erste Tag ist aus dem Tagesbuch vollständig übernommen, kein Tag zählt doppelt.
+- Nicht eingeplant: Missionssuche (geparkt) und War Edition (Giftschrank).
+
+## Release 3 – Alpha für zwei Tester (freigegeben 22.12.2026)
+
+*Gebaut und im Spiel getestet am 22.12., auf GitHub als Branch `alpha-release-3`. Offen: Rückmeldungen der Tester.*
+
+- [x] **Update 1** (freigegeben 23.12.) – *hochgeladen 23.12.*: bringt den Testern die Brücke und die
+  Verbesserungen an Holodeck und „Crew & Ausbau“. Neue Seiten „Neu in diesem Update“ und „Die Brücke“ im Rundgang, der
+  dafür noch einmal kommt; Guide und Discord-Text angepasst.
+- [x] **Branch `alpha-release-3`**: GitHub baut daraus nur die Windows-DLL mit `-Dalpha`, ohne Lesetests und ohne War
+  Edition. Kein Release, andere Spieler bekommen keinen Hinweis. Lokal: `bauen.ps1 -Alpha`.
+- [x] **Rundgang beim allerersten Start**: neun Seiten mit Begrüßung (Ingame-Name), Überblick, neuen Funktionen und
+  „Fehler gefunden?“. Danach nie wieder; zum Nachlesen gibt es dieselben Texte als PDF.
+- [x] **Fehlerbericht** (ALT-E, „Fehlerbericht erstellen“): Fenster mit Textfeld für die Beschreibung, daraus
+  wird ein ZIP mit Beschreibung, Protokollen, Schaltern, Version und zuletzt geöffnetem Kampfbericht, ohne Token und
+  Chat. Die Tester posten ihn auf Discord in Gametalk, #ngo-mod.
+- [x] **Bausystem**: Änderungen nur in Header-Dateien lösen jetzt einen neuen Bau aus (`trackHeaders` in `zig/ctx.zig`).
+
+## Release 3 – Paket 1 (vorgemerkt 22.12.2026)
+
+Vom Admiral am 22.12. als Backlog aufgenommen, noch nicht ausgearbeitet: kein Mockup, keine Freigabe zum Bau. Grundsatz
+für alle Punkte: nur Daten, die der Client ohnehin bekommt, keine eigenen Serveranfragen.
+
+- [x] **Gratis-Truhen bereit** (S–M) – *gebaut und im Spiel getestet 22.12.*: Windows-Meldung, wenn kostenlose Truhen im
+  Shop abholbar sind (`[ngo] free_chests`, Standard an, ALT-E → Benachrichtigungen → Shop). Der Lesetest vom 22.12. hat
+  die offenen Fragen beantwortet: Die Angebote kommen nach dem Start von selbst, gratis heißt Kategorie „chests“ mit
+  Kosten 0, Echtgeld-Pakete stehen in einer eigenen Kategorie ohne Kosten, und je gesperrter Truhe steht die Uhrzeit
+  dabei, ab der sie wieder frei ist. Entscheidung Admiral: 10-Minuten-Truhen nie melden. Die Länge der Sperrzeit
+  liefert das Spiel nicht, deshalb zählen nur Truhen, die schon einmal länger als 30 Minuten gesperrt waren (gemerkt
+  in `community_patch_free_chests.toml`). Eine gesammelte Meldung, höchstens alle 30 Minuten, je Truhe einmal pro Spielstart; ist das
+  Spiel vorne, kommt sie beim Wechsel zu einem anderen Fenster. Geprüft am 22.12.: Meldung für zwei Truhen
+  gesehen, neue Sperrzeit gleich nach dem Abholen erkannt, übrige offene Truhe ohne lange Sperre nicht gemeldet.
+  Restprüfung nebenbei: Dieselben Truhen melden sich nach der neuen Wartezeit wieder (Log `[FreeChests]`). Nicht
+  dabei: Gratis-Angebote in Raffinerie, Fraktionsshops und Museum.
+- [ ] **Weitere Auftragsmeldungen** (S) – *gebaut 22.12., wartet auf Test*: „Schiffsaufstieg fertig“ (`ship_tier_up`)
+  und „Außeneinsatz fertig“ (`away_team`) neben Bau, Forschung und Schiffsbau, zwei Schalter unter „Station“
+  (`NGO/bilder/mockup_auftragsmeldungen.png`). Außenteams, die innerhalb von 10 Sekunden zurückkommen, ergeben eine
+  Meldung. Wer schon eine Einstellungsdatei hat, schaltet beide einmal ein; neue Spieler bekommen sie mit der Vorlage.
+  - Im Test mitprüfen: Bau, Forschung und Schiffsbau fertig (seit Release 1 „wartet auf Test“).
+- [x] **Sicherung der Einstellungsdatei** (S) – *gebaut und im Spiel getestet 22.12.*: die letzten 5 unterschiedlichen
+  Stände in `community_patch_backups` im Spielordner, mit Datum und Uhrzeit im Namen. Die Sicherungen enthalten Sync-Tokens
+  wie die Datei selbst.
+  - Gesichert wird beim Spielstart und vor dem Speichern über eine Änderung von Hand, nicht bei jedem Klick (sonst
+    wären nach fünf Klicks alle älteren Stände weg). Kaputte oder leere Dateien werden nicht gesichert.
+  - Dazu behoben: Konnte das ALT-E-Panel die Datei nicht lesen, hätte es sie mit nur einer Einstellung überschrieben.
+    Jetzt bleibt sie unverändert und es erscheint „Speichern hat nicht geklappt“.
+  - Offen: dieselbe Schwachstelle beim Anheften im Dock (`SavePinnedShips` in `dock.cc`, aus dem Original-Mod).
+  - Später: Knopf zum Zurückholen im Panel, vorher Mockup.
+- **Geparkt (Admiral, 23.12.): Lesetest Galaxie und Minen** (S–M, nur Spielwiese), Grundlage für zwei größere Ideen.
+  Grund: Ein Klick auf ein System zeigt Fraktion, Stufe, Gegner und Rohstoffe schon. Neu wäre nur die umgekehrte Suche
+  („Wo gibt es diesen Rohstoff?“), falls Spieler danach fragen, dann als kleine Suche.
+  - Galaxie-Finder: Systemliste beim Start (`OptimisedGalaxy`: Stufe, Minen, Gegner, Verbindungen je System).
+  - Minen-Übersicht im System: freie und belegte Minen, Restmenge, Zeit bis leer (`MiningSlotData`), dazu der
+    Mining-Abkommen-Hinweis. Prüfen, dass das Lesen keine Anfrage des Spiels auslöst.
+
+## Release 3 – Große Ideen (vorgemerkt 22.12.2026)
+
+Vom Admiral am 22.12. ausgewählt, noch nicht ausgearbeitet: kein Konzept, kein Mockup, keine Freigabe zum Bau. Auch hier
+gilt: nur Daten, die der Client ohnehin bekommt, keine eigenen Serveranfragen. Reihenfolge siehe oben.
+
+- [x] **Die Brücke (Zweitbildschirm)** (L, Favorit) – *gebaut und geprüft 23.12.* (`bridge.h`, `bridge.cc`,
+  `assets/bridge.html`; Entwurf A „Bordcomputer“ mit der Zeitachse aus Entwurf B vom Admiral freigegeben): Seite im
+  Browser außerhalb des Spiels mit Flotte, Feld „Als Nächstes“, Zeitachse (lässt leere Strecken weg, wächst nach Bedarf
+  in die Höhe; zweite Fassung vom 23.12. nach dem ersten Test am breiten Bildschirm), allen laufenden Aufträgen (auch mehrere
+  Forschungen und Bauten), Fristen, Events, Truhen und Meldungen. Schalter `[ngo] bridge` und Knopf „Öffnen“ unter
+  ALT-E → Allgemein. Log: `[Bridge]`.
+  - Umsetzung ohne Webserver, Firewall und Port: Die Mod legt `NGO-Bruecke.html` in den Spielordner und schreibt alle
+    fünf Sekunden `NGO-Bruecke-Daten.js` daneben, aber erst, nachdem die Seite einmal geöffnet wurde. Nur auf dem eigenen
+    PC, keine Sync-Tokens, kein Chat, keine Namen anderer Spieler.
+  - Ergänzt am 23.12. (Entwurf `NGO/bilder/bruecke_a4_breit.png` freigegeben): „Zuletzt passiert“ (Auftrag fertig,
+    Schiff repariert, zerstört, voll oder mit dem Abbau fertig, Truhen, Friedensschild; nur, während das Spiel läuft,
+    einen Tag lang gemerkt in `community_patch_bridge.toml`), „Heute“ in der unteren Leiste (Kämpfe, Siege,
+    Niederlagen, Rufpunkte, Tagesziele) und die nächste Restzeit im Browser-Tab. Die Punkte der letzten Tagestruhe
+    kennt die Mod erst, wenn die Tagesziele im Spiel einmal offen waren.
+  - Am 23.12. im Spiel geprüft: Seite am breiten Bildschirm und in halber Breite, fünf Aufträge gleichzeitig mit Name
+    und Restzeit, eine beschleunigte Reparatur steht nach wenigen Sekunden unter „Zuletzt passiert“, „Heute“ füllt sich.
+  - Noch nicht gesehen: die übrigen Meldungen (Auftrag fertig, Schiff voll oder zerstört, Truhe, Friedensschild).
+    Restzeiten, Stufen und „Heute“ sind noch nicht mit dem Spiel verglichen. Außeneinsätze haben noch keinen Namen.
+  - Später: Statistik, Logbuch und Orden als zweite Seite; Zugriff vom Tablet nur nach ausdrücklicher Freigabe.
+- [ ] **Lagebericht** (M) – *gebaut 22.12., wartet auf Test* (`briefing.h`, `briefing.cc`; Mockup
+  `NGO/bilder/mockup_lagebericht.png` freigegeben, Vorgabe vom Admiral: in den Einstellungen ausschaltbar): Karte nach
+  mindestens 30 Minuten Abwesenheit mit „Während du weg warst“, „Das kannst du jetzt tun“ und „Läuft bald ab“, höchstens
+  drei Zeilen je Gruppe. Schalter `[ngo] briefing` und Knopf „Öffnen“ unter ALT-E → Allgemein → Lagebericht. Nur
+  Hinweise, keine Anfragen, keine Namen von Angreifern. Log: `[Briefing]`.
+  - Nach dem ersten Test am 22.12. geändert: Die Karte steht am rechten Rand auf Höhe der Flottenleiste (vorher mitten
+    im Bild), und Schiffe im Dock allein sind kein Anlass mehr.
+  - Am 22.12. im Spiel geprüft: Öffnen über ALT-E, Karte am rechten Rand, Events mit Restzeit. Die Regel „erst nach 30
+    Minuten Pause von allein“ hat der Admiral bestätigt, ab Werk ist die Karte an.
+  - Am 22.12. abends geprüft: Nach 64 Minuten Pause kam die Karte von allein (Friedensschild, Schiffe im Dock) und trug
+    45 Sekunden später ein wartendes Schiff nach.
+  - Noch zu prüfen: Angriffe und Verluste aus der Abwesenheit, Nachtragen von Events, Buffs und Tagestruhen in die von
+    allein geöffnete Karte, „Zeigen“.
+  - Bekannt: Bei langen Event-Namen wird der Platz am Zeilenende abgeschnitten.
+  - Offen: Raffinerie bereit. Ob die Zahlen ohne geöffnete Raffinerie stimmen, müsste ein Lesetest zeigen.
+- [x] **Logbuch des Captains** (M) – *gebaut und geprüft 22.12.* (`logbook.h`, `session_stats.cc`): kurzer
+  Text aus der eigenen Statistik („Computerlogbuch, 214 Kämpfe, …“), dazu ein Wochenrückblick als Discord-Bild. Ohne
+  fremde Spielernamen.
+  - Mockup `NGO/bilder/mockup_logbuch.png` freigegeben am 22.12.
+  - Reiter „Logbuch“ im Fenster „Statistik“, ein Eintrag je Tag (14 Tage) sowie „Diese Woche“ und „Letzte
+    Woche“, nur Sätze zu dem, was passiert ist, mehrere Varianten je Satz (ein vergangener Tag behält seinen Text). „Für
+    Discord kopieren“ nimmt den offenen Eintrag als Bild, ohne den eigenen Namen. Kein Schalter, keine Anfragen.
+  - Genannt werden nur Rohstoffe, für die die Mod einen deutschen Namen hat; an manchen Tagen sind nur Kämpfe bekannt.
+  - Am 22.12. im Spiel geprüft: Reiter, Klick auf Wochen, Fettdruck, Vergleich mit der Vorwoche (nachgerechnet),
+    „Für Discord kopieren“, fünf Reiter in der Kriegsedition.
+- [ ] **NGO-Orden** (M) – *gebaut 22.12., wartet auf Test* (`medals.h`, `medals.cc`, `session_stats.cc`): eigene
+  Auszeichnungen aus der Statistik mit Bild zum Teilen.
+  - Mockup `NGO/bilder/mockup_orden.png` freigegeben am 22.12.
+  - Reiter „Orden“ im Fenster „Statistik“: 15 Orden in fünf Stufen (Bronze, Silber, Gold, Platin, Latinum = 1, 3, 6, 10,
+    15 Punkte), vier Sonderorden zu je 3 Punkten, zehn Ränge von Kadett bis Flottenadmiral. Fraktionsruf in den Stufen
+    der fünf Ruf-Sperren des Spiels.
+  - Meldung bei einem neuen Orden (`medal_notice`, ab Werk an, ALT-E, Gruppe „Kampf“); beim ersten Start eine einzige
+    Meldung für alles schon Verdiente.
+  - „Für Discord kopieren“ nimmt Rang, die sechs besten Orden und die Sonderorden, ohne den eigenen Namen.
+  - Verdientes bleibt: beste Werte und Mining-Touren in `community_patch_medals.toml`, nur auf diesem PC.
+  - Mining-Tour: Ein Schiff hat gemined und dockt wieder an. Gezählt ab dem ersten Start mit dieser Version; die Menge
+    ist der Zuwachs der Ladung beim Minen, ohne Kampfbeute.
+  - „Kobayashi Maru“ verlangt 5 verlorene Schiffe und 50 Siege am selben Tag.
+  - Prüfen: Sammelmeldung beim ersten Start, Reiter und Bild, Schalter, eine Mining-Tour (Log `[Medals] mining tour`),
+    sechs Reiter in der Kriegsedition. Stufen des Prospektors nach einigen Wochen nachmessen (geschätzt).
+- [ ] **Kampfberater „Warum verloren?“** (Idee vom Admiral 22.12.; Stufe 1 M, Stufe 2 L, Stufe 3 sehr groß): nach einem
+  verlorenen oder am Rundenlimit gescheiterten PvE-Kampf (Beispiel: Polaron-Gegner, 9 Runden) im geöffneten
+  Kampfbericht zeigen, woran es lag und was am schnellsten hilft. Der Bericht kommt, wenn der Spieler ihn öffnet.
+  - **Stufe 1, Reiter „Diagnose“: gebaut 22.12., wartet auf Test.** Knopf „Kampfberater“ in der Kampfzusammenfassung,
+    nur ein Schiff gegen einen NPC, auch nach Siegen (`battle_advisor.h`: `Diagnose`, `Window`). Was entschieden hat,
+    welcher Schaden die Hülle erreicht, Hebel (Infusion berechnet, sonst geschätzt), Hülle des Gegners je Runde.
+    „Brennen u. a.“ ist dort gleichmäßig auf die Runden verteilt, daher „geschätzt“. Log: `[BattleAdvisor]`.
+    Am 22.12. im Spiel geprüft: Sieg und Niederlage gegen die 75er.
+  - **Reiter „Crew & Ausbau“, Offiziere: gebaut und im Spiel geprüft 22.12.** (`battle_crew.h`: `Assess`;
+    `player_roster.cc` liest die Offiziere). Urteil je Offizier, Ränge und Wechsel mit Kosten, Hinweis in der Diagnose.
+    - Eine Fähigkeit gilt als passend, wenn das Kampflog ihre Bedingungen belegt; keine Regel nennt Gegner oder
+      Offizier. Ausnahme: die drei Bedingungscodes für „nur gegen Geschwader“ (97005, 69001, 97001).
+    - „reicht meist“ ab dem nötigen Wert, „reicht“ ab dem 1,14-Fachen (Streuung aus vier Berichten).
+    - Weicht die gemessene Infusion von der errechneten ab, steht „geschätzt“ statt „berechnet“.
+    - **„Eigene Offiziere, die hier helfen können“: umgebaut am 22.12., wartet auf Test** (Frage und Freigabe vom
+      Admiral; `battle_holodeck.h`: `Help`). Vorher stand dort „noch nicht berechenbar“, und je Effektart zählte der
+      höchste Prozentwert. Jetzt rechnet die Tabelle wie das Holodeck: Nutzen in diesem Kampf als Zahl, die besten fünf
+      oben, je Wirkung nur der beste Offizier, auf der Brücke mit „statt …“ und dem, was dadurch wegfällt. Unter Deck
+      ist nicht abgezogen, wer Platz macht. Ohne Zahl steht dort, was der Offizier tut.
+    - Offen: Captain-Manöver bei einem Wechsel neu berechnen; Berichte in anderer Sprache finden die Offiziere nicht.
+  - **Reiter „Crew & Ausbau“, Schiff: gebaut 22.12., wartet auf Test** (`battle_ship.h`; `player_roster.cc` liest jetzt
+    Offiziere und Schiffe). Je Stufe des Schiffs (alle Teile): mehr Schaden, mehr Schutz, ob das mit der heutigen Crew
+    reicht, und welche Offiziersränge es sicher machen.
+    - Ergänzt am 22.12. nach Hinweis vom Admiral, im Spiel noch zu prüfen: Mit der Stufe steigen auch Hülle, Schild,
+      Panzerung, Ablenkung, Ausweichen und Durchschlag (SNAKEHEAD Stufe 5 auf 6: je +9 %, Waffenschaden +7 %). Vorher
+      zählte nur der Waffenschaden. Der Anteil aus dem Schiffslevel an Hülle und Schild wächst nicht mit. Gilt auch für
+      die Zeile „Alle Teile auf Stufe n“ nach Siegen und für die Schiffsstufe im Holodeck.
+    - Mehr Schild zählt nur, wenn der Schild im Kampf leer war. Hat das Rundenlimit entschieden, zählt nur der Schaden.
+    - Eine erste Fassung mit Kosten, einzelnen Waffen und Mischungen war dem Spieler nicht brauchbar: Kosten sieht er
+      selbst nach, er will wissen, ob eine Stufe mit seiner Crew reicht. Beim Schiff heißt es „Stufe“ und „Level“.
+    - Schaden einer Waffe = Grundschaden × Schüsse × wie oft sie in den gekämpften Runden feuert. Geprüft an drei
+      Berichten: Die Zahl der Schüsse stimmt, und Waffen mit doppeltem Grundschaden treffen etwa doppelt so hart
+      (Schnitt je Waffe 1,7 bis 2,3). Bleibt „geschätzt“, bis ein Kampf nach einem Ausbau es bestätigt.
+    - Neues Urteil „knapp, nur mit Glück“ unter 8 % Reserve, auch bei Offizieren: Derselbe Aufbau streut von Kampf zu
+      Kampf um bis zu 15 %, und ein Bericht kann ein guter oder schlechter gewesen sein. Genauer erst mit mehreren
+      Berichten je Aufbau.
+    - Offen: Ein Ausbau zwischen Kampf und Ansehen wird nicht erkannt, gerechnet wird vom heutigen Stand.
+  - „Stufenvergleich“ (mehrere Stufen desselben Gegners nebeneinander) gestrichen am 22.12.: Das war eine Frage zu drei
+    bestimmten Gegnern, keine Funktion für alle Spieler.
+  - **„Holodeck“** (Name vom Admiral 22.12., vorher „Crew-Probe“; von ihm als sehr interessant gewählt; Skizze
+    `NGO/bilder/mockup_holodeck.png`): dritter Reiter im Kampfberater. Offiziere der Brücke tauschen, Ränge und die
+    Stufe des Schiffs ändern und sofort sehen, ob es in genau diesem Kampf gereicht hätte. Ein Tausch ändert auch die
+    Grundwerte der Crew und das Captain-Manöver, deshalb höchstens „geschätzt“.
+    - **Erste Fassung gebaut am 22.12.** (`battle_holodeck.h`, im Spiel noch zu prüfen): Infusion, Ränge und Kosten,
+      Schiffsstufe, Namenssuche, Vorschläge, was man aufgibt. Rechnete nur mit verlorenen Kämpfen.
+    - **Zweite Fassung gebaut am 22.12.** (`battle_effects.h`, Boni in `player_roster.cc`, im Spiel noch zu prüfen):
+      rechnet für alle Gegner mit Waffenschaden, kritischen Treffern, Schüssen, Durchbruch, Isolytik, Apex, Brand,
+      Hüllenbruch, Schild, Hülle, Reparatur und Captain-Manöver samt Gruppe. Neuer Balken „Dein Schutz“. Statt „nicht
+      berechenbar“ steht da, was der Offizier tut oder warum er hier nichts bringt. Die Boni kommen live vom Konto, das
+      gerade spielt, und werden beim Neuladen des Spiels verworfen. Zeitlich begrenzte Boni zählen nicht mit.
+    - **Auch nach Siegen gebaut am 22.12.** (Idee und Freigabe vom Admiral, „Geht es noch besser?“; Skizze
+      `NGO/bilder/mockup_berater_sieg.png`; im Spiel noch zu prüfen): „Crew & Ausbau“ zeigt Hüllenverlust, Kämpfe je
+      Hülle und Dauer, was jeder Offizier dazu beiträgt und welche einzelne Änderung mehr brächte. Das Holodeck öffnet
+      auch nach Siegen, mit drittem Balken „Hüllenverlust“ und dem Urteil „Besser“, „Gleich gut“ oder „Schlechter“. Die
+      volle Hülle kommt aus den Flottendaten, die das Spiel ohnehin bekommt.
+      - **Schild und kritischer Schaden berichtigt am 23.12.** (Fund und Freigabe vom Admiral, am 23.12. im Spiel bestätigt):
+        Das Holodeck empfahl, Seska gegen Picard zu tauschen, und ließ den Schild außer Acht, den nur Seska oben hielt.
+        Jetzt spielt es die Treffer des Gegners einzeln nach und nennt die Runde, in der der Schild bricht. Der Schild im
+        Bericht enthält alles, was im Kampf wiederhergestellt wurde, das wird herausgerechnet. Zusätzlicher kritischer
+        Schaden wird zum vorhandenen addiert. „Besser“ in Grün steht nur, wenn es sicher ist, sonst „Könnte besser
+        sein“. Geprüft an 18 gewonnenen Kämpfen, der Tausch in beide Richtungen trifft auf rund 5 %. Ohne einzelne
+        Treffer, bei Zerfall oder wenn der Bericht nicht aufgeht, bleibt die alte Rechnung mit einem Hinweis.
+      - **Fünf weitere Lücken bearbeitet am 23.12.** (Frage und Freigabe vom Admiral; gilt auch für „Crew & Ausbau“, im
+        Spiel noch zu prüfen):
+        - Grundwerte der Offiziere (Angriff, Verteidigung, Gesundheit) fehlten in der Rechnung: erst mit Hinweis und
+          höchstens „Könnte besser sein“, seit dem 23.12. genau gerechnet (nächster Punkt).
+        - Was mit jedem Treffer wächst (Decius, Byr Ch'Kelrer, Azetbur, Annorax), zählt einmal und heißt „wächst im
+          Kampf“. Geht so ein Offizier, gibt es kein „Besser“. Der genaue Zuwachs ist offen, bis ein Bericht mit so einem
+          Offizier vorliegt.
+        - Was nur in den ersten Runden wirkt, zählt nur für diese. Was erst ohne Schild wirkt, zählt nur, wenn der Schild
+          im Kampf wirklich brach.
+        - Auch nach einer Niederlage werden die Treffer einzeln nachgespielt (ab zwei Runden).
+        - Fällt ein Zustand wie Moral oder Brand mit dem Offizier weg, der ihn brachte, wird abgezogen, was Offiziere
+          unter Deck, Forschung und Technologie davon hatten.
+        - Geprüft an 24 Berichten: 22 Siege ergeben unverändert dasselbe, die Niederlage gegen einen 78er geht jetzt auf.
+      - **Grundwerte der Offiziere genau gerechnet** (gebaut und im Spiel geprüft am 23.12.; gilt auch für
+        „Crew & Ausbau“, `battle_core_stats.h`):
+        - Je Wert zählt die Summe über alle Offiziere an Bord, auch die unter Deck, mal (1 + Offiziersboosts des
+          Spielers). Die Summe erreicht eine von zehn Stufen, Schwelle und Höhe hängen am Schiff.
+        - Wirkung einer Stufe: Gesundheit auf Hülle und Schild, Verteidigung auf die Hauptabwehr des Schiffstyps, beides
+          genau. Angriff auf den Schaden, als Höchstwert. Belegt ist die Hauptabwehr nur beim Abfangjäger (Ausweichen);
+          Panzerung beim Schlachtschiff und Schildablenkung beim Forschungsschiff sind angenommen, beim
+          Vermessungsschiff bleibt sie offen.
+        - Die Crew kommt aus dem Kampfbericht im Spiel (`fleetsOfficers_`), auch wer unter Deck nicht ausgelöst hat.
+          Werte, Stufen und Boosts kommen vom gerade spielenden Konto. Keine Anfragen an den Server.
+        - Selbstprüfung: Ergibt die Rechnung nicht die drei Boni aus dem Bericht, bleibt es beim Hinweis und bei „Könnte
+          besser sein“.
+        - An 21 Berichten geprüft, alle Boni getroffen; die Besatzung unter Deck war dabei von Hand ergänzt. Im Spiel an
+          zwei Kämpfen bestätigt, mit einem Abfangjäger und einem Vermessungsschiff: Crew ausgelesen (Log: „officers
+          aboard“, „own values counted“), Boni getroffen. Tausche mit sinkender und mit steigender Stufe richtig
+          benannt. Noch nicht im Spiel gesehen: Schlacht- und Forschungsschiffe.
+      - **Lesetest Bonusstufen** bestanden am 23.12.: Das Spiel schickt Stufen, Schwellen je Schiff und Boosts. Die Flotten
+        im All nennen dagegen nur den höchsten möglichen Bonus, nicht den erreichten.
+      - An elf Berichten geprüft: Jede Runde wird ein fester Anteil des Hüllenschadens der Vorrunde repariert, die
+        letzte Runde nie. Damit zählen Schutz, Reparatur und kürzere Kämpfe.
+      - Probe mit getauschtem Captain gegen denselben Gegner: Runden und Kämpfe je Hülle in der einen Richtung genau
+        getroffen, in der anderen drei Runden zu vorsichtig.
+      - **Schaden in den Schild, Moral und Captain-Manöver** (gebaut und im Spiel geprüft am 23.12.: Janeway mit zwei
+        Zeilen, Carol Marcus mit Zahl, Harry Kim, B'Elanna Torres und Neelix mit dem neuen Urteil. Noch nicht im Spiel
+        gesehen: eine Zahl für Moral, dafür war der Gegner zu stark gepanzert):
+        - Schildabmilderung hat jetzt eine Zahl (Janeway, Carol Marcus, SNW-Pike, Einer von Elf). Der Bericht nennt je
+          Treffer den Anteil an der Hülle: ohne Zutun 20 %, davon geht der Wert der Fähigkeit ab. „Bei Hüllenschaden“
+          zählt nach jeder Waffe, die die Hülle erreicht, bis zum Ende der Runde. Passt zu allen 16 Berichten mit Carol
+          Marcus und dreien mit Pike (genau 14 Punkte weniger). Janeways 6 Punkte einzeln sind nicht belegt: Neben Carol
+          Marcus ging der Rest schon ganz in den Schild.
+        - Selbstprüfung: Passt ein Treffer nicht dazu, bleibt es bei „schützt, wie viel ist offen“.
+        - Moral sind 10 % mehr Durchschlag (stfc-toolbox), gerechnet als Höchstwert. An eigenen Berichten nicht belegt:
+          In den drei Kämpfen mit Neelix war der Gegner dafür viel zu stark gepanzert.
+        - Captain-Manöver und Brückenfähigkeit stehen in „Deine Crew in diesem Kampf“ als zwei Zeilen mit eigenem Urteil,
+          wenn beide im Kampf wirken.
+        - Behoben am 23.12.: Harry Kim und B'Elanna Torres unter Deck bekamen „bringt hier nichts: Gegner brennt schon“
+          bzw. „Hülle ist schon offen“, obwohl sie den Zustand selbst auslösen. Jetzt zählt der Kampf ohne sie, auch mit
+          dem, was andere aus dem Zustand ziehen. Bringt ihn ein anderer Offizier oder die Technologie auch, bleibt es
+          dabei. In den sieben Berichten war der Kampf nach ein bis zwei Runden vorbei: „ändert hier kaum etwas“.
+      - Andere Offiziere unter Deck schlägt er noch nicht vor.
+    - **Noch offen:** Werte wie Waffenschaden sind Höchstwerte („höchstens +5 %“), das Urteil damit nie besser als
+      „könnte reichen“. Der Grund: Im Kampf wirkt noch ein Faktor von 2 bis 4, den die bekannten Boni nicht erklären.
+      Suchen, sobald Berichte vorliegen, in denen nur ein Offizier anders war. Ohne Zahl bleiben Zuschläge nach
+      Offizierswerten und gesenkter Gegnerschaden.
+    - **Formeln gefunden am 22.12.** (stfc.phd, stfc-toolbox): Boni auf Waffenschaden addieren sich, kritischer Schaden
+      multipliziert den Treffer, Isolytik `(1 + Bonus) × (1 + Kaskade)`, danach Apex und Schildanteil. Die Reihenfolge der
+      Abzüge stimmt bei allen geprüften Treffern aus fünf Berichten. Weil Boni sich addieren, braucht die Rechnung die Boni,
+      die der Spieler schon hat.
+    - **Lesetest `bonus_probe.cc`** („Meine Boni“, freigegeben und gebaut 22.12., nur mit Lesetests, **bestanden am
+      22.12.**: aus den gelesenen Boni ergeben sich genau die Startwerte im Bericht): schreibt
+      `community_patch_bonus_probe.json` mit den Boni aus Forschung, aktiven Buffs und verbotener Technologie, je Wert
+      zusammengezählt, und den Buffs der eigenen Flotten im All. Keine Anfragen.
+    - **Lesetest Forschung** (im selben `bonus_probe.cc`, freigegeben und gebaut 22.12., **bestanden am 22.12.**): schreibt
+      `community_patch_research_probe.json` mit jeder Forschung, die noch nicht auf der Höchststufe ist, auch nicht
+      begonnene: Wert heute und auf der nächsten Stufe, Kosten mit Bestand, Dauer und Voraussetzungen. Keine Anfragen.
+      Grundlage für die Top 3 der Forschungen je Gegner. Abgeglichen mit stfc.space und stfc.phd: Stufen und Kosten gleich.
+    - **Lesetest Technologie und Flottenkommandanten** (im selben `bonus_probe.cc`, freigegeben und gebaut am 22.12.,
+      **bestanden am 22.12.**; Hinweis vom Admiral, dass beide im Kampf mitzählen): schreibt `community_patch_tech_probe.json` mit
+      jeder verbotenen und Chaostechnologie (Beschreibung aus dem Spiel, Wirkung mit Chance je Level, eigener Stand, auf
+      welchem Schiff) und den Fähigkeiten der Kommandanten mit Stand. Keine Anfragen.
+      - Aktive Fähigkeiten der Kommandanten zählen als Bonus mit.
+    - **Technologie des Schiffs in der Rechnung, Reiter „Crew & Ausbau“ als Beta: gebaut am 22.12., wartet auf Test**
+      (Freigabe vom Admiral; `battle_effects.h`: `AddTech`, Daten live in `player_roster.cc`): gilt für Offiziere,
+      Forschung und Holodeck. Unter den Reitern steht, welche Technologie eingerechnet ist.
+      - Hüllenbruch und Brand zählen nur in den Runden, in denen der Bericht die Technologie auslösen lässt. Ein Offizier
+        mit derselben Wirkung bekommt nur noch die Runden ohne sie, und wer einen Hüllenbruch braucht, zählt jetzt mit.
+      - Das erklärt einen Teil des unbekannten Faktors: Mit Hüllenbruch trifft jeder kritische Treffer rund 1,5-mal so
+        stark. Offen bleibt etwa 1,9.
+      - Zeigt der Bericht andere Technologie als heute am Schiff, gilt die aus dem Bericht. Boni ohne eigene Zeile im
+        Bericht kommen vom heutigen Stand.
+      - Bedingung 246 (bei Apex-Barriere und Brand) gilt als erfüllt: Kein Text nennt sie, und Berichte zeigen sie
+        wirkend. Dadurch schlägt der Berater jetzt auch Offiziere mit Brand unter Deck vor.
+    - **Tabellen „Technologie deines Schiffs“ und „Deine Kommandanten“: gebaut am 22.12., wartet auf Test** (Skizze
+      `NGO/bilder/mockup_technologie_v2.png` vom Admiral freigegeben; `battle_fittings.h`, Daten live in
+      `player_roster.cc`): je Platz am Schiff die beste andere eigene Technologie, dazu bis zu drei Kommandanten mit Namen.
+      - Wunsch vom Admiral: Alle eigenen Kommandanten zählen, auch die nicht eingesetzten. Geprüft werden Tausch,
+        Auslösen vor dem Kampf, andere Fähigkeit derselben Reihe und Steigern. Was wegfällt, ist abgezogen.
+      - Wirkungen für wenige Runden zählen nur in diesen Runden, nach dem Schaden je Runde aus dem Bericht.
+      - Ein Wechsel der Technologie wird erst ab 2 % empfohlen, darunter ist die Schätzung zu ungenau.
+      - Grenzen: Ob eine auslösbare Fähigkeit im Kampf lief, steht nicht in den Daten, ebenso wenig ihre Dauer. Kosten
+        und Voraussetzungen fürs Steigern fehlen. Boni, die nur mit dem wegfallenden Zustand wirken, sind nicht abgezogen.
+      - Im Test prüfen: Namen, „eingesetzt“, Stufen und das Schiff, auf dem die Technologie liegt.
+    - **„+ Erweiterte Analyse“ im Reiter „Crew & Ausbau“: gebaut am 22.12., wartet auf Test** (Wunsch vom Admiral, weil der
+      Reiter mit allen Tabellen zu hoch wurde; `NGO/bilder/vorschau_erweiterte_analyse.png`): Immer zu sehen ist nur „Deine
+      Crew in diesem Kampf“. Ein Klick öffnet die große Version mit allem, ein zweiter schließt sie. Bei jedem neuen
+      Bericht ist sie wieder zu.
+    - **„Forschung: Top 3 gegen diesen Gegner“: gebaut am 22.12., wartet auf Test** (Idee und Freigabe vom Admiral;
+      Skizze `NGO/bilder/mockup_forschung_v2.png`; `battle_research.h`, Daten live in `player_roster.cc`): in „Crew &
+      Ausbau“ unter dem Schiff, auch nach Siegen. Zweig, nächste Stufe, „Jetzt möglich“ (bis eine andere Forschung oder
+      ein höheres Gebäude fehlt), Material mit Bestand. Sortiert nach „Jetzt möglich“.
+      - Keine Forschung ist fest eingebaut: Es zählt, was ihre Boni tun, neue kommen von selbst dazu. Artefakte, Skins und
+        Kommandanten-Fähigkeiten (Zweige ohne Forschungszeit) sind nicht dabei.
+      - Hat das Rundenlimit entschieden, zählt nur Schaden. Forschung ohne Zahl wird unter der Tabelle mitgezählt.
+      - Nicht eingerechnet: Kostenrabatte und eine gerade laufende Forschung. Stärkere, noch gesperrte Forschung nennt sie
+        nicht. Fraktionsruf als Voraussetzung liest sie nicht, solche Forschung zählt als „ohne Zahl“.
+      - Ein Fenster, das höher als der Bildschirm wäre, wird jetzt verkleinert.
+    - **Rechenfehler behoben am 22.12.** (auch für Offiziere und Holodeck): Apex-Schredder und Durchschlag, Panzerung,
+      Ablenkung und Ausweichen addieren sich zu dem, was der Spieler schon hat, und von neuer Apex-Barriere nimmt der
+      Schredder des Gegners denselben Anteil wie von der alten. Vorher waren diese Werte zu hoch.
+      - Bedingungen „Schiffsgrad 4 bis 7“ (123, 176, 251, 83003) heißen „ab Grad“: Der Server führt bei einem Schiff mit
+        Grad 7 auch die Boni für Grad 4, 5 und 6 als aktiv. Fraktion und Schiffstyp des Gegners kommen jetzt aus den
+        Spieldaten, Boni nur für Energie- oder kinetische Waffen zählen nach deren Anteil am Waffenschaden.
+    - **Vorgabe vom Admiral 22.12.: muss bei jedem Spieler stimmen, nicht nur bei ihm.** Boni immer live aus den Daten
+      dessen lesen, der gerade spielt, nichts fest einbauen und nichts von einem Konto auf ein anderes übertragen (auch
+      nach einem Kontowechsel). Fehlt ein Wert, sagt das Holodeck es und rechnet nicht mit fremden Zahlen.
+    - Vorgabe vom Admiral 22.12.: für alle Gegner, nicht auf Polaron und Infusion zugeschnitten. Einheit ist der Schaden
+      an der Hülle und der eigene Schutz, je im Verhältnis zum Kampf.
+    - Offiziere über eine Namenssuche wählen (Wunsch vom Admiral 22.12.), ohne Suche nur die besten Vorschläge.
+    - Abwehrformel geprüft an den Treffern des Gegners in vier Berichten (SNAKEHEAD, Abfangjäger): Anteil aus Panzerung,
+      Schildablenkung und Ausweichen gegen die Durchbruchswerte, `1/(1+4^(1,1-x))`, Gewichte 0,2/0,2/0,55. Mit einem
+      Faktor von 3,5 bis 3,7 auf die eigenen Abwehrwerte (Wirkung im Kampf) trifft sie alle vier. Für den eigenen
+      Schaden an normalen Gegnern noch ungeprüft, dafür fehlen Berichte.
+    - **Lesetest `battle_probe.cc`** (Auftrag vom Admiral 22.12., gebaut 22.12., nur mit Lesetests, nie im Release):
+      Ordner `community_patch_battle_probe` im Spielordner. Jeder PvE-Kampf kommt mit seiner Kurzfassung in
+      `battles.tsv`. Der volle Bericht (`<Kampf>.csv`) und Stufe und Ränge dazu (`<Kampf>.json`) kommen, sobald der
+      Spieler den Bericht öffnet: Von selbst bekommt das Spiel nur die Kurzfassung. Ohne PvP und Armadas, keine
+      Anfragen. Die Dateien enthalten den eigenen Spielernamen und gehören nicht ins Repo.
+    - Behoben am 22.12.: Wirkungsart 2 ist Waffenschaden und galt in „Crew & Ausbau“ als „wirkt nicht im Kampf“. Nur
+      ohne Werte heißt sie „kein Manöver“. Ein Tausch steht dort jetzt als „geschätzt“.
+  - **Crewberater** (freie Simulation von Crew, Schiff und Gegner): bleibt vorgemerkt, vielleicht für den zweiten
+    Bildschirm („Die Brücke“). Offen: Panzerung, Durchbruch und Zufallseffekte lassen sich noch nicht sicher berechnen.
+  - **Reiter „Crew-Vergleich“** (früher eigener Punkt „Crew-Labor“, auf Wunsch vom Admiral am 22.12. hier
+    aufgenommen; L, Lesetest nötig): misst je Crew, Schiff und Gegner den Hüllenverlust und rechnet hoch, wie viele
+    Kämpfe bis zur Reparatur möglich sind. Dieselben Messungen prüfen die Vorhersagen des Beraters. Zu klären: Der
+    volle Kampfbericht (Crews, Hülle vorher/nachher) kommt womöglich nur beim Öffnen; sonst Hülle und Crew aus den
+    eigenen Flottendaten vor und nach dem Kampf lesen. Lesetest nach „Crew & Ausbau“ vorschlagen, damit das Sammeln
+    früh beginnt.
+  - **Grundsatz (Vorgabe vom Admiral 22.12.): allgemein rechnen, nicht je Gegner oder Crew.** Niemand muss Berichte
+    sammeln; der Bericht der gerade geöffneten Niederlage reicht als Ausgangspunkt:
+    - Der Bericht misst den Gegner: welche Schadensart zur Hülle durchkommt, was abgewehrt wird, wie viel fehlt. Keine
+      fest eingebauten Regeln für einzelne Gegner.
+    - Regeln je Wirkung einer Fähigkeit statt je Offizier: 601 wirksame Fähigkeiten haben 76 Wirkungsarten
+      (`modifier`) und 65 Bedingungscodes (gezählt 22.12.); Abbau, Fracht und Ähnliches fallen für den Kampf weg.
+    - Vom gemessenen Kampf aus Crews und Beförderungen durchrechnen, sortiert nach „reicht zum Sieg“ und Kosten.
+    - Genau rechnen, wo die Regel bekannt ist (Infusion); sonst als Schätzung kennzeichnen (Panzerung, Durchbruch),
+      Zufallseffekte als Spanne.
+    - Berichte, die der Spieler ohnehin öffnet, vergleichen Vorhersage und Ergebnis: ein Bonus, keine Voraussetzung.
+    - Künftige Gegner und Waffenarten ohne Mod-Update: Gegner, Waffen und Fähigkeiten aus den Spieldaten lesen, Schaden
+      und abgewehrten Anteil je Schadensart aus den Spalten des Berichts. Eine unbekannte Wirkung mit dem Text des
+      Spiels zeigen und als „noch nicht berechenbar“ kennzeichnen, nie raten.
+    - Keine fremden Seiten abfragen; stfc.space dient nur uns zum Gegenprüfen.
+  - **Regeln für jede Aussage (vom Admiral bestätigt 22.12.):**
+    1. Diagnose für alle PvE-Kämpfe, auch gegen unbekannte Gegner.
+    2. Konkreter Rat nur mit bekannter Rechenregel. Jede Aussage trägt ein Etikett: „berechnet“, „geschätzt“ oder „noch
+       nicht berechenbar“.
+    3. Keine Siegchance in Prozent, solange sie geraten wäre.
+    4. Neue Berichte vergleichen Vorhersage und Ergebnis und melden Abweichungen.
+  - **Crew-Hinweis (Wunsch vom Admiral 22.12.):** anzeigen, wenn ein Offizier in diesem Kampf eher nutzlos ist oder es
+    unter den eigenen Offizieren etwas Besseres gibt.
+    - Nutzlos heißt belegbar: Bedingung passt nicht zum Gegner oder Schiff, die Wirkung betrifft den Kampf nicht (Abbau,
+      Fracht), sie steigert eine Schadensart, die der Gegner ganz abwehrt, oder sie löste laut Kampflog nie aus. Offiziere
+      auf der Brücke stehen im Bericht, unter Deck nur die, die ausgelöst haben.
+    - Besser heißt: gleiche Wirkung mit höherem Wert beim jetzigen Rang und passender Bedingung („berechnet“). Beim
+      Tausch verschiedener Wirkungen (Schutz gegen Schaden) beide Folgen nennen, ohne Urteil. Captain-Manöver und
+      Gruppenbonus mitrechnen.
+    - Geprüft an den Polaron-Berichten: Una, M'Benga und Ush'Yn (Planetenlandung) bringen Infusion, aber nur gegen
+      FKR-Geschwader, hier also nutzlos. Uhura passt: statt Ortegas 56,4 % statt 55 % Infusion, dafür ohne dessen
+      Polaron-Schutz; für Stufe 75 (nötig 58,6 %) reicht das nicht.
+    - Offen: Bedeutung der Bedingungscodes (Zahlen ohne Namen im Schema, über die Fähigkeitstexte zuordnen).
+  - Grenzen (geprüft 22.12.): 200 von 200 Treffern ohne Infusion aus vier Berichten lassen sich aus den Spalten genau
+    nachrechnen. 63 von 76 Wirkungsarten haben im Schema einen Namen, die Infusion (94005, 94006) nicht. Eine neue
+    Schadensart wird erkannt und gemessen, die Rechenregel braucht ein Mod-Update; oft nennt sie der Fähigkeitstext
+    („Jeder 1.000. Infusionskondensator wandelt 1 % …“). Spalten nach der Überschrift lesen, nicht nach der Position.
+    Nicht möglich: beste Crew für beliebige Gegner, Vorhersage für PvP und Armadas.
+  - Stufe 1, Diagnose: Rundenlimit oder zerstört, Resthülle des Gegners, wie viel mal mehr Schaden nötig ist, Schaden
+    nach Art und abgewehrter Anteil. Quelle: Bericht-Export wie in `battle_summary.h`, dazu dessen Werte-Abschnitt
+    („Flottentyp“: Durchbruch, Treffsicherheit, kritische Treffer), den die Kurzfassung noch nicht auswertet.
+  - Stufe 2, Vorschläge: vorhandene Offiziere einsetzen, Offizier leveln oder befördern, Schiff ausbauen; sortiert nach
+    „sofort möglich“ und Kosten. Level steigert die Grundwerte (`OfficerCoreStatSpec`), die Fähigkeitswerte sind nach
+    Rang gestaffelt (`BuffSpec.rankedBuffValues`); `rankedValueType` vor dem Bau prüfen.
+  - Stufenvergleich (gestrichen am 22.12.; die Rechnung bleibt als Beispiel stehen): mehrere Stufen desselben Gegners nebeneinander, je Stufe was dafür
+    gelevelt sein muss. Vor dem Bau ein Mockup.
+    - Je Stufe: Hülle, nötiger und vorhandener Wert (hier Infusion), nötiger Rang und Level je Offizier, Kosten und
+      fehlende Splitter ab heute, erwartete Siegrunde; „sicher“ oder „meist“ je nach Glück.
+    - Der günstigste Weg zählt über alle Stufen: Ausgaben für die kleinere Stufe zählen für die größere mit.
+    - Ein Bericht gegen irgendeine Stufe misst den eigenen Schaden, die Hülle der anderen Stufen kommt aus den
+      Spieldaten. So geht der Vergleich vor dem ersten Kampf gegen eine neue Stufe.
+    - Jede Stufe gibt es als Schlachtschiff, Abfangjäger und Forschungsschiff, teils mit anderer Hülle: als Spanne zeigen.
+    - Beispiel Polaron-Prototyp (Planetenlandung Kirk und Scotty, 8 Schussrunden, Schaden aus vier Berichten; über 55 %
+      hochgerechnet, nicht gemessen):
+
+      | Stufe | Hülle | nötige Infusion | reicht mit | ergibt |
+      |---|---|---|---|---|
+      | 75 | 40,3 Bio | 59–67 % | Kirk Rang 3, Scotty Rang 3 (meist) | 65 % |
+      | 76 | 105–109 Bio | 152–182 % | Kirk Rang 5, Scotty Rang 3 | 195 % |
+      | 77 | 156–160 Bio | 227–268 % | Kirk Rang 5, Scotty Rang 5 | 300 % |
+
+    - Offiziere und Schiff zusammen rechnen (Vorgabe vom Admiral 22.12.): Sie verbrauchen verschiedene Ressourcen, also
+      mehrere Mischungen nebeneinander zeigen und nicht in eine gemeinsame Währung umrechnen. Beispiel SNAKEHEAD mit
+      Waffen Stufe 5, Stufe 77: Kirk Rang 5 und Scotty Rang 4 reichen mit allen Waffen auf Stufe 6 meist und auf Stufe 8
+      sicher; mit Scotty Rang 5 reichen die Waffen wie sie sind.
+    - Anteil einer Waffe am Schaden: mittlerer Schaden × Schüsse × Zahl der Salven in den verfügbaren Runden (aus
+      `warmUp` und `coolDown`). Danach die Waffen einzeln nach Zuwachs und Kosten ordnen.
+  - Stufe 3, Prognose in Prozent: Vorhersage mit dem nächsten Kampf abgleichen, zusammen mit dem Crew-Vergleich. Bis auf
+    die Infusionsregel (unten) ist die Kampfformel nicht bekannt, Schätzungen als solche kennzeichnen.
+  - Ausgewertet 22.12.: zwei exportierte Polaron-Berichte, Sieg (Stufe 74) und Niederlage (Stufe 75, 5,6 % Resthülle).
+    Stufe 1 lässt sich daraus berechnen: Es fehlten rund 6,4 % Waffenschaden.
+    - Die Hülle trifft nur Infusionsschaden; normaler Schaden wird zu 100 %, isolytischer zu 98 % abgewehrt.
+    - Rundenlimit: „Hyperthermischer Zerfall“ (im Bericht 100 %, Stabilisator 0 %) zerstört das Schiff zu Beginn von
+      Runde 9, es zählen also 8 Schussrunden. Als eigene Todesursache anzeigen.
+    - Infusionsregel, vom Admiral bestätigt: Infusionsanteil am Gesamtschaden = Kondensatoren × (1 + Verstärkung) ÷
+      100.000. Beispiel: Planetenlandung Kirk 50.000 und Scotty 10 % ergeben 55 %, wie in beiden Berichten.
+    - Beispiel Stufe 2 für diesen Kampf (nötig: 58,6 %): Scotty Rang 2 (15 %) ergibt 57,5 % und reicht knapp nicht,
+      Rang 3 (30 %) ergibt 65 % und reicht; Kirk Rang 4 (90.000) ergibt 99 %, Sieg in etwa 5 Runden. Also immer mehrere
+      Ränge voraus rechnen, nicht nur den nächsten.
+    - Pro Runde verliert der Gegner zusätzlich 1 % Hülle, die bei keinem Treffer steht (vermutlich Brennen); mitrechnen.
+  - Lesetest Offiziere (`officer_probe.cc`, nur mit `-Dread-tests`) – *bestanden 22.12.*, schreibt
+    `community_patch_officer_probe.json`. Alles kommt beim Spielstart ohnehin an, keine eigene Serveranfrage:
+    - Alle 309 Offiziere mit Namen, Level, Rang, Splittern, Fähigkeitstexten und Werten für jeden Rang; Kosten und
+      Bestand (Offizierslorbeeren, Abzeichen, EP), dazu ob Splitter, Material und Level für den nächsten Rang reichen.
+      Mit den Anzeigen im Spiel verglichen: Planetenlandung Kirk und Scotty.
+    - Splitter zählen gesamt, nicht je Rang: „170/300“ im Spiel sind 570 von 700.
+    - Captain-Manöver hängen nicht am Rang, sondern an der Crew: Grundwert plus Anteil je Partner derselben Gruppe, mit
+      anderer Klasse mehr (Kirk 20 % + 2 × 40 % = 100 %, wie im Bericht; an weiteren Kämpfen noch zu prüfen).
+    - Wofür eine Fähigkeit gilt, steht im Text und in den Bedingungscodes; „FKR-Feinde“ und „FKR-Geschwader“ sind
+      verschieden (M'Benga und Una wirken laut Text nur gegen Geschwader).
+  - Lesetest Gegner (`hostile_probe.cc`, nur mit `-Dread-tests`) – *bestanden 22.12.*, schreibt
+    `community_patch_hostile_probe.json`. Alles kommt beim Spielstart ohnehin an, keine eigene Serveranfrage:
+    - 6.865 Rümpfe (`HullSpecs`, Spielerschiffe und Gegner), 37.407 Bauteile (`ComponentSpecs`), 1.401
+      Schiffsfähigkeiten (`ShipBonusBuffSpecs`), 1.243 davon mit Text (Kategorie `ship_buffs`, `ship_ability_desc_…`).
+    - Verglichen am Polaron-Prototyp: Hülle wie bei stfc.space (Stufe 51, 60, 74–77) und wie in vier Kampfberichten.
+    - Die Stufe steht nur im Schlüssel des Rumpfs (`Hull_L75_Explorer_Fed_Polaron_S1E1_G…`). stfc.space nutzt andere
+      Nummern für Gegner, also über Schlüssel und Namen zuordnen. Bauteil -1 ist ein leerer Platz.
+    - Neue Waffenarten sind erkennbar: Polaron ist `ComponentSubType` 6 und fehlt in unserem Schema.
+    - Der Fähigkeitstext nennt die Regeln des Gegners (Standardschaden wirkungslos, Zerfall nach Runde 8).
+    - Die Datei ist rund 14,5 MB groß; im fertigen Feature nur den gerade gebrauchten Gegner aufbereiten.
+  - Lesetest Schiffsausbau (`ship_probe.cc`, nur mit `-Dread-tests`) – *bestanden 22.12.*, schreibt
+    `community_patch_ship_probe.json`. Alles kommt beim Spielstart ohnehin an, keine eigene Serveranfrage:
+    - Alle Schiffe des Spielers mit Stufe, Level und Bauteilen (`Ships`). Der weitere Ausbau eines Bauteils folgt
+      `ComponentSpec.upgradeIds`, mit eigenen Werten je Stufe; SNAKEHEAD-Waffen: rund 6–9 % mehr Grundschaden je Stufe.
+    - Kosten stehen in `BlueprintSpecs` (`craftCosts`; vom Bauteil über `outputReferenceToId` zur Blaupause), der
+      Bestand in `Resources`.
+    - Schussmuster aus den Waffendaten (4-2-2-4-2-2-4-2 Schüsse in Runde 1–8) wie in den Kampfberichten.
+    - Schiffslevel (`ShipLevelUpBonusBuffsSpecs`, geprüft an der SNAKEHEAD) haben nur die Wirkungen 60 und 61,
+      vermutlich Hülle und Schild, also keinen Waffenschaden.
+    - Noch zu prüfen: Kosten gegen die Anzeige im Spiel (Rabatte aus der Forschung fehlen in den Grundkosten) und ob
+      mehr Grundschaden eins zu eins im Kampf ankommt (Kampf nach einem Waffenausbau).
+  - Noch nicht ausgelesen: verbotene Technologie als weiterer Weg zu mehr Schaden oder Infusion.
+- [ ] **Kampfzusammenfassung überarbeitet** (Wunsch vom Admiral 22.12.; M) – *gebaut 22.12., Mockup
+  `NGO/bilder/mockup_kampfzusammenfassung_v5.png` freigegeben. Sieg gegen NPC im Spiel geprüft, offen:
+  Niederlage, Armada, Discord-Bild*: ein Satz, was entschieden hat (am
+  Rundenlimit: wie viel Schaden fehlte), Hülle und Schild beider Seiten als Balken, Schaden je Art mit „erzeugt“,
+  „abgewehrt“ und „kam durch“, Brücke, Unter Deck und Tech mit Wirkung und Anzahl. Links alles vom Spieler, rechts der
+  Gegner und die Beute. Dieselbe Vorlage (`battle_summary::Layout`) zeichnet Spielfeld und Discord-Bild.
+  - „Brennen u. a.“ steht nicht im Bericht: verlorene Hülle des Gegners minus Treffer, nur solange er überlebt.
+  - „Sonstiger“: angekommener Schaden, den die bekannten Arten nicht erklären (neue Waffenart).
+  - Bei Fähigkeiten steht der Wert nur, wenn er eindeutig ist: Bruchteile als Prozent, ab 1.000 als Zahl.
+  - Mehr als die Höhe bis zum „VS.“ belegt das Feld nicht: ab fünf Offizieren unter Deck zwei je Zeile, lange Beute
+    gekürzt („+ N weitere“); das Discord-Bild zeigt alles.
+  - Die Uhrzeit des Kampfes steht in Ortszeit; der Bericht liefert UTC.
+  - Behoben am 22.12. nach Hinweis vom Admiral, im Spiel noch zu prüfen: 100 % ist die unbeschädigte Hülle wie im Spiel,
+    nicht die zu Kampfbeginn. Der Balken zeigt den Verlust dieses Kampfes rot; bei einem schon beschädigten Schiff nennt
+    ihn auch der Text („dir blieben 80 % Hülle, 4,2 % verloren“). Die unbeschädigte Hülle kommt aus dem geöffneten
+    Bericht (`BattleResultData`, `maxShipHps_`), ersatzweise beim eigenen Schiff aus den Flottendaten; fehlt sie, steht
+    „von der Hülle zu Beginn“ dabei. Das PvP-Urteil richtet sich weiter nach der Hülle zu Kampfbeginn.
+- [ ] **Kampfzusammenfassung: Offiziere, Tech und Beute einklappbar** (Rückmeldung von Spielern 22.12.: „zu
+  überladen“; S) – *gebaut 22.12.; Ein- und Ausklappen im Spiel benutzt, „immer eingeklappt“ wartet auf Test*: ein
+  Knopf „Details“ direkt im Kampfbericht (Entscheidung vom Admiral: kein Schalter in ALT-E, ein Knopf statt drei).
+  Jeder Bericht öffnet eingeklappt, der Knopf gilt nur für den offenen Bericht und wird nicht gespeichert. Das
+  kopierte Bild zeigt dasselbe wie das Feld.
+- [ ] **Kampfwertung für PvP** (Idee vom Admiral 22.12.; S–M) – *gebaut 22.12., Mockup
+  `NGO/bilder/mockup_kampfwertung.png` freigegeben, wartet auf Test*: Urteil oben in der Kampfzusammenfassung nach der
+  Resthülle des Siegers: über 70 % „Vernichtender Sieg“ / „Haushohe Niederlage“, 30–70 % „Klarer Sieg“ / „Klare
+  Niederlage“, 10 bis unter 30 % „Knapper Sieg“ / „Knappe Niederlage“, darunter „um Haaresbreite“; überleben beide,
+  „Unentschieden“. Dazu „Überraschungssieg“ / „Unerwartete Niederlage“ ab 20 % Unterschied der Schiffsstärke (steht im
+  Bericht) und bei Niederlagen „Was hat gefehlt?“ (grob: Runden bei gleichem Hüllenschaden). Nur Schiff gegen Schiff,
+  keine Raids, Stationen, Armadas, NPCs. `[ngo] battle_rating` (Standard an, ALT-E → Allgemein → Kampf), Grenzen in
+  `battle_rating_limits`. Im Test prüfen: Aufbau eines PvP-Berichts, eigene Seite richtig erkannt (Log
+  `[BattleSummary] … rated`), Niederlage, Unentschieden. Später auch in Statistik, Logbuch und Orden.
+
+## Release 3.5 – Oberfläche überarbeiten (eigenes Release nach 3.0, festgelegt 23.12.2026)
+
+Ergebnis der Durchsicht aller NGO-Fenster am 23.12., optisch und inhaltlich. Alle Mockups sind freigegeben, gebaut ist
+noch nichts. Reihenfolge beim Bauen: erst 1 und 2 zusammen, weil beide dieselben kurzen Wirkungstexte brauchen, dann
+Einstellungen, Statistik mit Orden und einheitlichem Look, zuletzt Allianz-Banner und Termine (unter „Geparkt“).
+
+- [ ] **1. Crew & Ausbau mit „Erweiterte Analyse“** (L) – *Mockup
+  `NGO/bilder/mockup_crew_ausbau_1.png` und `_2.png` freigegeben 23.12., noch nicht gebaut*
+  - Optisch: Aufgeklappt stehen bis zu fünf Tabellen untereinander. Passt das nicht auf den Schirm, wird das ganze
+    Fenster verkleinert, bei 1080p bis auf rund 9 Pixel Schrifthöhe.
+  - Inhaltlich: Das Fazit fehlt. Auch bei aussichtslosen Kämpfen folgen viele Vorschläge, und nach einer Niederlage
+    haben oft alle Offiziere dasselbe Urteil.
+  - Aufbau: oben ein Satz als Ergebnis, darunter die drei besten Schritte, höchstens einer je Bereich. Was sicher
+    reicht, steht vorn, mit „sofort möglich“ oder „Material nötig“.
+  - Crew in einer Zeile je Fähigkeit: kurze Wirkung, Balken, nach Nutzen sortiert. Die Kurztexte kommen aus den
+    Spieldaten, sonst bleibt der gekürzte Spieltext.
+  - Schiff, Forschung, Technologie, Kommandanten und andere Offiziere als Knöpfe mit dem Wichtigsten darauf. Immer nur
+    ein Bereich ist offen.
+  - Aussichtslose Kämpfe: Die Mod sagt es klar und schlägt nichts vor, Nachsehen geht trotzdem.
+  - Dafür nötig: auch Forschung, Technologie und Kommandanten in Kämpfe je Hülle umrechnen.
+- [ ] **2. Holodeck** (M) – *Mockup `NGO/bilder/mockup_ui_holodeck.png` freigegeben 23.12., noch nicht gebaut*:
+  Wirkungen der Offiziere sind meist abgeschnitten, „im Kampf 100 % · nötig 3 % · jetzt 20,7 %“
+  ist schwer zu lesen. Idee: kurze eigene Wirkungstexte und ein klares Vorher/Nachher.
+- [ ] **3. Statistik „Heute“ und „Woche“** (S–M) – *Mockup `NGO/bilder/mockup_ui_statistik.png` freigegeben 23.12., noch nicht gebaut*:
+  Ruf-Punkte liegen auf den Zahlen, Uhrzeiten ragen am Rand aus der
+  Karte, Werte sind abgeschnitten. Die Kachel „Beute“ zählt nur den größten Rohstoff, liest sich aber wie die Summe.
+- [ ] **4. Einstellungen (ALT-E)** (M) – *Mockup `NGO/bilder/mockup_ui_einstellungen.png` freigegeben 23.12., noch nicht gebaut*:
+  „Allgemein“ hat 26 Zeilen, Brücke und Lagebericht öffnet man zwischen Schaltern,
+  und „Größe“ der Flottenleiste gilt unbemerkt auch für Kampfbericht und Kampfberater. Idee: nach Themen ordnen, Knöpfe
+  zum Öffnen nach oben, eigene Größe für die Kampffenster.
+- [ ] **5. Einheitlicher Look** (S) – *zum größten Teil im Mockup der Statistik*: Farben, Knöpfe und Überschriften der Statistik an die übrigen Fenster angleichen, eine
+  Beschriftung fürs Kopieren, eine Schreibweise für Einheiten („Bio“ oder „Bio.“).
+- [ ] **Orden: Balken bei den Fraktionen** (S) – *im Mockup der Statistik*: Er wirkt leer, obwohl Platin erreicht ist, weil Latinum so weit weg liegt.
+
+So lassen: Brücke, Lagebericht und die eingeklappte Kampfzusammenfassung.
+
 ## Geparkt – vielleicht später
-- **Missionssuche** (M–L, Kandidat Release 3): Wunsch des Beta-Spielers 07.12. – Suche im Missionsbildschirm; ein Klick auf eine Meilenstein-Aufgabe springt direkt zur Mission.
-- Countdown in der Ankündigung: `!NGO Armada 20:00` zeigt „Armada in 1:25 h“ und erinnert per Windows-Meldung
-- Allianz-Termine: die Verteidigungsliste auch für Armadas, Events und Treffen
+- **Missionssuche** (M–L, Kandidat Release 3; Skizze `NGO/bilder/mockup_ui_missionssuche.png` freigegeben 23.12., vor dem Bau erst Lesetest): Wunsch des Beta-Spielers 07.12. – Suche im Missionsbildschirm; ein Klick auf eine Meilenstein-Aufgabe springt direkt zur Mission.
+- Countdown in der Ankündigung (Mockup `NGO/bilder/mockup_ui_allianz.png` freigegeben 23.12., noch nicht gebaut; offen: andere Zeitzonen): `!NGO Armada 20:00` zeigt „Armada in 1:25 h“ und erinnert per Windows-Meldung
+- Allianz-Termine (im selben Mockup freigegeben): die Verteidigungsliste auch für Armadas, Events und Treffen
 - Windows-Meldung bei Chat-Erwähnung (eigener Name oder Hervorhebungs-Wörter)
-- Automatische Sicherung der Einstellungsdatei vor jedem Schreiben (die letzten 5)
 
 ## Verworfen
+- **Computerstimme** (22.12.): Meldungen mit der Windows-Stimme vorlesen. Die Hörproben (Stefan, Katja, Hedda) haben dem
+  Admiral nicht gefallen.
+- NGO-Netz (Mod-Nutzer teilen ihre Sichtungen über einen eigenen Server) – vom Admiral gestrichen 22.12. (bräuchte einen eigenen Server und Absprachen zum Datenschutz)
 - Restzeit der Aufträge unter der Flottenleiste – doppelt: das Auftrags-Panel des Spiels zeigt Restzeit und freie Plätze schon (verworfen 30.11.)
 - Chat-Zeitstempel in Ortszeit – unnötig
 - Chat-Nachricht kopieren – braucht es nicht

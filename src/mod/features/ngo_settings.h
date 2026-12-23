@@ -343,6 +343,8 @@ inline std::string NotificationList(const FleetNotifications& wanted)
   add(wanted.building, "building");
   add(wanted.research, "research");
   add(wanted.ship_built, "ship_built");
+  add(wanted.ship_tier_up, "ship_tier_up");
+  add(wanted.away_team, "away_team");
   return list;
 }
 

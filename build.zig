@@ -50,6 +50,8 @@ pub fn build(b: *std.Build) void {
     const il2cpp = mod.il2cpp(ctx, spud);
     const spdlog = deps.spdlog(ctx);
     const toml = deps.tomlplusplus(ctx);
+    // For libcurl, the alpha's error report and its test.
+    const zlib = deps.zlib(ctx);
     const proto_runtime = protobuf.protobufLite(ctx, protobuf.abseil(ctx));
     // A null result means Zig still has to fetch a lazy dependency; it reruns build() once it has.
     const proto = protobuf.generate(ctx, proto_runtime) orelse return;
@@ -60,15 +62,15 @@ pub fn build(b: *std.Build) void {
         .proto = proto,
         .proto_runtime = proto_runtime,
         .toml = toml,
+        .zlib = zlib,
     });
     if (!ctx.isWindows() and !ctx.isMacos()) return;
 
     // Everything below ships in, or tests, a platform build.
-    const zlib = deps.zlib(ctx);
     const curl = deps.curl(ctx, zlib) orelse return;
     const cpr = deps.cpr(ctx, curl);
     const unity = mod.unity(ctx, il2cpp, spud);
-    mod.add(ctx, &.{ il2cpp, unity, spdlog, spud, proto, proto_runtime, cpr, curl, toml, deps.nlohmannJson(ctx) });
+    mod.add(ctx, &.{ il2cpp, unity, spdlog, spud, proto, proto_runtime, cpr, curl, zlib, toml, deps.nlohmannJson(ctx) });
     launcher.add(ctx);
     tests.addDependencySmoke(ctx, &.{ proto, proto_runtime, cpr, curl, zlib });
 

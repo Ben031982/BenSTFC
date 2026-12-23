@@ -15,6 +15,7 @@ pub const Libs = struct {
     proto: Lib,
     proto_runtime: Lib,
     toml: Lib,
+    zlib: Lib,
 };
 
 /// Register the fixture steps. Fixture code compiles at -Dtest-optimize, so a Debug fixture keeps its assertions
@@ -98,6 +99,7 @@ pub fn add(build_ctx: *const Ctx, libs: Libs) void {
     // objects compile with identical flags and come from Clang's cache for the second fixture.
     {
         const module = settingsModule(ctx, libs);
+        libs.zlib.linkInto(module);
         module.addCSourceFile(.{
             .file = b.path("tests/mod_logic.cc"),
             .flags = ctx.cxxFlags("c++23", &.{

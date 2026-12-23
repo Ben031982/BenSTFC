@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main, dev, spielwiese]
+    branches: [main, dev, spielwiese, alpha-release-3]
   pull_request:
     branches: [main, dev]
 
@@ -19,6 +19,8 @@ env:
   # NGO: the temporary read tests are built for the playground branches only; dev, and so every release, leaves them
   # out (zig build -Dread-tests).
   NGO_READ_TESTS: ${{ github.ref == 'refs/heads/spielwiese' || github.ref == 'refs/heads/lesetest-shop' }}
+  # NGO: the alpha for testers, with its tour and error report (zig build -Dalpha), is built for its branch only.
+  NGO_ALPHA: ${{ github.ref == 'refs/heads/alpha-release-3' }}
 
 jobs:
   build-win:
@@ -108,16 +110,18 @@ jobs:
           STFC_WINDOWS_TOOLCHAIN_URL: ${{ vars.STFC_WINDOWS_TOOLCHAIN_URL }}
         run: |
           if ($env:STFC_WINDOWS_TOOLCHAIN_URL) { zig build fetch-toolchains }
-      # NGO: spielwiese runs only the mod's own tests; main and dev run them all.
+      # NGO: spielwiese and the alpha run only the mod's own tests; main and dev run them all.
       - name: Build and test
         shell: pwsh
         run: |
           # @() keeps a single test a list; a bare string would be splatted letter by letter.
-          $tests = @(if ('${{ github.ref }}' -eq 'refs/heads/spielwiese') { 'test-mod' } else {
+          $own = 'refs/heads/spielwiese', 'refs/heads/alpha-release-3'
+          $tests = @(if ('${{ github.ref }}' -in $own) { 'test-mod' } else {
             'test-toolchains', 'test-codegen', 'test-deps', 'test-il2cpp', 'test-mod', 'test-sync', 'test-spud' })
           zig build install @tests `
             -Dtarget=x86_64-windows-msvc -Doptimize=ReleaseFast -Dstrip=true -Dtest-optimize=Debug `
             "-Dread-tests=${{ env.NGO_READ_TESTS }}" `
+            "-Dalpha=${{ env.NGO_ALPHA }}" `
             "-Dstfc_source_state_id=git:${{ github.sha }}" `
             "-Dstfc_base_commit=${{ github.sha }}" `
             "-Dstfc_build_invocation_id=github:${{ github.run_id }}:${{ github.run_attempt }}:windows" `
@@ -139,10 +143,16 @@ jobs:
           "stfc-identity-v1;distribution=netniv.stfc-community-mod;source=git:${{ github.sha }};base=${{ github.sha }};build=github:${{ github.run_id }}:${{ github.run_attempt }}:windows;mode=release;channel=ci"
       # NGO: the download carries the NGO settings file next to the DLL, under the name the mod reads.
       - name: "NGO: add the NGO settings file"
+        if: env.NGO_ALPHA != 'true'
         shell: pwsh
         run: >-
           Copy-Item docs/configuration/example_community_patch_settings_de-x-ngo.toml
           zig-out/bin/community_patch_settings.toml
+      # NGO: the alpha's testers keep their own settings file; they get the guide instead.
+      - name: "NGO: add the alpha guide"
+        if: env.NGO_ALPHA == 'true'
+        shell: pwsh
+        run: Copy-Item docs/ngo/NGO-Mod-Alpha-Release-3-Guide.pdf zig-out/bin/
       # Azure Artifact Signing signs every Build from a push to main or dev, which includes each merged PR, in the
       # upstream repository once the owner configures the AZURE_CODESIGN_* variables. Pull request builds stay
       # unsigned. Releases reuse the DLL from that push Build, and attest-win attests the signed file.
@@ -203,6 +213,7 @@ jobs:
           path: |
             zig-out/bin/version.dll
             zig-out/bin/community_patch_settings.toml
+            zig-out/bin/NGO-Mod-Alpha-Release-3-Guide.pdf
           if-no-files-found: error
       # setup-zig saves .zig-cache after every job, even a failed or cancelled one. A run cancelled while
       # the cache was still restoring once saved a half-extracted cache that broke every later build-win.
@@ -234,9 +245,9 @@ jobs:
         run: rm -rf .zig-cache
 
   # The native fixtures need no SDK, so they run on Linux too, where they are cheapest.
-  # NGO: not on spielwiese, which only needs the Windows build.
+  # NGO: not on spielwiese and the alpha, which only need the Windows build.
   test-linux:
-    if: github.ref != 'refs/heads/spielwiese'
+    if: github.ref != 'refs/heads/spielwiese' && github.ref != 'refs/heads/alpha-release-3'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -252,8 +263,10 @@ jobs:
 
   build-mac:
     name: build-mac (${{ matrix.arch }})
-    # Forks that only need Windows artifacts can set SKIP_MACOS_BUILD. NGO: never on spielwiese.
-    if: vars.SKIP_MACOS_BUILD != 'true' && github.ref != 'refs/heads/spielwiese'
+    # Forks that only need Windows artifacts can set SKIP_MACOS_BUILD. NGO: never on spielwiese and the alpha.
+    if: >-
+      vars.SKIP_MACOS_BUILD != 'true' && github.ref != 'refs/heads/spielwiese' &&
+      github.ref != 'refs/heads/alpha-release-3'
     strategy:
       fail-fast: false
       matrix:

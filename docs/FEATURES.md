@@ -74,7 +74,64 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 - Limit Daily Goals **Claim All** to selected Federation, Klingon, or Romulan goals. Its toggle can start enabled each session.
   `ui.daily_bulk_claim_factions` lists the factions; blank means all three, and `none` by itself excludes all of them. Other dailies stay eligible.
 - Show the alliance leadership's announcements: "!NGO <text>" in alliance chat from the admiral or a commodore becomes a banner below the chat preview and stands out in chat, until "!NGO-ENDE" or `[ngo] announcement_max_days`. `[ngo] announcements`, on by default; ALT-T hides the banner until the next one. The announcement is also the first loading screen's tip and joins the loading tips. Installed with `chatpatches`.
-- Sum up an opened battle report in a panel next to it: result, rounds, hits, crits, damage dealt and taken (with the hull repaired during the battle), hull afterwards, own ships lost, bridge crew and loot; an armada for all players together, with every player's ship the battle log reports destroyed. On Windows, a button copies it to the clipboard as an image, to paste into Discord. `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed.
+- Sum up an opened battle report in a panel between the ships: what decided the battle in one line (at the round limit,
+  how much damage was missing), hull and shield left on both sides (the hull against
+  the undamaged one, with what this battle took in red), the damage by type with the share the defenses took
+  off and what arrived, the bridge, officers below deck and tech with what they did and how often, own ships lost, the
+  hull repaired, and loot; an armada for all players together, with every player's ship the battle log reports
+  destroyed. Damage of a type the mod does not know is listed as "Sonstiger". On Windows, a button copies it to the
+  clipboard as an image, to paste into Discord. The battle's time is shown in the computer's time zone.
+  `[ngo] battle_summary`, on by default, drawn at `fleet_bar_scale`. Always installed. Every
+  report opens without the officers, the tech and the loot; the button "Details" shows and hides them, in the panel and
+  the copied image alike.
+- Open the battle advisor ("Kampfberater") from that summary after a battle of one ship against one hostile: what
+  decided the battle, which damage reaches the enemy's hull, what would have changed the outcome, such as the infusion
+  needed, and the enemy's hull after each round. A second tab says what each officer did in the battle and which of the
+  player's officers would have won it: the ranks needed for enough infusion with their costs and what is missing, own
+  officers to swap in, and those whose infusion does not work on this enemy. For the ship it says how much more damage
+  it makes and how much more it withstands with all parts on the next tiers (weapons with their piercing, hull, shield,
+  armor, deflection and dodge), whether that is enough with today's crew, and which ranks make it sure. More protection
+  counts only where the ship was destroyed, not where the round limit decided. As damage varies between battles, a
+  change with little to spare counts as close only. Of the player's other officers it names the five that would do most
+  in this battle, one for each kind of effect, with how much more damage or protection that is and, on the bridge, whom
+  they replace and what is lost with them. Below the ship, after wins as well, come the three research projects that
+  would do most against this enemy, out of all the player can start now: where the game lists each, what its next stage
+  gives, how far it goes before another research or a higher building is needed and what that gives, how far the
+  materials last and what is missing. New research joins by itself; research whose worth here has no number is counted
+  below. Two more tables follow: for each slot of the ship the best other Forbidden or Chaos Tech the player owns, and
+  the fleet commanders by name, those not deployed included: whom to deploy instead of whom, which ability to set off,
+  choose or raise. What is replaced is taken off, and what lasts only a few rounds counts for those. The tab opens
+  with the crew alone; a button below it, "Erweiterte Analyse", opens and closes all the rest. A third tab, "Holodeck", plays a lost battle through with other officers on the bridge, chosen from suggestions
+  or by name, higher ranks, and the whole ship on a higher tier: it shows the damage this makes and how much the ship
+  withstands, each against the battle and what was needed, the verdict, what it costs and what is given up. It fights
+  the enemy's hits again one by one, after a win as after the ship was destroyed, so that it knows how long the shield
+  lasts without an officer who restores it. What lasts only the first rounds counts for those, what needs a shield that
+  is gone counts only where it went, and with a state such as morale that nobody brings about any more goes what others
+  below deck, research and tech drew from it. An effect that grows with every hit is counted once and marked "wächst im
+  Kampf". Officers bring attack, defense and health of their own: added up over the whole crew they reach the steps of
+  the ship's three officer bonuses. A swap that changes a step says so ("Angriffsbonus sinkt von 5.700 % auf 3.800 %")
+  and is counted: the health bonus on hull and shield and the defense bonus on the ship's main defense exactly, the
+  attack bonus on the damage as the most it can be. The crew comes from the report, the values and boosts from the
+  account that plays. Where those do not make the bonuses the report shows, the window says that this is not counted,
+  and a swap is never more than "Könnte besser sein"; "Besser" in green is only said when it is sure.
+  Weapon damage, critical hits, piercing, isolytic damage, states and protection are weighed by the community's formulas
+  (stfc.phd, stfc-toolbox) against the report and the player's own bonuses, those of the ship's Forbidden and Chaos
+  Tech included: a hull breach or burning it brings about counts for the rounds the report shows. The second tab is
+  marked as a beta and names that tech. How much of those worked in the battle is
+  not fully known, so such numbers are the most the officer can add, and with them a change is at best possible, never
+  enough. An officer who does nothing in this battle comes with the reason, and one whose effect has no number with what
+  it does. After a won battle both tabs ask "Geht es noch besser?" instead: what the win cost in hull and rounds, for
+  how many such battles a full hull lasts, what each officer added to that (a captain's maneuver and bridge ability each
+  on their own; what turns damage from the hull to the shield is read from the hits), and which single change to the
+  bridge, a rank or the ship would have made it cheaper or shorter. The repairs are taken from the report, where each round
+  restores a share of the round before. It changes no crew. Every statement is marked as calculated, estimated, or not
+  known. It uses the open report and the officer, ship, fleet and bonus data the server sends anyway, always those of
+  the account that plays, and sends no request of its own. Part of `[ngo] battle_summary`.
+- In that summary, rate a battle between two players' ships by the hull the winner has left, from "Vernichtender Sieg"
+  to "Niederlage um Haaresbreite" (`[ngo] battle_rating`, on by default; the steps are `battle_rating_limits`, 70, 30
+  and 10 percent), or "Unentschieden" when both survive. It notes a win against a ship at least 20 percent stronger, a
+  loss against one at least 20 percent weaker, and after a loss roughly how many more rounds were missing. Raids,
+  stations, armadas and hostiles get no rating.
 - Statistics of the session, today and this week: `[ngo] session_stats`, on by default. Battles from the battle report
   headers the game keeps (the newest 300), counted once each by id, split by enemy group from the enemy hull's internal
   name (mirror universe, polaron prototypes, faction hostiles, augments, Borg, Swarm, other hostiles), players, raids,
@@ -99,10 +156,25 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   (from `[ngo] battle_stats_reset_hour` local time, 5 by default; a week from Monday) the battles, losses, resources,
   chests, time played, sessions and battles and reputation per hour in `community_patch_session_history.toml`, 14 days;
   battles fought between sessions are counted from the game's list on the next start, and the days of the earlier battle
-  statistics (`community_patch_battle_stats.toml`) are taken over once, by kind only. Nothing is asked from the server.
+  statistics (`community_patch_battle_stats.toml`) are taken over once, by kind only. A day older than that stays for good as one short line in
+  `community_patch_lifetime.toml` (battles, losses, chests, time played, reputation), its resources in a running total,
+  for later features; the logbook compares last week with it. A day book that cannot be read is kept as
+  `community_patch_session_history_unlesbar_<date>_<time>.toml`. Nothing is asked from the server.
   A "Statistik" button in the own profile's title bar opens a large panel with the tabs "Sitzung", "Heute" and "Woche"
   (the leaderboards scroll with the mouse wheel); on Windows "Für Discord kopieren" puts the open tab on the clipboard
-  as an image. Generic symbols stand in for the groups and factions, and resource and event names come from internal
+  as an image. The tab "Logbuch" tells each of the last 14 game days, this week and last week in a few sentences:
+  battles and wins, the enemies met most, the busiest hour, raids, own ships destroyed, attacks on the station, the
+  largest loot (only resources the mod has a German name for), chests and reputation; last week is compared with the
+  one before when the mod knows that one from its first day. Only what happened is told, a past day keeps its words, and
+  the copied image shows the open entry alone, without any player's name.
+  The tab "Orden" shows medals: 15 in five levels (Bronze, Silber, Gold, Platin, Latinum) for enemies, PvP battles,
+  raids and armadas won, mirror universe and polaron enemies, mining tours, chests, the highest reputation with the
+  three factions (its levels are the game's five reputation locks), hours and days played, days in a row without a ship
+  lost and battles in one day; four special ones; and a rank from their points. A mining tour counts when a ship that
+  mined docks again, from the first start with this version on. What is earned stays; `community_patch_medals.toml`
+  keeps it on this PC, whichever account plays. A card tells of a new medal for some seconds (`[ngo] medal_notice`, on
+  by default); the first start sums up what is earned already. The copied image shows the rank and the best medals,
+  without the player's name. Generic symbols stand in for the groups and factions, and resource and event names come from internal
   names. Test build.
 - Refine every refinery tab with one click: `[ngo] refinery_all`, on by default, puts a button "Alle Reiter
   raffinieren" next to the refinery's bulk refine button, with how many tabs and bundles are ready. It sends, tab by
@@ -133,6 +205,7 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   list stays as it is: the scroller shows a copy with the chosen tab's rows, also after the game builds the list
   again. Kept per preset slot in `community_patch_officer_presets.toml`, on this PC only; nothing goes to the
   server. Test build; the presets' own order is a later stage. German text. Always installed.
+- Keep the last five different states of the settings file in `community_patch_backups` beside it, named by date and time (`community_patch_settings_2026-12-22_094312.toml`). A backup is made at game start and before the mod saves over a change made by hand; the mod's own saves in between, and a broken or empty file, never push out an older state. To go back, close the game and copy a backup over `community_patch_settings.toml`. The backups hold the same sync tokens as the settings file, so do not share them.
 - Change the NGO settings in game: ALT-E (`[shortcuts] toggle_settings`) opens a panel in the galaxy, system and station views. Its first tab switches and steps the `[ngo]` settings for what the mod shows (including `battle_stats` and `officer_tabs`), and on Windows opens the settings file in Notepad for the texts; its second, "Benachrichtigungen", switches the Windows notifications and the reminders with their lead times; its third edits the weekly territory defenses and, for the admiral and a commodore, posts "!NGO <text>" or "!NGO-ENDE" to alliance chat, once per click: the text goes into the alliance chat input and is sent from there once the chat view holds exactly that text, else the player sends it with Enter. Its fourth tab takes the next.spocks.club sync token in a password field and writes it into the player's existing next.spocks.club target, or `[sync.targets.nextspocksclub]`; the token is never shown again or logged. Each change rewrites only its own line, keeping comments and the other sections, and applies at once. German text. Always installed.
 - Start a new NGO player from the alliance's settings: when there is no settings file yet, the mod writes `docs/configuration/example_community_patch_settings_de-x-ngo.toml`, built in, before it first reads the settings. That is the German example with an `[ngo]` block on top: the current territory defenses, the mining-agreement tips and the recommended defaults, which each player then changes in game (ALT-E). An existing file is never touched.
 - Hear of a newer NGO release: with `[ngo] update_check`, on by default, the mod asks GitHub at game start and every 6 hours for the fork's latest release and whether it has commits the running build lacks. A newer one shows in the settings panel (ALT-E), with a button that opens its download page, and on the first loading screen and among the tips. Nothing of the player's is sent and nothing is downloaded; local builds never check. German text.
@@ -162,7 +235,43 @@ Other options show the newest Haven help-history entries first, limit ads to the
 - Send a Windows notification before a buff the game shows by name ends (`[ngo] buff_reminder`, 10 minutes before by
   default; 5, 10, 15 or 30, 0 for none), with its value filled in as the game shows it ("+75 %"). The daily
   "7-Tage-Serie" streak and the buffs without a name of their own get none. Both follow `notify_only_in_background`.
-- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, nears or goes beyond its protected cargo while mining, stops mining or is destroyed, and when a station building, a research or a ship construction finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name.
+- Send a Windows notification when free chests can be collected in the shop (`[ngo] free_chests`, on by default), with
+  how many, at most every 30 minutes and once per chest and game start. While the game is in front it waits until another window is.
+  The times come from the shop offers the game receives anyway. Only chests the mod has seen locked for more than 30
+  minutes count, so the ten minute chests never do and a new chest does after it was collected once;
+  `community_patch_free_chests.toml` keeps their numbers.
+- Show a card "Lagebericht" in the station, system and galaxy views once the player was away for half an hour or more
+  (`[ngo] briefing`, on by default): attacks on the station and ships lost meanwhile, what can be done now (full cargo
+  holds, ships to repair, daily and free chests, idle ships) and what ends soon (peace shield, buffs, events the player
+  has a place in), at most three lines each. Without anything to say there is no card, and idle ships in the dock alone
+  are no reason for one. It sits at the right side, level with the fleet bar's list, or left of that list when it is on
+  the right, and stays until it is closed;
+  "Zeigen" selects a ship and flies the camera to it, and the NGO settings open the card at any time. Events, buffs and
+  daily chests are filled in about half a minute later. It reads only what the game receives anyway and names no
+  attackers. `community_patch_briefing.toml` keeps when the player was last here.
+- Show the page "Die Brücke" in the browser, beside the game (Windows): "Öffnen" in the NGO settings (ALT-E, Allgemein)
+  writes `NGO-Bruecke.html` next to the game and opens it. The ships with status, cargo and time left, every running
+  job with its progress (research, station, ships, away teams), a large countdown to what ends next, and all that ends
+  on a time axis (peace shield, buffs, territory defenses, daily chests, events, jobs) that leaves out empty stretches
+  and grows with the number of entries. The events with the places of player and alliance, and what needs attention now.
+  "Zuletzt passiert" lists the last things that happened while the game ran (jobs done, ships repaired, lost, full or
+  done mining, chests, the shield), kept for a day in `community_patch_bridge.toml`; the bottom bar has the game day's
+  battles, reputation and daily goal points, and the browser's tab what is ready next. The page scales with the browser
+  window. While `[ngo] bridge` is on, which it is by default, the mod writes `NGO-Bruecke-Daten.js` every five seconds
+  from then on; before the page was opened once it writes nothing. With the game closed the page keeps the last state and says so. It
+  only shows: no server, no open port, nothing from the internet, no request to the game's server, and no tokens, chat or
+  names of other players in the files. Font and logo are inside the page (`assets/bridge.html`).
+- Alpha builds only (`-Dalpha`, off in every release; CI turns it on for the branch `alpha-release-3`, without the read
+  tests and the War Edition): at the first start a tour greets the player by name, or without it in streamer mode, and
+  shows in eleven pages what changed since the last alpha, where each new feature is and what to test.
+  `community_patch_alpha_intro.toml` keeps it from coming again until the next alpha. The log is detailed from the
+  start and also names the game screens opened, the mod's buttons clicked, and features that hold up a frame for 50 ms or more. "Fehlerbericht erstellen" in the NGO settings (ALT-E)
+  opens a window to describe what happened, then packs the description, the last six logs, the settings, the last
+  opened battle report and the versions into a ZIP file in `community_patch_fehlerberichte`; "Ordner öffnen" shows it
+  in the Explorer. The `[sync]` section, access keys and announcements from alliance chat stay out; the names of the
+  players in a battle report are in it. Nothing is sent. The guide
+  `docs/ngo/NGO-Mod-Alpha-Release-3-Guide.pdf` holds the same texts as the tour.
+- Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, nears or goes beyond its protected cargo while mining, stops mining or is destroyed, and when a station building, a research, a ship construction, a ship's tier-up or an away team's assignment finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name. Away teams that come back within ten seconds of each other send one notification.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.
 - Play optional victory, defeat, and Armada sounds on Windows and macOS.
 - Play an optional sound for new private messages from unmuted senders. Set `[audio].alert_private_message` to a cue such as `ping`.
