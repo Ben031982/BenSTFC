@@ -615,6 +615,9 @@ const Feature kFleetBar{"FleetBar", nullptr, nullptr, FleetBarFrame};
 int64_t ModOverlaysHiddenAt()
 { return fleet_bar_hidden_at; }
 
+std::vector<fleet_bar::Row> BridgeShips()
+{ return FleetBarRows(); }
+
 std::vector<briefing::Ship> BriefingShips()
 {
   using briefing::ShipState;

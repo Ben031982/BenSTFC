@@ -314,6 +314,11 @@ extern const Feature kFreeChests;
 // briefing.cc: the card after the player was away (briefing.h).
 extern const Feature kBriefing;
 
+// bridge.cc: the page "Die Brücke" beside the game (bridge.h).
+extern const Feature kBridge;
+// Opens the page in the browser and keeps it up to date from then on; false when that failed.
+bool OpenBridge();
+
 #ifdef NGO_ALPHA
 // alpha_intro.cc: the tour at the alpha's first start (alpha_intro.h).
 extern const Feature kAlphaIntro;

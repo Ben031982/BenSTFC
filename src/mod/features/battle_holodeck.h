@@ -169,6 +169,23 @@ namespace detail
     int32_t rounds = 0;
     // For how many such battles a full hull lasts.
     double  fights = 0;
+    // The round in which the shield was gone first; 0 when it held or that is not known.
+    int32_t broken = 0;
+  };
+
+  // What more or less of the hull and the shield is restored every round, as a part of the round's damage and of the
+  // whole shield, and how much larger the shield is.
+  struct Restored {
+    double repair = 0;
+    double shield = 0;
+    double most   = 0;
+    bool   operator==(const Restored&) const = default;
+  };
+
+  // A hit the ship took, and what of it a shield that is up lets through to the hull.
+  struct Hit {
+    double all  = 0;
+    double past = 0;
   };
 
   // What of the battle the holodeck needs again and again.
@@ -191,6 +208,8 @@ namespace detail
     bool                 won       = false;
     double               per_round = 0;
     double               repair    = 0;
+    // The hits the ship took, round by round; empty while the report does not explain the shield with them.
+    std::vector<std::vector<Hit>> hits;
     // The hull the fights are counted by, and whether it is the ship's full one.
     double               full      = 0;
     bool                 full_known = false;
@@ -235,13 +254,52 @@ namespace detail
     return rounds + static_cast<int32_t>(std::min(kMostRounds, more));
   }
 
-  // What the battle would have cost with so many times the damage and protection, with that much more repaired and so
-  // many times the hull.
-  inline Cost CostWith(const Battle& battle, double damage, double protection, double repair, double hull = 1)
+  // Fights the battle's hits again, for so many rounds: the shield takes them as long as it is up, the one that breaks
+  // it included, and the hull what comes after. A battle that is longer goes on as it began, and the last round is as
+  // short as it was, as it ends with the enemy.
+  inline Cost Fought(const Battle& battle, int32_t rounds, double protection, const Restored& more, double shield)
+  {
+    Cost        cost{.rounds = rounds};
+    const auto& hits   = battle.hits;
+    const auto  full   = battle.own_shield * shield * std::max(0.0, 1 + more.most);
+    const auto  back   = full * std::max(0.0, battle.restored + more.shield);
+    const auto  part   = 1 / std::max(protection, 1e-9);
+    const auto  repair = std::clamp(battle.repair + more.repair, 0.0, 1.0);
+    double      left   = full;
+    const auto   whole = std::max<size_t>(1, hits.size() - 1);
+    for (int32_t round = 1; round <= rounds; ++round) {
+      left += back;
+      double hull = 0;
+      for (const auto& hit : round == rounds ? hits.back() : hits[static_cast<size_t>(round - 1) % whole]) {
+        if (left <= 0) {
+          hull += hit.all * part;
+          continue;
+        }
+        hull += hit.past * part;
+        left -= (hit.all - hit.past) * part;
+        if (left <= 0) {
+          left = 0;
+          if (cost.broken == 0)
+            cost.broken = round;
+        }
+      }
+      // Nothing repairs the last round.
+      cost.loss += round == rounds ? hull : hull * (1 - repair);
+    }
+    return cost;
+  }
+
+  // What the battle would have cost with so many times the damage and protection, with that much more restored, and so
+  // many times the hull and the shield.
+  inline Cost CostWith(const Battle& battle, double damage, double protection, const Restored& more, double hull = 1,
+                       double shield = 1)
   {
     Cost cost{.rounds = RoundsWith(*battle.summary, damage)};
-    cost.loss   = battle.per_round / std::max(protection, 1e-9)
-                  * Lost(std::clamp(battle.repair + repair, 0.0, 1.0), cost.rounds);
+    if (!battle.hits.empty())
+      cost = Fought(battle, cost.rounds, protection, more, shield);
+    else
+      cost.loss = battle.per_round / std::max(protection, 1e-9)
+                  * Lost(std::clamp(battle.repair + more.repair, 0.0, 1.0), cost.rounds);
     cost.fights = cost.loss > 0 ? battle.full * hull / cost.loss : std::numeric_limits<double>::infinity();
     return cost;
   }
@@ -285,6 +343,60 @@ namespace detail
     return bridge;
   }
 
+  // Takes over the hits when they explain what the battle did to the shield and the hull. What a hit does past a
+  // shield that is up goes by its place in the round: the enemy's weapons fire in the same order.
+  inline void ReadHits(Battle& battle, const Summary& summary)
+  {
+    const auto& own  = summary.sides[0];
+    const auto  lost = std::max(0.0, own.hull - own.hull_left);
+    if (!battle.shield_known || summary.table_taken.decays > 0 || summary.hits_taken.empty() || summary.rounds < 1)
+      return;
+    std::vector<std::vector<Hit>>  hits(static_cast<size_t>(summary.rounds));
+    std::vector<std::vector<bool>> up(hits.size());
+    std::vector<Hit>               places;
+    Hit                            sum;
+    const auto                     back  = battle.own_shield * battle.restored;
+    double                         left  = battle.own_shield;
+    int32_t                        round = 0;
+    for (const auto& hit : summary.hits_taken) {
+      if (hit.round < std::max(1, round) || hit.round > summary.rounds)
+        return;
+      for (; round < hit.round; ++round)
+        left += back;
+      auto&      row   = hits[static_cast<size_t>(round) - 1];
+      const auto place = row.size();
+      row.push_back({hit.hull + hit.shield, hit.hull});
+      up[static_cast<size_t>(round) - 1].push_back(hit.shield > 0 || left > battle.own_shield * 1e-6);
+      left = std::max(0.0, left - hit.shield);
+      if (!up[static_cast<size_t>(round) - 1].back())
+        continue;
+      places.resize(std::max(places.size(), place + 1));
+      for (auto* of : {&places[place], &sum}) {
+        of->all += row.back().all;
+        of->past += row.back().past;
+      }
+    }
+    for (size_t i = 0; i < hits.size(); ++i)
+      for (size_t place = 0; place < hits[i].size(); ++place)
+        if (const auto& of = place < places.size() && places[place].all > 0 ? places[place] : sum;
+            !up[i][place] && of.all > 0)
+          hits[i][place].past = hits[i][place].all * of.past / of.all;
+    double last = 0;
+    for (const auto& hit : summary.hits_taken)
+      last += hit.round == summary.rounds ? hit.hull : 0;
+    const auto before = summary.hull_in - last;
+    const auto was    = battle.repair;
+    battle.repair     = before > 0 && lost < summary.hull_in * 0.999
+                            ? std::clamp((summary.hull_in - lost) / before, 0.0, 1.0) : 0;
+    battle.hits       = std::move(hits);
+    const auto again  = Fought(battle, summary.rounds, 1, {}, 1);
+    if (std::abs(again.loss - lost) <= std::max(lost * 0.02, own.hull * 1e-6)
+        && (again.broken > 0 || own.shield_left > 0))
+      return;
+    battle.hits.clear();
+    battle.repair = was;
+  }
+
   inline Battle Read(const Summary& summary, const Player& player)
   {
     Battle      battle{battle_effects::Read(summary, player)};
@@ -318,7 +430,8 @@ namespace detail
       const auto full   = own.hull_full > 0 ? own.hull_full : battle.ship ? battle.ship->full_hull : 0;
       battle.full_known = full > 0;
       battle.full       = std::max(own.hull, full);
-      battle.cost       = CostWith(battle, 1, 1, 0);
+      ReadHits(battle, summary);
+      battle.cost       = CostWith(battle, 1, 1, {});
       battle.cost.loss  = lost;
       battle.cost.fights = lost > 0 ? battle.full / lost : std::numeric_limits<double>::infinity();
     }
@@ -426,8 +539,8 @@ namespace detail
     // Something without a number is lost.
     bool   less_damage     = false;
     bool   less_protection = false;
-    // For a battle that was won: how much more of the hull damage is repaired every round.
-    double repair          = 0;
+    // For a battle that was won: what more is restored every round.
+    Restored restored;
     // For the result's lines; only filled for `texts`.
     std::string counted;
     std::string useless;
@@ -456,34 +569,55 @@ namespace detail
   }
 
   // What it is worth that this ability's amount goes from `before` to `after`. For a battle that was won what the
-  // report tells about repairs is known better, and `repair` takes them.
+  // report tells about repairs and the shield is known better, and `restored` takes them.
   inline Gain WorthOf(const Battle& battle, const battle_crew::Ability& ability, double before, double after,
-                      double& repair)
+                      Restored& restored)
   {
     // The crew's capacitors made none of the damage: more of them would not either.
     if (!battle.infusion && ability.modifier == kInfusion && battle.then.capacitors > 0
         && battle.summary->table_dealt.infusion.raw <= 0)
       return None("keine Infusion", "in diesem Kampf kam keine Infusion an");
+    const bool shields = ability.target != kEnemy && ability.operation == kShare
+                         && (ability.modifier == kShieldRepair || ability.modifier == kShieldMost);
     if (battle.won && ability.target != kEnemy) {
-      const auto& own = battle.summary->sides[0];
       if (ability.modifier == 225 && ability.operation == kShare && battle.per_round > 0) {
-        repair += after - before;
-        const auto now = CostWith(battle, 1, 1, after - before).loss;
-        return Protection(CostWith(battle, 1, 1, 0).loss / std::max(now, 1e-9),
+        restored.repair += after - before;
+        const auto now = CostWith(battle, 1, 1, {.repair = after - before}).loss;
+        return Protection(CostWith(battle, 1, 1, {}).loss / std::max(now, 1e-9),
                           "repariert jede Runde einen Teil des Hüllenschadens", false);
       }
       // It grows with every hit that reaches the hull: the first of a round do, and the others need not.
       if (ability.modifier == 76 && battle.per_round > 0)
         return MoreProtection("mehr geht in den Schild", "lenkt mehr Schaden in den Schild, wie viel hängt vom "
                                                          "Verlauf jeder Runde ab");
-      // What was restored of the shield kept it up.
-      if ((ability.modifier == 16 || ability.modifier == 60) && after < before && own.shield_left > 0) {
-        const auto& taken = battle.summary->table_taken;
-        const auto  hits  = taken.standard.shield + taken.isolytic.shield + taken.polaron.shield + taken.infusion.shield
-                          + taken.other.shield;
-        if (hits - (own.shield - own.shield_left) >= own.shield_left)
-          return MoreProtection("hält den Schild", "hielt deinen Schild oben");
+      // The hits are known one by one: fight them again.
+      if (shields && !battle.hits.empty() && (ability.modifier == kShieldMost || ability.trigger == kEachRound)) {
+        Restored   more;
+        const auto change = after - before;
+        // The player's bonuses are known at the least, so that this is the most it can be.
+        (ability.modifier == kShieldMost ? more.most : more.shield) = ability.modifier == kShieldMost
+                                                                          ? change / battle.shield : change;
+        restored.shield += more.shield;
+        restored.most += more.most;
+        const auto was = CostWith(battle, 1, 1, {}), now = CostWith(battle, 1, 1, more);
+        const auto gain = Protection(std::max(was.loss, 1e-9) / std::max(now.loss, 1e-9),
+                                     now.broken > 0 && was.broken == 0 ? "sonst bricht dein Schild"
+                                     : now.broken == 0 && was.broken > 0 ? "dein Schild hält dann bis zum Schluss"
+                                     : change > 0 ? "dein Schild fängt mehr ab" : "dein Schild fängt weniger ab",
+                                     ability.modifier == kShieldMost && change > 0);
+        return gain.Nothing() && was.broken == 0
+                   ? None("dein Schild hielt", "dein Schild hielt ohnehin bis zum Schluss") : gain;
       }
+    }
+    // The shield may have held only with what goes.
+    if (const auto& own = battle.summary->sides[0]; shields && after < before && own.shield_left > 0) {
+      const auto& taken = battle.summary->table_taken;
+      const auto  hits  = taken.standard.shield + taken.isolytic.shield + taken.polaron.shield + taken.infusion.shield
+                        + taken.other.shield;
+      const auto  gone  = ability.modifier == kShieldMost ? own.shield / battle.shield
+                                                          : battle.own_shield * std::max(1, battle.rounds);
+      if (!battle.shield_known || hits >= own.shield + (after - before) * gone)
+        return MoreProtection("hält den Schild", "hielt deinen Schild oben");
     }
     return battle_effects::Worth(battle, ability, before, after);
   }
@@ -546,7 +680,8 @@ namespace detail
     for (const auto& [sum, moves] : kinds) {
       if (std::abs(sum.after - sum.before) < 1e-12)
         continue;
-      const auto gain = WorthOf(battle, *sum.ability, sum.before, sum.after, weight.repair);
+      const auto was  = weight.restored;
+      const auto gain = WorthOf(battle, *sum.ability, sum.before, sum.after, weight.restored);
       // What adds up over a battle is worth more than its number: how much more is lost with it is not known.
       const bool adds_up = battle.won && sum.after < sum.before && !gain.Nothing()
                            && std::ranges::any_of(moves, [](const Move& move) {
@@ -554,8 +689,8 @@ namespace detail
                               });
       weight.less_damage |= adds_up && gain.damage != 1;
       weight.less_protection |= adds_up && gain.protection != 1;
-      if (battle.won && sum.ability->modifier == 225 && gain.protection != 1) {
-        // Counted by the repairs themselves.
+      if (weight.restored != was) {
+        // Counted by what is restored itself.
       } else if (gain.more_damage || gain.more_protection) {
         weight.less_damage |= gain.more_damage && sum.after < sum.before;
         weight.less_protection |= gain.more_protection && sum.after < sum.before;
@@ -577,11 +712,25 @@ namespace detail
     return weight;
   }
 
-  // What the battle would have cost at best with this crew and ship.
-  inline Cost CostOf(const Battle& battle, const Weight& weight, const Lift& ship)
+  // What the battle would have cost at best with this crew and ship, or with `sure` what it would surely have cost at
+  // the most.
+  inline Cost CostOf(const Battle& battle, const Weight& weight, const Lift& ship, bool sure = false)
   {
-    return CostWith(battle, weight.most * ship.damage, weight.most_withstand * ship.protection, weight.repair,
-                    ship.hull);
+    auto restored = weight.restored;
+    if (sure)
+      restored.most = std::min(0.0, restored.most);
+    // Where the hits are known, the ship's shield is fought with.
+    return CostWith(battle, (sure ? weight.least : weight.most) * ship.damage,
+                    (sure ? weight.least_withstand : weight.most_withstand)
+                        * (battle.hits.empty() ? ship.protection : ship.defended),
+                    restored, ship.hull, ship.shield);
+  }
+
+  // Whether it is better than the battle was, whatever of the possible comes true.
+  inline bool SurelyBetter(const Battle& battle, const Weight& weight, const Lift& ship)
+  {
+    return !weight.less_damage && !weight.less_protection
+           && Compare(CostOf(battle, weight, ship, true), battle.cost) > 0;
   }
 
   // The battle's ship with all its parts on that tier; as it is for a tier it cannot go to.
@@ -700,11 +849,11 @@ inline Result Simulate(const Summary& summary, const Player& player, const Progr
     result.loss          = cost.loss;
     result.rounds_before = before.rounds;
     result.rounds        = cost.rounds;
-    // More repairs protect as well.
-    if (weight.repair != 0 && cost.loss > 0) {
-      const auto plain  = CostWith(battle, 1, 1, 0).loss;
-      result.protection *= plain / std::max(CostWith(battle, 1, 1, weight.repair).loss, 1e-9);
-      result.protection_at_most |= weight.repair > 0;
+    // What is restored protects as well.
+    if (weight.restored != Restored{} && cost.loss > 0) {
+      const auto plain  = CostWith(battle, 1, 1, {}).loss;
+      result.protection *= plain / std::max(CostWith(battle, 1, 1, weight.restored).loss, 1e-9);
+      result.protection_at_most |= weight.restored.repair > 0 || weight.restored.shield > 0 || weight.restored.most > 0;
     }
     const auto compared = Compare(cost, before);
     const bool other    = FightsText(cost.fights) != FightsText(before.fights);
@@ -712,24 +861,28 @@ inline Result Simulate(const Summary& summary, const Player& player, const Progr
     const auto fights   = FightsText(cost.fights) + " statt " + FightsText(before.fights) + " Kämpfe je Hülle";
     const bool open     = weight.less_damage || weight.less_protection;
     const auto* up_to   = result.protection_at_most || result.damage_at_most ? "bis zu " : "";
-    result.outcome      = compared < 0            ? Outcome::kNotEnough
-                          : compared > 0 && !open ? Outcome::kEnough
-                                                  : Outcome::kClose;
+    // What is only possible does not make it better.
+    const bool sure     = SurelyBetter(battle, weight, ship);
+    const auto better   = std::string(sure ? "Besser: " : "Könnte besser sein: ");
+    result.outcome      = compared < 0 ? Outcome::kNotEnough : compared > 0 && sure ? Outcome::kEnough : Outcome::kClose;
     if (cost.loss >= summary.sides[0].hull * ship.hull)
       result.verdict = "Schlechter: So hielte dein Schiff den Kampf nicht durch";
     else if (compared > 0)
-      result.verdict = other ? std::string("Besser: ") + up_to + fights
-                                   + (cost.rounds < before.rounds ? ", in " + rounds : "")
-                             : "Besser: gleich viele Kämpfe je Hülle, aber in " + rounds;
+      result.verdict = other ? better + up_to + fights + (cost.rounds < before.rounds ? ", in " + rounds : "")
+                             : better + "gleich viele Kämpfe je Hülle, " + (sure ? "aber in " : "vielleicht in ")
+                                   + rounds;
     else if (compared < 0)
       result.verdict = other ? "Schlechter: nur " + fights + (cost.rounds < before.rounds ? ", aber in " + rounds : "")
                              : "Schlechter: " + rounds;
     else
       result.verdict = "Gleich gut: " + FightsText(before.fights) + " Kämpfe je Hülle in "
                        + std::to_string(before.rounds) + (before.rounds == 1 ? " Runde" : " Runden");
+    if (cost.broken > 0 && (before.broken == 0 || cost.broken < before.broken))
+      result.verdict += ", dein Schild bricht in Runde " + std::to_string(cost.broken);
+    else if (cost.broken == 0 && before.broken > 0)
+      result.verdict += ", dein Schild hält";
     if (open && compared >= 0)
-      result.verdict += weight.less_protection ? ", wenn der wegfallende Schutz nicht fehlt"
-                                               : ", wenn der wegfallende Schaden nicht fehlt";
+      result.verdict += weight.less_protection ? ", wenn der Schutz nicht fehlt" : ", wenn der Schaden nicht fehlt";
     else if (compared == 0 && !result.left_out.empty())
       result.verdict += ", soweit berechenbar";
     if (swapped || !ranks.empty() || program.tier > 0)
@@ -797,8 +950,9 @@ inline Offers Suggest(const Summary& summary, const Player& player, const Progra
     Gain                        gain;
     // How many of the same kind are stronger: values of different kinds do not compare.
     int32_t                     behind = 0;
-    // For a battle that was won.
+    // For a battle that was won, and whether it is surely better.
     Cost                        cost;
+    bool                        sure = false;
   };
   std::vector<Entry> entries;
   for (const auto& officer : player.officers) {
@@ -841,8 +995,14 @@ inline Offers Suggest(const Summary& summary, const Player& player, const Progra
       gain            = b;
       gain.protection = b.protection / a.protection;
     } else if (fights && !blocked && !infusion) {
-      double repair = 0;
-      gain          = WorthOf(battle, own, 0, value, repair);
+      Restored restored;
+      gain = WorthOf(battle, own, 0, value, restored);
+      // One who was there already did it: more of the same may do nothing, but without them it was missing.
+      if (name == before && gain.Nothing())
+        if (auto lost = WorthOf(battle, own, value, 0, restored); lost.protection < 1) {
+          lost.protection = 1 / lost.protection;
+          gain            = std::move(lost);
+        }
     }
     // Every bit of protection makes a won battle cheaper. Without a round limit the player was destroyed for want of
     // protection or damage.
@@ -862,8 +1022,10 @@ inline Offers Suggest(const Summary& summary, const Player& player, const Progra
                        .gain    = std::move(gain)});
   }
   if (battle.won)
-    for (auto& entry : entries)
+    for (auto& entry : entries) {
       entry.cost = CostOf(battle, entry.weight, ship);
+      entry.sure = SurelyBetter(battle, entry.weight, ship);
+    }
   for (auto& entry : entries)
     entry.behind = static_cast<int32_t>(std::ranges::count_if(entries, [&](const Entry& other) {
       const auto& a = entry.officer->bridge;
@@ -878,7 +1040,8 @@ inline Offers Suggest(const Summary& summary, const Player& player, const Progra
     return entry.weight.most * (battle.destroyed ? std::max(1.0, entry.gain.protection) : 1);
   };
   std::ranges::stable_sort(entries, {}, [&](const Entry& entry) {
-    return std::tuple(entry.officer->rank < 0, entry.order, entry.order < 2 ? -reach(entry) : 0, entry.behind);
+    return std::tuple(entry.officer->rank < 0, entry.order, battle.won && entry.order == 1 && !entry.sure,
+                      entry.order < 2 ? -reach(entry) : 0, entry.behind);
   });
 
   Offers offers;
@@ -919,8 +1082,9 @@ inline Offers Suggest(const Summary& summary, const Player& player, const Progra
                                 ? (compared > 0 ? "bis zu " : "") + FightsText(entry.cost.fights) + " Kämpfe"
                                 : (compared > 0 ? "ab " : "") + std::to_string(entry.cost.rounds) + " statt "
                                       + std::to_string(battle.cost.rounds) + " Runden";
-      offer.outcome       = compared > 0 && !entry.weight.less_damage && !entry.weight.less_protection
-                                ? Outcome::kEnough
+      offer.outcome       = compared > 0 && entry.sure ? Outcome::kEnough
+                            : compared > 0 && !entry.weight.less_damage && !entry.weight.less_protection
+                                ? Outcome::kClose
                                 : Outcome::kNotEnough;
       offer.calculated    = true;
     } else if (gain.protection != 1) {
@@ -1049,9 +1213,9 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
   win.repair        = battle.repair;
 
   // --- What would do better ---
-  const auto add = [&](std::string change, std::string effect, const Cost& cost) {
+  const auto add = [&](std::string change, std::string effect, const Cost& cost, bool sure) {
     if (Compare(cost, battle.cost) > 0)
-      win.better.push_back({std::move(change), std::move(effect), cost.loss, cost.rounds, cost.fights});
+      win.better.push_back({std::move(change), std::move(effect), cost.loss, cost.rounds, cost.fights, sure});
   };
   const auto states = StatesOf(battle, battle.bridge);
   for (const auto& officer : player.officers) {
@@ -1067,7 +1231,7 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
       const auto weight = Weigh(battle, next, false);
       if (!weight.less_damage && !weight.less_protection)
         add(Plain(officer.name) + " auf Rang " + std::to_string(rank + 1), EffectOn(officer.bridge, rank),
-            CostOf(battle, weight, {}));
+            CostOf(battle, weight, {}), SurelyBetter(battle, weight, {}));
       continue;
     }
     // Below deck they are part of the battle's crew.
@@ -1076,6 +1240,7 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
     // Each officer only where they do most.
     size_t best = battle.bridge.size();
     Cost   least;
+    bool   sure = false;
     for (size_t i = 0; i < battle.bridge.size(); ++i) {
       auto next = battle.bridge;
       next[i]   = {&officer, officer.rank};
@@ -1085,6 +1250,7 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
       if (const auto cost = CostOf(battle, weight, {}); best == battle.bridge.size() || Compare(cost, least) > 0) {
         best  = i;
         least = cost;
+        sure  = SurelyBetter(battle, weight, {});
       }
     }
     if (best == battle.bridge.size())
@@ -1095,11 +1261,11 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
     add(Plain(officer.name) + (before.empty() ? " auf den freien Platz" : " statt " + before)
             + (best == 0 ? " als Captain" : ""),
         maneuver ? EffectText(ability, At(ability.values, 0), At(ability.chances, 0)) : EffectOn(ability, officer.rank),
-        least);
+        least, sure);
   }
   const auto sort = [&] {
     std::ranges::stable_sort(win.better, {}, [](const battle_crew::Improvement& row) {
-      return Order({.loss = row.loss, .rounds = row.rounds, .fights = row.fights});
+      return std::pair(!row.sure, Order({.loss = row.loss, .rounds = row.rounds, .fights = row.fights}));
     });
   };
   // The best of the crew, and the ship's next tier wherever that comes.
@@ -1111,7 +1277,8 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
     const auto& next = battle.upgrades.front();
     const auto  ship = LiftOf(summary, next, battle.ship->hull);
     add("Alle Teile auf Stufe " + std::to_string(next.tier),
-        Share(ship.damage) + " Schaden, " + Share(ship.withstands) + " Schutz", CostOf(battle, {}, ship));
+        Share(ship.damage) + " Schaden, " + Share(ship.withstands) + " Schutz", CostOf(battle, {}, ship),
+        SurelyBetter(battle, {}, ship));
     sort();
   }
 
@@ -1136,6 +1303,8 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
       member.verdict += (member.verdict.empty() ? gain.at_most ? "spart bis zu " : "spart " : ", spart ")
                         + std::to_string(rounds)
                         + (rounds == 1 ? " Runde" : " Runden");
+    if (cost.broken > 0 && battle.cost.broken == 0)
+      member.verdict += (member.verdict.empty() ? "" : ", ") + std::string("hält deinen Schild oben");
     if (without.less_damage || without.less_protection) {
       const auto* more = without.less_protection ? "schützt" : "macht mehr Schaden";
       if (member.verdict.empty())
@@ -1162,11 +1331,11 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
       Weight     without;
       const auto amount = Amount(officer->below, At(officer->below.values, officer->rank),
                                  At(officer->below.chances, officer->rank));
-      const auto gain   = WorthOf(battle, officer->below, amount, 0, without.repair);
+      const auto gain   = WorthOf(battle, officer->below, amount, 0, without.restored);
       without.less_damage     = gain.more_damage;
       without.less_protection = gain.more_protection;
       without.most            = gain.damage;
-      if (without.repair == 0)
+      if (without.restored == Restored{})
         without.most_withstand = gain.protection;
       say(crew.members[i], without, gain);
     } else if (i < battle.bridge.size() && battle.bridge[i].officer == officer) {
@@ -1176,8 +1345,8 @@ inline void Improve(const Summary& summary, const Player& player, battle_crew::C
       auto rest = battle.bridge;
       rest[i]   = {};
       const auto& ability = worked(officer->bridge) ? officer->bridge : officer->maneuver;
-      double      repair  = 0;
-      const auto  gain    = WorthOf(battle, ability, OnBridge(*officer, officer->rank), 0, repair);
+      Restored    restored;
+      const auto  gain    = WorthOf(battle, ability, OnBridge(*officer, officer->rank), 0, restored);
       say(crew.members[i], Weigh(battle, rest, false), gain);
     }
   }
@@ -1255,8 +1424,8 @@ inline void Help(const Summary& summary, const Player& player, battle_crew::Crew
       (ability.operation == kAdd ? with.capacitors : with.raise) += amount;
       return PolaronGain(battle, now, with);
     }
-    double repair = 0;
-    return WorthOf(battle, ability, 0, amount * WorkShare(battle, ability.conditions), repair);
+    Restored restored;
+    return WorthOf(battle, ability, 0, amount * WorkShare(battle, ability.conditions), restored);
   };
   // The ranks above are for these.
   const auto counts = [&](const battle_crew::Ability& ability, const States& states) {

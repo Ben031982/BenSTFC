@@ -23,6 +23,7 @@
 #include "features/battle_research.h"
 #include "features/battle_stats.h"
 #include "features/battle_summary.h"
+#include "features/bridge.h"
 #include "features/briefing.h"
 #include "features/chat_highlight.h"
 #include "features/fleet_bar.h"
@@ -1012,13 +1013,14 @@ void Logbook()
 void AlphaParts()
 {
   using namespace alpha_intro;
-  Check(FeatureOn(0) == nullptr && FeatureOn(1) == nullptr && FeatureOn(kCount - 1) == nullptr,
-        "the greeting, the overview and the last page show no feature");
-  for (int32_t page = 2; page < kCount - 1; ++page)
+  Check(FeatureOn(0) == nullptr && FeatureOn(kChangesPage) == nullptr && FeatureOn(kOverviewPage) == nullptr
+            && FeatureOn(kCount - 1) == nullptr,
+        "the greeting, the changes, the overview and the last page show no feature");
+  for (int32_t page = kOverviewPage + 1; page < kCount - 1; ++page)
     Check(FeatureOn(page) && FeatureOn(page)->picture != Picture::kNone && !FeatureOn(page)->find.empty(),
           "each page between shows one");
   Check(Turn(0, -1) == 0 && Turn(0, 1) == 1 && Turn(kCount - 1, 1) == kCount - 1, "the tour ends at both ends");
-  Check(ShownFile().contains("\"alpha-release-3\""), "the file says which tour was shown");
+  Check(ShownFile().contains("\"" + std::string(kRelease) + "\"") && !ShownFile().contains("\"alpha-release-3\""), "the file says which tour was shown, not the one before");
 
   constexpr std::string_view settings = "[ngo]\nfleet_bar = true\nmy_token = \"geheim-0815-geheim\"\n"
                                         "[sync]\nurl = \"https://eins.example\"\ntoken = \"aaaa-bbbb-cccc-dddd\"\n"
@@ -1288,6 +1290,197 @@ void Briefing()
   Check(Config::Parse(toml::table{}, effective, false)->ui.briefing
             && effective["ngo"]["briefing"].value<bool>() == true
             && !Config::Parse(toml::parse("[ngo]\nbriefing = false"), effective, false)->ui.briefing,
+        "it is on by default, recorded under [ngo], and can be switched off");
+}
+
+// [ngo] bridge: the rows of the page beside the game, and the file it loads.
+void Bridge()
+{
+  using namespace bridge;
+  using fleet_bar::Protection;
+  using fleet_bar::Status;
+  constexpr std::time_t kNow = 1'800'000'000, kHour = 3600;
+
+  Check(JobEnd(1000, 600, 0) == 1600 && JobEnd(1000, 600, 250) == 1350 && JobEnd(1000, 600, 900) == 1000,
+        "a job ends after its duration, less what sped it up");
+  const auto jobs = Running({{JobKind::kResearch, "C", kNow - 9, kNow + 30}, {JobKind::kBuilding, "A", kNow - 9, kNow},
+                             {JobKind::kResearch, "B", kNow - 9, kNow + 20}, {JobKind::kTierUp, "D", kNow, kNow + 30}},
+                            kNow);
+  Check(jobs.size() == 3 && jobs[0].name == "B" && jobs[1].name == "C" && jobs[2].name == "D",
+        "every running job, also several of a kind, the next to end first");
+  for (const auto kind : {JobKind::kResearch, JobKind::kBuilding, JobKind::kShip, JobKind::kTierUp, JobKind::kAwayTeam,
+                          JobKind::kScrap, JobKind::kStationRepair, JobKind::kRefinement})
+    Check(!JobKindText(kind).empty() && !JobFallback(kind).empty(), "each kind of job has a text without a name");
+
+  // The ships.
+  const fleet_bar::Row mining{.key = 1, .name = "APHELION", .status = Status::kMining, .remaining = 600,
+                              .cargo_percent = 72};
+  Check(MakeShip(mining, false, kNow)
+            == Ship{.key = 1, .name = "APHELION", .status = "Mining", .tone = Tone::kGood, .cargo = 72,
+                    .end = kNow + 600},
+        "a mining ship with its cargo and when it is done");
+  Check(MakeShip(mining, true, kNow)
+            == Ship{.key = 1, .name = "APHELION", .status = "Frachtraum voll", .tone = Tone::kWarn, .cargo = 100},
+        "a full hold has no time left");
+  auto over = mining;
+  over.protection = Protection::kOver;
+  auto near = mining;
+  near.protection = Protection::kNear;
+  Check(MakeShip(over, false, kNow).tone == Tone::kBad && MakeShip(near, false, kNow).tone == Tone::kWarn,
+        "the bar in the color of the protected cargo");
+  const auto with = [&](Status status) { return MakeShip({.key = 2, .name = "NEWGRANGE", .status = status}, false, kNow); };
+  Check(with(Status::kDocked).free && with(Status::kIdle).free && !with(Status::kWarping).free
+            && with(Status::kWarping).tone == Tone::kFlight && with(Status::kDocked).tone == Tone::kCalm
+            && with(Status::kDestroyed).note == "Reparatur nötig" && with(Status::kDocked).end == 0,
+        "ships ready for something to do, and those under way");
+
+  // The alerts.
+  const std::vector ships{MakeShip(mining, false, kNow), MakeShip(mining, true, kNow), MakeShip(over, false, kNow),
+                          with(Status::kDestroyed), with(Status::kBattling)};
+  Check(Alerts(ships, kNow + 20 * 60, kNow)
+            == std::vector<Alert>{{"NEWGRANGE", "zerstört", 0, true}, {"Friedensschild", "endet in", kNow + 20 * 60},
+                                  {"APHELION", "Frachtraum voll"}, {"APHELION", "Fracht nicht mehr geschützt"}},
+        "what needs the player now, the worst first");
+  Check(Alerts({ships[0]}, kNow + 31 * 60, kNow).empty() && Alerts({}, 0, kNow).empty(),
+        "nothing to say, no alert");
+
+  // The deadlines: of the defenses the next three.
+  std::vector<LoaderDefense> defenses;
+  for (const int32_t hours : {5, 2, 30, 50}) {
+    auto defense  = territory_schedule::WeeklyAt(kNow + hours * kHour);
+    defense.system = "S" + std::to_string(hours);
+    defenses.push_back(defense);
+  }
+  const auto minute    = [](std::time_t time) { return time - time % 60; };
+  const auto deadlines = Deadlines(kNow + 3 * kHour, {{.id = 1, .end = kNow + kHour, .name = "+75 % Abbau"},
+                                                      {.id = 2, .end = kNow - 1, .name = "alt"}},
+                                   defenses, {.waiting = -1, .reset = kNow + 4 * kHour}, kNow);
+  Check(deadlines
+            == std::vector<Deadline>{{"Buff „+75 % Abbau“", kNow + kHour}, {"Gebiet S2", minute(kNow + 2 * kHour)},
+                                     {"Friedensschild", kNow + 3 * kHour},
+                                     {"Tagestruhen abholen", kNow + 4 * kHour}, {"Gebiet S5", minute(kNow + 5 * kHour)},
+                                     {"Gebiet S30", minute(kNow + 30 * kHour)}},
+        "what ends, the next first");
+  auto running   = territory_schedule::WeeklyAt(kNow - 20 * 60);
+  running.system = "Aylus";
+  Check(Deadlines(0, {}, {running}, {}, kNow)
+            == std::vector<Deadline>{{"Gebiet Aylus läuft, noch", minute(kNow - 20 * 60) + kHour}},
+        "a defense that has begun, until it ends");
+  const auto events = Events({{"Later", 9, 700}, {"Over", 1, 0}, {"Soon", 4, 60}}, kNow);
+  Check(events == std::vector<Event>{{"Soon", {4, 0, 0}, kNow + 60}, {"Later", {9, 0, 0}, kNow + 700}},
+        "the running events, the next to end first");
+  using Side = briefing::Event::Side;
+  Check(Events({{"Armada", 38, 9000, Side::kAlliance}, {"Armada", 2, 9001}, {"Armada", 5, 90'000}, {"Armada", 7, 9002},
+                {"Borg", 3, 8000, Side::kServer}},
+               kNow)
+            == std::vector<Event>{{"Borg", {0, 0, 3}, kNow + 8000}, {"Armada", {2, 38, 0}, kNow + 9000},
+                                  {"Armada", {7, 0, 0}, kNow + 9002}, {"Armada", {5, 0, 0}, kNow + 90'000}},
+        "one row for the same event of player and alliance, and none lost");
+
+  // The names.
+  Check(Plain("<color=#fac710>Vorhut</color>-Basisfracht 5") == "Vorhut-Basisfracht 5"
+            && Plain("7⇵ Seltenes-Erz 5") == "Seltenes-Erz 5" && Plain("⇵ Erz") == "Erz" && Plain("7⇵").empty(),
+        "no markup and no sorting mark of the game");
+  Check(Plain("100 Tage") == "100 Tage" && Plain("a < b > c") == "a < b > c" && Plain("<>") == "<>" && Plain("x <b") == "x <b"
+            && Plain("").empty(),
+        "any other name as it is");
+
+  // What happened between two looks.
+  const auto seen = [](Status status, bool full = false, int64_t fleet = 11) {
+    return Look::ShipSeen{{.key = 1, .name = "APHELION", .status = status, .fleet_id = fleet}, full};
+  };
+  const auto ship_change = [&](Look::ShipSeen before, Look::ShipSeen after) {
+    return Happened({.ships = {std::move(before)}}, {.ships = {std::move(after)}}, kNow);
+  };
+  const auto one = [&](std::string tag, std::string name, Tone tone) {
+    return std::vector<Happening>{{kNow, std::move(tag), std::move(name), tone}};
+  };
+  Check(ship_change(seen(Status::kRepairing), seen(Status::kDocked)) == one("Repariert", "APHELION", Tone::kGood)
+            && ship_change(seen(Status::kBattling), seen(Status::kDestroyed)) == one("Zerstört", "APHELION", Tone::kBad)
+            && ship_change(seen(Status::kMining), seen(Status::kIdle)) == one("Abgebaut", "APHELION", Tone::kGood)
+            && ship_change(seen(Status::kMining), seen(Status::kIdle, true)) == one("Voll", "APHELION", Tone::kWarn),
+        "a ship repaired, lost, done mining or full");
+  Check(ship_change(seen(Status::kMining), seen(Status::kWarping)).empty()
+            && ship_change(seen(Status::kWarping), seen(Status::kIdle)).empty()
+            && ship_change(seen(Status::kIdle, true), seen(Status::kIdle, true)).empty()
+            && ship_change(seen(Status::kRepairing), seen(Status::kDocked, false, 12)).empty(),
+        "no word of a ship called back, an arrival, what was so before, or another ship in the slot");
+  const Job research{JobKind::kResearch, "Warpspulen 5", kNow - 900, kNow};
+  Check(Happened({.jobs = {research}}, {}, kNow) == one("Fertig", "Forschung Warpspulen 5", Tone::kGood)
+            && Happened({.jobs = {{JobKind::kBuilding, "Gebäude im Ausbau", 5, kNow + 200}}}, {}, kNow)
+                   == one("Fertig", "Bau", Tone::kGood)
+            && FinishedName({JobKind::kAwayTeam, "Außeneinsatz"}) == "Außeneinsatz",
+        "a finished job by kind and name, also one finished early for free");
+  auto named = research;
+  named.name = "Forschung läuft";
+  auto cancelled = research;
+  cancelled.end  = kNow + 3 * kHour;
+  Check(Happened({.jobs = {named}}, {.jobs = {research}}, kNow).empty()
+            && Happened({.jobs = {cancelled}}, {}, kNow).empty(),
+        "a job that only got its name, or was cancelled, did not finish");
+  Check(Happened({.shield_end = kNow - 1}, {}, kNow) == one("Abgelaufen", "Friedensschild", Tone::kBad)
+            && Happened({.shield_end = kNow + 900}, {}, kNow).empty(),
+        "a shield that ran out, not one the game does not tell for a moment");
+  const auto chests = [&](int32_t before, int32_t after) {
+    return Happened({.ready = true, .daily_chests = before}, {.ready = true, .daily_chests = after}, kNow);
+  };
+  Check(chests(0, 1) == one("Truhe", "Tagestruhe bereit", Tone::kWarn) && chests(0, -1).size() == 1
+            && chests(1, 2).size() == 1 && chests(2, 1).empty() && chests(-1, 1).empty() && chests(1, -1).empty()
+            && chests(1, 0).empty(),
+        "one more daily chest, also while their number is unknown");
+  Check(Happened({.ready = true}, {.ready = true, .free_chests = 1}, kNow)
+                == one("Truhe", "Gratis-Truhe bereit", Tone::kWarn)
+            && Happened({}, {.ready = true, .daily_chests = 1, .free_chests = 1}, kNow).empty(),
+        "a free chest, but not those that already waited when the game started");
+
+  // What is kept.
+  std::vector<Happening> kept{{kNow - 300, "Voll", "A", Tone::kWarn}, {kNow - 1200, "Voll", "B", Tone::kWarn},
+                              {kNow - kHappenedFor - 1, "Fertig", "Alt", Tone::kGood}};
+  Keep(kept, {{kNow, "Voll", "A", Tone::kWarn}, {kNow, "Voll", "B", Tone::kWarn}}, kNow);
+  Check(kept
+            == std::vector<Happening>{{kNow, "Voll", "B", Tone::kWarn}, {kNow, "Voll", "A", Tone::kWarn},
+                                      {kNow - 1200, "Voll", "B", Tone::kWarn}},
+        "the newest first, the same again within 10 minutes once, none older than a day");
+  Check(FromToml(toml::parse((std::ostringstream() << ToToml(kept, 11)).str()), {9, 11}, kNow) == kept
+            && FromToml(ToToml(kept, 11), {12, 0}, kNow).empty() && FromToml({}, {0}, kNow).empty()
+            && FromToml(ToToml(kept, 11), {11}, kNow + 2 * kHappenedFor).empty(),
+        "the file gives them back, to the same account and for a day");
+  for (int i = 0; i < 20; ++i)
+    Keep(kept, {{kNow, "Fertig", std::to_string(i), Tone::kGood}}, kNow);
+  Check(kept.size() == kMostHappened && kept.front().name == "19", "only the last few are kept");
+
+  // The file.
+  Check(Quoted("a\"b\\c\n\x01 Größe") == "\"a\\\"b\\\\c\\u000a\\u0001 Größe\"", "texts cannot leave their quotes");
+  Data data{.now = 100, .ready = true};
+  data.ships       = {{.key = 3, .name = "X", .status = "Mining", .tone = Tone::kGood, .cargo = 50, .end = 160},
+                      {.key = 4, .name = "Y", .status = "Angedockt", .note = "ohne Aufgabe", .free = true}};
+  data.jobs        = {{JobKind::kBuilding, "Dock 5", 10, 200}, {JobKind::kResearch, "R 2", 20, 300}};
+  data.deadlines   = {{"Friedensschild", 400}};
+  data.events      = {{"<b>Borg</b>", {4, 12, 0}, 500}};
+  data.alerts      = {{"X", "Frachtraum voll"}, {"Y", "zerstört", 0, true}};
+  data.free_chests = 2;
+  data.happened    = {{90, "Fertig", "Bau Dock 4", Tone::kGood}};
+  data.today       = {.battles = 34, .wins = 32, .losses = 2, .reputation = "+12,4 Mio", .points = 190, .most = 270};
+  Check(Script(data) == R"js(bruecke({"zeit":100,"an":true,"bereit":true,
+"schiffe":[[3,"X","Mining","gut","",50,160],
+ [4,"Y","Angedockt","ruhe","ohne Aufgabe",null,0]],
+"auftraege":[["Bau","Dock 5",10,200],
+ ["Forschung","R 2",20,300]],
+"fristen":[["Friedensschild",400]],
+"events":[["Borg",4,12,0,500]],
+"alarme":[["X","Frachtraum voll",0,0],
+ ["Y","zerstört",0,1]],
+"zuletzt":[[90,"Fertig","Bau Dock 4","gut"]],
+"heute":[34,32,2,"+12,4 Mio",190,270],
+"gratis":2,"truhen":0,"frei":1});
+)js",
+        "the file as the page reads it");
+  Check(Script({.on = false}).starts_with("bruecke({\"zeit\":0,\"an\":false,\"bereit\":false,\n\"schiffe\":[],"),
+        "empty lists, and a page that is switched off");
+
+  toml::table effective;
+  Check(Config::Parse(toml::table{}, effective, false)->ui.bridge && effective["ngo"]["bridge"].value<bool>() == true
+            && !Config::Parse(toml::parse("[ngo]\nbridge = false"), effective, false)->ui.bridge,
         "it is on by default, recorded under [ngo], and can be switched off");
 }
 
@@ -1637,6 +1830,13 @@ Runde	Kampf-Ereignis	Typ	Angreifername	Angreiferallianz	Angreiferschiff	Angreife
                "Beute: Riesentruhe 1",
         "the summary line");
 
+  double hits_hull = 0, hits_shield = 0;
+  for (const auto& hit : summary->hits_taken) {
+    hits_hull += hit.hull;
+    hits_shield += hit.shield;
+  }
+  Check(hits_hull == 2920326 && hits_shield == 13767247 && summary->hits_taken.back().round <= summary->rounds,
+        "every hit the player's ship took");
   Check(summary->hull_in == 2920326 && summary->shield_in == 13767247 && Repaired(*summary) == 0,
         "the damage taken, hit by hit, matches what the hull and shield lost");
 
@@ -4357,8 +4557,9 @@ void BattleCrew()
   cheaper.seats[2] = {"Schütze", 1};
   result           = holodeck::Simulate(victory, winner, cheaper);
   Check(result.rounds == 9 && std::abs(result.loss - 850.0 / 9) < 1e-6
-            && result.verdict == "Besser: bis zu 21 statt 20 Kämpfe je Hülle, in 9 statt 10 Runden",
-        "a shorter battle costs less");
+            && result.verdict == "Könnte besser sein: bis zu 21 statt 20 Kämpfe je Hülle, in 9 statt 10 Runden"
+            && result.outcome == Outcome::kClose,
+        "a shorter battle costs less, but only if all of it comes true");
   // The next tier: the same ten rounds for 1.05 times the damage, on a hull a quarter larger.
   auto dockyard              = winner;
   dockyard.ships[0].weapons[0].steps[1].damage = 105;
@@ -4393,8 +4594,160 @@ void BattleCrew()
   unhurt.table_taken        = {};
   Check(holodeck::Simulate(unhurt, winner, begun).verdict == "Gleich gut: über 1.000 Kämpfe je Hülle in 10 Runden"
             && holodeck::Simulate(unhurt, winner, cheaper).verdict
-                   == "Besser: gleich viele Kämpfe je Hülle, aber in 9 statt 10 Runden",
+                   == "Könnte besser sein: gleich viele Kämpfe je Hülle, vielleicht in 9 statt 10 Runden",
         "without a scratch only the rounds count");
+
+  // Two reports of the same battle, their numbers made neutral: with an officer who restores 30 % of the shield every
+  // round the shield held, and with another on the seat it broke in the seventh round.
+  using Taken         = std::vector<std::vector<std::pair<double, double>>>;
+  const auto recorded = [&](double hull, double hull_left, double shield, double shield_left, std::vector<double> dealt,
+                            const Taken& taken) {
+    Summary of;
+    of.sides  = {{.result = "SIEG", .ship = "ALPHA", .hull = hull, .hull_left = hull_left, .hull_full = 1050,
+                  .shield = shield, .shield_left = shield_left, .ship_level = 25, .stats = {.crit_damage = 18.68}},
+                 {.result = "NIEDERLAGE", .ship = "Kreuzer", .hull = 1000}};
+    of.rounds = static_cast<int32_t>(taken.size());
+    of.bridge = {{"Captain", ""}, {"Zweiter", ""}, {}};
+    for (const auto damage : dealt)
+      of.hull_out += damage;
+    of.hull_by_round        = std::move(dealt);
+    of.table_dealt.standard = {of.hull_out, of.hull_out, 0};
+    of.hits_out = of.crits_out = 46;
+    for (size_t i = 0; i < taken.size(); ++i)
+      for (const auto& [on_hull, on_shield] : taken[i]) {
+        of.hits_taken.push_back({static_cast<int32_t>(i) + 1, on_hull, on_shield});
+        of.hull_in += on_hull;
+        of.shield_in += on_shield;
+        ++of.hits_in;
+      }
+    of.table_taken.isolytic = {of.hull_in + of.shield_in, of.hull_in, of.shield_in};
+    return of;
+  };
+  // clang-format off
+  auto held_up = recorded(489.35, 475.64, 6100, 3576.51,
+      {32.83, 45.49, 69.55, 61.12, 56.01, 65.97, 61.99, 62.83, 59.66, 61.46, 61.34, 67.14, 59.06, 60.38,
+       58.47, 63.86, 60.54},
+      {{{1.79, 8.44}, {1.76, 8.28}, {1.73, 8.14}, {1.7, 8.02}, {0, 8.79}, {0, 9.54}, {0, 10.19}, {0, 9.45}, {0,
+       9.87}, {0, 10.01}, {0, 10.21}, {0, 10.11}}, {{1.64, 7.73}, {1.58, 7.45}, {1.66, 7.83}, {1.54, 7.26}, {0,
+       10.11}, {0, 8.81}, {0, 10}, {0, 9.67}, {0, 8.95}, {0, 9.9}, {0, 9.77}, {0, 9.09}, {0, 47.56}, {0,
+       51.64}}, {{1.8, 7.18}, {1.79, 7.15}, {1.96, 7.86}, {1.78, 7.1}, {0, 9.56}, {0, 10.17}, {0, 8.94}, {0,
+       9.87}, {0, 10.09}, {0, 9.7}, {0, 8.85}, {0, 9.21}}, {{2.01, 8.03}, {1.78, 7.13}, {1.86, 7.44}, {1.89,
+       7.57}, {0, 9.46}, {0, 8.94}, {0, 10.09}, {0, 10.01}, {0, 9.45}, {0, 9.82}, {0, 9.22}, {0, 9.19}, {0,
+       50.88}, {0, 45.18}}, {{1.77, 7.08}, {2, 8.01}, {1.97, 7.87}, {1.78, 7.1}, {0, 9.13}, {0, 9.64}, {0,
+       9.91}, {0, 9.15}, {0, 8.84}, {0, 9.74}, {0, 10.01}, {0, 9.93}}, {{1.85, 7.41}, {1.91, 7.65}, {1.96,
+       7.86}, {1.81, 7.23}, {0, 8.87}, {0, 9.14}, {0, 9.01}, {0, 8.86}, {0, 10.1}, {0, 9.78}, {0, 9.32}, {0,
+       10.26}, {0, 45.58}, {0, 48.95}}, {{1.83, 7.34}, {1.97, 7.87}, {2.02, 8.08}, {1.84, 7.36}, {0, 9.62}, {0,
+       9.74}, {0, 9.29}, {0, 9.64}, {0, 9.31}, {0, 8.79}, {0, 9.74}, {0, 10.24}}, {{1.8, 7.19}, {1.84, 7.36},
+       {1.84, 7.35}, {2.03, 8.13}, {0, 9.59}, {0, 9.85}, {0, 10.22}, {0, 9}, {0, 10}, {0, 9.63}, {0, 10.03}, {0,
+       9.83}, {0, 50.11}, {0, 50.23}}, {{1.88, 7.53}, {2.04, 8.15}, {1.8, 7.2}, {1.96, 7.86}, {0, 10.25}, {0,
+       9.4}, {0, 9.94}, {0, 10.14}, {0, 9.41}, {0, 9.14}, {0, 9.37}, {0, 9.58}}, {{2.01, 8.06}, {2.05, 8.18},
+       {1.89, 7.56}, {1.89, 7.56}, {0, 9.56}, {0, 9.7}, {0, 9.19}, {0, 9.34}, {0, 9.62}, {0, 8.85}, {0, 10.01},
+       {0, 9.62}, {0, 45.16}, {0, 52.71}}, {{1.76, 7.03}, {1.79, 7.17}, {1.8, 7.19}, {1.95, 7.81}, {0, 9.62},
+       {0, 9.81}, {0, 10.03}, {0, 9.6}, {0, 9.64}, {0, 9.61}, {0, 10.08}, {0, 9.56}}, {{1.94, 7.78}, {1.78,
+       7.1}, {1.93, 7.73}, {1.96, 7.85}, {0, 9.68}, {0, 10.22}, {0, 9.26}, {0, 9.3}, {0, 8.9}, {0, 9.63}, {0,
+       9.45}, {0, 8.95}, {0, 46.45}, {0, 52.44}}, {{2.06, 8.23}, {1.9, 7.6}, {1.78, 7.12}, {1.92, 7.69}, {0,
+       9.48}, {0, 9.25}, {0, 9.92}, {0, 9.9}, {0, 9.91}, {0, 8.89}, {0, 9.91}, {0, 9.29}}, {{1.96, 7.84}, {1.97,
+       7.87}, {2.06, 8.23}, {1.9, 7.59}, {0, 9.41}, {0, 10.21}, {0, 9.3}, {0, 9}, {0, 9.83}, {0, 9.72}, {0,
+       8.88}, {0, 8.92}, {0, 46.1}, {0, 45.56}}, {{1.97, 7.87}, {2.03, 8.1}, {1.96, 7.84}, {1.77, 7.07}, {0,
+       9.13}, {0, 9.38}, {0, 9.64}, {0, 10.27}, {0, 9.98}, {0, 9.25}, {0, 10.01}, {0, 9.22}}, {{1.82, 7.27},
+       {1.79, 7.16}, {2.02, 8.07}, {1.82, 7.27}, {0, 9.77}, {0, 8.79}, {0, 9.93}, {0, 9.39}, {0, 9.12}, {0,
+       10.15}, {0, 10.26}, {0, 8.93}, {0, 49.44}, {0, 51.78}}, {{1.93, 7.73}, {1.94, 7.75}, {1.99, 7.96}, {1.86,
+       7.45}}});
+  auto broke = recorded(1050.07, 932.61, 1000, 0,
+      {33.38, 50.2, 67.93, 63.38, 67.53, 62.42, 59.6, 60.59, 58.85, 65.85, 60.41, 59.44, 62.12, 61.6, 64.88,
+       60.78, 56.93},
+      {{{1.68, 7.94}, {1.75, 8.26}, {1.62, 7.62}, {1.75, 8.26}, {0, 9.6}, {0, 9.26}, {0, 9.67}, {0, 10.1}, {0,
+       8.82}, {0, 10.11}, {0, 8.81}, {0, 10.02}}, {{1.7, 8.02}, {1.57, 7.39}, {1.65, 7.77}, {1.68, 7.93}, {0,
+       9.04}, {0, 8.78}, {0, 9.31}, {0, 10.05}, {0, 9}, {0, 10.14}, {0, 9.28}, {0, 9.12}, {0, 49.57}, {0,
+       51.41}}, {{1.94, 7.74}, {2, 8.01}, {1.97, 7.88}, {1.79, 7.17}, {0, 10.18}, {0, 9.82}, {0, 9.27}, {0,
+       9.46}, {0, 10.25}, {0, 10.18}, {0, 9.43}, {0, 9.09}}, {{1.88, 7.51}, {1.97, 7.88}, {1.97, 7.89}, {1.87,
+       7.49}, {0, 9.02}, {0, 10.18}, {0, 9.47}, {0, 9.84}, {0, 9.05}, {0, 8.77}, {0, 10.18}, {0, 9.78}, {0,
+       47.75}, {0, 47.48}}, {{2.01, 8.03}, {2, 8.02}, {1.84, 7.35}, {2, 7.99}, {0, 9.27}, {0, 10.14}, {0, 10},
+       {0, 9.68}, {0, 9}, {0, 8.92}, {0, 8.82}, {0, 9.99}}, {{1.98, 7.91}, {1.8, 7.21}, {1.87, 7.49}, {1.99,
+       7.96}, {0, 8.97}, {0, 10.23}, {0, 10.16}, {0, 9.1}, {0, 9.98}, {0, 10.03}, {0, 9.27}, {0, 9.57}, {0,
+       50.34}, {0, 49.06}}, {{2.04, 8.15}, {1.76, 7.03}, {1.95, 7.8}, {1.89, 7.57}, {0, 10.16}, {0, 10.14}, {0,
+       9.2}, {9.99, 0}, {9.1, 0}, {9.11, 0}, {9.84, 0}, {8.94, 0}}, {{9.14, 0}, {10.24, 0}, {8.99, 0}, {9.88,
+       0}, {9.78, 0}, {9.66, 0}, {10.2, 0}, {8.84, 0}, {10.18, 0}, {9.6, 0}, {10.14, 0}, {9.62, 0}, {50.09, 0},
+       {48.85, 0}}, {{9.51, 0}, {8.78, 0}, {9.09, 0}, {10.05, 0}, {10.18, 0}, {8.92, 0}, {9.39, 0}, {10.16, 0},
+       {9.5, 0}, {9.53, 0}, {9.16, 0}, {10.14, 0}}, {{10.09, 0}, {9.44, 0}, {8.93, 0}, {9.87, 0}, {9.79, 0},
+       {9.14, 0}, {9.76, 0}, {9.95, 0}, {8.94, 0}, {9.95, 0}, {9.63, 0}, {9.21, 0}, {50.48, 0}, {45.76, 0}},
+       {{8.92, 0}, {9.08, 0}, {10.22, 0}, {9.06, 0}, {9.31, 0}, {8.99, 0}, {8.77, 0}, {9.5, 0}, {8.95, 0},
+       {9.69, 0}, {8.96, 0}, {9.53, 0}}, {{9.03, 0}, {10.15, 0}, {9.55, 0}, {9.82, 0}, {10.11, 0}, {9.57, 0},
+       {9.13, 0}, {9.53, 0}, {9.8, 0}, {9.5, 0}, {9.37, 0}, {9.05, 0}, {47.3, 0}, {45.47, 0}}, {{10.25, 0},
+       {8.98, 0}, {9.25, 0}, {9.99, 0}, {10.22, 0}, {8.92, 0}, {9.4, 0}, {9.79, 0}, {8.81, 0}, {9.27, 0}, {9.28,
+       0}, {9.7, 0}}, {{9.53, 0}, {10.17, 0}, {9.43, 0}, {9.62, 0}, {9.93, 0}, {9.64, 0}, {9.99, 0}, {9.32, 0},
+       {8.88, 0}, {8.79, 0}, {8.82, 0}, {9.82, 0}, {52.27, 0}, {47.09, 0}}, {{8.82, 0}, {9.08, 0}, {9.55, 0},
+       {10.01, 0}, {9.06, 0}, {10.14, 0}, {9.7, 0}, {9.29, 0}, {10.23, 0}, {9.6, 0}, {8.78, 0}, {10.07, 0}},
+       {{9.1, 0}, {8.86, 0}, {10.22, 0}, {9.57, 0}, {9.2, 0}, {9.67, 0}, {9.1, 0}, {10.25, 0}, {9.18, 0}, {9.64,
+       0}, {10.04, 0}, {8.84, 0}, {52.18, 0}, {46.84, 0}}, {{9.27, 0}, {9.41, 0}, {9.06, 0}, {9.12, 0}}});
+  // clang-format on
+  Player shield_owner;
+  shield_owner.bonuses_known = true;
+  shield_owner.officers      = {
+      {.name = "Captain", .rank = 0, .ranks = ranks()},
+      {.name = "Zweiter", .rank = 0, .ranks = ranks()},
+      {.name = "Schildflicker", .rank = 0,
+       .bridge = {.name = "Schild", .text = "Stellt {0:#,# %} der Schild-TP wieder her.", .modifier = 16, .operation = 3,
+                  .target = 1, .trigger = 18, .values = {0.3}, .chances = sure},
+       .ranks = ranks()},
+      {.name = "Kritiker", .rank = 0,
+       .bridge = {.name = "Krit", .text = "+{0:#,# %} kritischer Schaden.", .modifier = 10, .operation = 3,
+                  .target = 1, .trigger = 25, .values = {0.25}, .chances = sure},
+       .ranks = ranks()}};
+  held_up.bridge[2].officer = "Schildflicker";
+  held_up.fired             = {{"Schildflicker", "Schild", "0,3", 17, {}}};
+  for (int32_t round = 1; round <= 17; ++round)
+    held_up.fired[0].rounds.push_back(round);
+  broke.bridge[2].officer = "Kritiker";
+  broke.fired             = {{"Kritiker", "Krit", "0,25", 1, {1}}};
+
+  const auto shield_read = holodeck::detail::Read(held_up, shield_owner);
+  Check(std::abs(shield_read.own_shield - 1000) < 0.1 && std::abs(shield_read.restored - 0.3) < 1e-9
+            && shield_read.hits.size() == 17 && std::abs(shield_read.repair - 0.95) < 0.002
+            && std::abs(holodeck::detail::Read(broke, shield_owner).own_shield - 1000) < 0.1,
+        "the ship's own shield, whatever was restored of it");
+  auto swapped     = holodeck::Begin(held_up, shield_owner);
+  Check(holodeck::Simulate(held_up, shield_owner, swapped).verdict == "Gleich gut: 76 Kämpfe je Hülle in 17 Runden",
+        "the battle as it was, fought again");
+  swapped.seats[2] = {"Kritiker", 0};
+  const auto without_shield = holodeck::Simulate(held_up, shield_owner, swapped);
+  // The other report: 117.45 lost, 8.9 battles, broken in the seventh round, 17 rounds.
+  Check(std::abs(without_shield.loss / (broke.sides[0].hull - broke.sides[0].hull_left) - 1) < 0.03
+            && without_shield.rounds == 17 && without_shield.outcome == Outcome::kNotEnough
+            && without_shield.verdict
+                   == "Schlechter: nur 8,8 statt 76 Kämpfe je Hülle, dein Schild bricht in Runde 7",
+        "without who restores the shield it breaks as it did");
+  Check(without_shield.damage > 1.012 && without_shield.damage < 1.014,
+        "critical damage adds to the critical damage there is");
+  swapped                   = holodeck::Begin(broke, shield_owner);
+  swapped.seats[2]          = {"Schildflicker", 0};
+  const auto with_shield    = holodeck::Simulate(broke, shield_owner, swapped);
+  Check(std::abs(with_shield.loss / (held_up.sides[0].hull - held_up.sides[0].hull_left) - 1) < 0.06
+            && with_shield.outcome == Outcome::kEnough && with_shield.verdict.starts_with("Besser: bis zu ")
+            && with_shield.verdict.ends_with(" statt 8,9 Kämpfe je Hülle, dein Schild hält"),
+        "and with them it holds");
+  swapped                = holodeck::Begin(held_up, shield_owner);
+  swapped.chosen         = 2;
+  const auto shield_list = holodeck::Suggest(held_up, shield_owner, swapped).officers;
+  Check(!shield_list.empty() && shield_list[0].name == "Schildflicker" && shield_list[0].damage == "76 Kämpfe"
+            && !shield_list[0].dim
+            && std::ranges::none_of(shield_list, [](const auto& offer) { return offer.outcome == Outcome::kEnough; }),
+        "nobody is offered as better who lets the shield break");
+  auto shield_crew = Assess(held_up, shield_owner.officers, shield_owner.ships);
+  holodeck::Improve(held_up, shield_owner, shield_crew);
+  Check(shield_crew.win->better.empty() && shield_crew.members[2].verdict.starts_with("bringt 6")
+            && shield_crew.members[2].verdict.ends_with(" Kämpfe je Hülle, hält deinen Schild oben"),
+        "and the crew's page says what the officer was worth");
+  // Hits that do not explain what the hull lost are not fought again.
+  auto unexplained               = held_up;
+  unexplained.sides[0].hull_left = 100;
+  Check(holodeck::detail::Read(unexplained, shield_owner).hits.empty()
+            && holodeck::Simulate(unexplained, shield_owner, [&] {
+                 auto other     = holodeck::Begin(unexplained, shield_owner);
+                 other.seats[2] = {"Kritiker", 0};
+                 return other;
+               }()).verdict.ends_with(", wenn der Schutz nicht fehlt"),
+        "then what is lost is said without a number");
 
   // A hull breach is there or not, however many officers bring it about.
   auto breached      = victory;
@@ -5328,6 +5681,7 @@ int main()
   DailyReminders();
   FreeChests();
   Briefing();
+  Bridge();
   FleetBar();
   ChatHighlight();
   NgoSection();

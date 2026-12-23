@@ -103,8 +103,10 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
   choose or raise. What is replaced is taken off, and what lasts only a few rounds counts for those. The tab opens
   with the crew alone; a button below it, "Erweiterte Analyse", opens and closes all the rest. A third tab, "Holodeck", plays a lost battle through with other officers on the bridge, chosen from suggestions
   or by name, higher ranks, and the whole ship on a higher tier: it shows the damage this makes and how much the ship
-  withstands, each against the battle and what was needed, the verdict, what it costs and what is given up. Weapon
-  damage, critical hits, piercing, isolytic damage, states and protection are weighed by the community's formulas
+  withstands, each against the battle and what was needed, the verdict, what it costs and what is given up. After a
+  battle that was won it fights the enemy's hits again one by one, so that it knows in which round the shield breaks
+  without an officer who restores it; "Besser" in green is only said when it is sure, otherwise "Könnte besser sein".
+  Weapon damage, critical hits, piercing, isolytic damage, states and protection are weighed by the community's formulas
   (stfc.phd, stfc-toolbox) against the report and the player's own bonuses, those of the ship's Forbidden and Chaos
   Tech included: a hull breach or burning it brings about counts for the rounds the report shows. The second tab is
   marked as a beta and names that tech. How much of those worked in the battle is
@@ -238,11 +240,23 @@ Other options show the newest Haven help-history entries first, limit ads to the
   "Zeigen" selects a ship and flies the camera to it, and the NGO settings open the card at any time. Events, buffs and
   daily chests are filled in about half a minute later. It reads only what the game receives anyway and names no
   attackers. `community_patch_briefing.toml` keeps when the player was last here.
+- Show the page "Die Brücke" in the browser, beside the game (Windows): "Öffnen" in the NGO settings (ALT-E, Allgemein)
+  writes `NGO-Bruecke.html` next to the game and opens it. The ships with status, cargo and time left, every running
+  job with its progress (research, station, ships, away teams), a large countdown to what ends next, and all that ends
+  on a time axis (peace shield, buffs, territory defenses, daily chests, events, jobs) that leaves out empty stretches
+  and grows with the number of entries. The events with the places of player and alliance, and what needs attention now.
+  "Zuletzt passiert" lists the last things that happened while the game ran (jobs done, ships repaired, lost, full or
+  done mining, chests, the shield), kept for a day in `community_patch_bridge.toml`; the bottom bar has the game day's
+  battles, reputation and daily goal points, and the browser's tab what is ready next. The page scales with the browser
+  window. While `[ngo] bridge` is on, which it is by default, the mod writes `NGO-Bruecke-Daten.js` every five seconds
+  from then on; before the page was opened once it writes nothing. With the game closed the page keeps the last state and says so. It
+  only shows: no server, no open port, nothing from the internet, no request to the game's server, and no tokens, chat or
+  names of other players in the files. Font and logo are inside the page (`assets/bridge.html`).
 - Alpha builds only (`-Dalpha`, off in every release; CI turns it on for the branch `alpha-release-3`, without the read
   tests and the War Edition): at the first start a tour greets the player by name, or without it in streamer mode, and
-  shows the new features in nine pages: where each is and what to test. `community_patch_alpha_intro.toml` keeps it
-  from coming again. The log is detailed from the start and also names the game screens opened, the mod's buttons
-  clicked, and features that hold up a frame for 50 ms or more. "Fehlerbericht erstellen" in the NGO settings (ALT-E)
+  shows in eleven pages what changed since the last alpha, where each new feature is and what to test.
+  `community_patch_alpha_intro.toml` keeps it from coming again until the next alpha. The log is detailed from the
+  start and also names the game screens opened, the mod's buttons clicked, and features that hold up a frame for 50 ms or more. "Fehlerbericht erstellen" in the NGO settings (ALT-E)
   opens a window to describe what happened, then packs the description, the last six logs, the settings, the last
   opened battle report and the versions into a ZIP file in `community_patch_fehlerberichte`; "Ordner öffnen" shows it
   in the Explorer. The `[sync]` section, access keys and announcements from alliance chat stay out; the names of the

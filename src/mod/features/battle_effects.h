@@ -94,6 +94,10 @@ struct Battle {
   const battle_crew::Ship*               ship   = nullptr;
   // What the player's bonuses made of these at the least: 1 without any.
   double                                 weapons = 1, isolytic = 1, cascade = 1, hull = 1, shield = 1;
+  // The shield the ship set out with: the report adds everything restored of it during the battle. And the part of it
+  // restored every round, and whether the report tells both.
+  double                                 own_shield = 0, restored = 0;
+  bool                                   shield_known = false;
   // The same for the piercing against armor, shield deflection and dodge, and for those of the player's ship.
   std::array<double, 3>                  piercing = {1, 1, 1}, defenses = {1, 1, 1};
   // The Apex Shredder and the Apex Barrier the player had at the least; the barrier in the parts it adds to 1.
@@ -413,6 +417,39 @@ namespace detail
     return held;
   }
 
+  // The game's trigger at the start of every round, and the modifiers that restore the shield and make it larger.
+  inline constexpr int32_t kEachRound = 18, kShieldRepair = 16, kShieldMost = 60;
+
+  // Takes what the crew and the tech restored out of the report's shield.
+  inline void ReadShield(Battle& battle, const Summary& summary, const Player& player)
+  {
+    const auto& own    = summary.sides[0];
+    const auto  rounds = std::max<int32_t>(1, summary.rounds);
+    battle.own_shield  = own.shield;
+    double all         = Bonuses(player, battle, kShieldRepair, kShare, false) * rounds;
+    for (const auto& fired : summary.fired) {
+      const auto* officer = Find(player.officers, fired.figure);
+      if (!officer)
+        continue;
+      for (const auto* ability : {&officer->maneuver, &officer->bridge, &officer->below}) {
+        if (ability->name.empty() || Plain(ability->name) != Plain(fired.ability))
+          continue;
+        if (ability->modifier == kShieldRepair && ability->target != kEnemy) {
+          const auto value = battle_summary::detail::Real(fired.value);
+          // Some restore by the officers' values, or not every round.
+          if (ability->operation != kShare || ability->trigger != kEachRound || !value)
+            return;
+          all += *value * static_cast<double>(fired.rounds.empty() ? static_cast<size_t>(fired.count)
+                                                                   : fired.rounds.size());
+        }
+        break;
+      }
+    }
+    battle.own_shield   = own.shield / (1 + std::max(0.0, all));
+    battle.restored     = std::max(0.0, all) / rounds;
+    battle.shield_known = own.shield > 0;
+  }
+
   // Puts what the ship's tech did into the battle: its bonuses, and the states the report shows it brought about.
   inline void AddTech(Battle& battle, const Summary& summary, const Player& player)
   {
@@ -527,6 +564,7 @@ inline Battle Read(const Summary& summary, const Player& player)
   // Every ship's critical hits do half as much again without any bonus.
   battle.crit     = std::max(1.5, own.stats.crit_damage) + Bonuses(player, battle, 10, kAdd, false);
   battle.crit_in  = std::max(1.5, enemy.stats.crit_damage);
+  ReadShield(battle, summary, player);
   return battle;
 }
 
@@ -590,8 +628,9 @@ inline Gain Worth(const Battle& battle, const Ability& ability, double before, d
     if (modifier == 10) {
       if (battle.crits <= 0)
         return None("du triffst nie kritisch", "in diesem Kampf war kein Treffer kritisch");
-      const auto more = operation == kShare ? change * battle.crit : change;
-      return Damage(1 + battle.crits * more / average,
+      // Whatever way the game counts it, it adds to the critical damage there is: with 1,868 % of it, 25 % more was
+      // 1.4 % more damage in two reports of the same battle.
+      return Damage(1 + battle.crits * change / average,
                     "ein kritischer Treffer macht schon mindestens " + Value(battle.crit, true));
     }
   }
@@ -785,7 +824,8 @@ inline Gain Worth(const Battle& battle, const Ability& ability, double before, d
     if (own.shield_left > 0 || both_in <= 0)
       return None("dein Schild hielt", own.shield_left > 0 ? "dein Schild hielt ohnehin bis zum Schluss"
                                                           : "der Schild hilft nicht gegen den Schaden dieses Gegners");
-    const auto more = modifier == 60 ? own.shield * change / battle.shield : own.shield * change * battle.rounds;
+    const auto more = modifier == 60 ? own.shield * change / battle.shield
+                                     : battle.own_shield * change * battle.rounds;
     return change >= 0 ? Protection(without(std::min(more, both_in)), "dein Schild fängt mehr ab")
                        : Protection(hull_in / (hull_in - more), "dein Schild fängt weniger ab");
   }

@@ -72,6 +72,10 @@ free_chests = true
 # zerstörte Schiffe, was du jetzt tun kannst und was bald abläuft (false = aus). ALT-E öffnet sie jederzeit
 briefing = true
 
+# Die Brücke: Seite im Browser neben dem Spiel mit Flotte, laufenden Aufträgen, Fristen und Events. „Öffnen“ in ALT-E
+# legt NGO-Bruecke.html in den Spielordner und zeigt sie an; true = danach alle paar Sekunden aktuell halten
+bridge = true
+
 # NGO-Orden: kurze Meldung bei einem neuen Orden oder einer neuen Stufe (false = aus). Die Orden selbst stehen in der
 # Statistik (session_stats) im Reiter „Orden“
 medal_notice = true

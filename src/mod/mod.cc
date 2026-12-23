@@ -233,6 +233,8 @@ constexpr const Feature* kFeatures[] = {
     &kFreeChests,
     // briefing.cc
     &kBriefing,
+    // bridge.cc
+    &kBridge,
     // medals.cc
     &kMedalsFeature,
     // player_roster.cc

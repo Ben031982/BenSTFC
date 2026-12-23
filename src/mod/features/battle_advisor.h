@@ -620,10 +620,11 @@ namespace detail
         const auto change = page.Wrapped(kPadding, y, 430, row.change, "");
         const auto effect = page.Wrapped(kEffect, y, 540, row.effect, kGrey);
         const bool more   = FightsText(row.fights) != FightsText(win.fights);
+        const auto better = row.sure ? kGreen : kAmber;
         page.Line(kLoss, y, 180, kRow, {{row.loss > 0 ? "ab " + Short(row.loss) : "keiner"}});
         page.Line(kRounds, y, 110, kRow, {{(row.rounds < win.rounds ? "ab " : "") + std::to_string(row.rounds),
-                                              row.rounds < win.rounds ? kGreen : ""}});
-        std::vector<Run> fights{{(more ? "bis zu " : "") + FightsText(row.fights), more ? kGreen : ""}};
+                                              row.rounds < win.rounds ? better : ""}});
+        std::vector<Run> fights{{(more ? "bis zu " : "") + FightsText(row.fights), more ? better : ""}};
         const auto gained = std::floor(std::min(row.fights, 1000.0)) - std::floor(win.fights);
         if (more && row.fights < 1000 && gained >= 1)
           fights.push_back({" (+" + std::to_string(static_cast<int64_t>(gained)) + ")", kGrey});
@@ -1045,7 +1046,7 @@ inline std::string Describe(const Crew& crew)
             + (crew.win->full ? "" : " (not the full one)") + ", repairs " + std::to_string(crew.win->repair);
     for (const auto& row : crew.win->better)
       text += " | better: " + row.change + ": lost " + std::to_string(row.loss) + ", " + std::to_string(row.rounds)
-              + " rounds, " + std::to_string(row.fights) + " battles";
+              + " rounds, " + std::to_string(row.fights) + (row.sure ? " battles, surely" : " battles");
   }
   return text;
 }

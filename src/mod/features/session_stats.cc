@@ -28,6 +28,7 @@
 // German text.
 
 #include "config.h"
+#include "features/bridge.h"
 #include "features/briefing.h"
 #include "features/features.h"
 #include "features/lifetime_stats.h"
@@ -4056,8 +4057,23 @@ std::vector<briefing::Event> BriefingEvents()
   for (const auto category : kSessionStatsCategories)
     for (auto* item : SessionStatsTournamentList(manager, category))
       if (auto event = SessionStatsEvent(item); event && seen.insert(event->id).second)
-        events.push_back({.title = std::move(event->title), .rank = event->rank, .left = event->remaining});
+        events.push_back({.title = std::move(event->title), .rank = event->rank, .left = event->remaining,
+                          .side = event->scope == session_stats::Scope::kSolo       ? briefing::Event::Side::kPlayer
+                                  : event->scope == session_stats::Scope::kAlliance ? briefing::Event::Side::kAlliance
+                                                                                    : briefing::Event::Side::kServer});
   return events;
+}
+
+void BridgeBattlesToday(bridge::Today& today)
+{
+  if (!session_stats_book_loaded)
+    return;
+  const auto  day   = session_stats_book.Of(SessionStatsToday());
+  const auto& total = day.counts.total;
+  today.battles     = total.battles;
+  today.wins        = total.wins;
+  today.losses      = total.losses;
+  today.reputation  = session_stats::Signed(day.Reputation());
 }
 
 std::optional<medals::Facts> MedalFacts()

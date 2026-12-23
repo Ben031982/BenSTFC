@@ -454,6 +454,11 @@ free_chests = true
 # settings panel opens it at any time. The text is German.
 briefing = true
 
+# Keep the page "Die Brücke" up to date: ships, running jobs, deadlines and events in your browser, beside the game.
+# "Öffnen" in the NGO settings panel writes NGO-Bruecke.html next to the game and opens it; before that nothing is
+# written. The page loads nothing from the internet. The text is German.
+bridge = true
+
 # Show a card for a few seconds when you earn one of the NGO medals ("Orden") or their next level. The medals come from
 # the statistics (session_stats); their tab in the statistics panel stays also when this is off. The text is German.
 medal_notice = true

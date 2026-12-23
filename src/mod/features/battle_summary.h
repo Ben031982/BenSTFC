@@ -128,6 +128,13 @@ struct Rating {
   std::vector<std::string> notes;
 };
 
+// One hit the player's ship took: what reached its hull and what its shield.
+struct HitTaken {
+  int32_t round  = 0;
+  double  hull   = 0;
+  double  shield = 0;
+};
+
 struct Summary {
   // The report's first rows: the player's side first. In an armada, the first side is the players together, who
   // have no row of their own: only its result and its ship ("3 Spieler") are set.
@@ -171,6 +178,8 @@ struct Summary {
   double      hull_out = 0;
   // The hull damage of the player's hits round by round, from the first.
   std::vector<double> hull_by_round;
+  // The hits the player's ship took, in order; without the decay, and not for an armada.
+  std::vector<HitTaken> hits_taken;
   // The header rows of sections this does not read yet, for the log.
   std::vector<std::string> unread;
 };
@@ -496,6 +505,10 @@ inline std::optional<Summary> Parse(std::string_view csv)
               summary.hull_by_round.resize(static_cast<size_t>(round));
             summary.hull_by_round[static_cast<size_t>(round) - 1] += hull;
           }
+        } else if (const auto round = Number(cells[0]).value_or(0); !armada && round > 0 && round <= 1000) {
+          summary.hits_taken.push_back({.round  = static_cast<int32_t>(round),
+                                        .hull   = Real(cells[14]).value_or(0),
+                                        .shield = Real(cells[15]).value_or(0)});
         }
         if (cells.size() > 22) {
           const auto at   = [&](size_t cell) { return Real(cells[cell]).value_or(0); };

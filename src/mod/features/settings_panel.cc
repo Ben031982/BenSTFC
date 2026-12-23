@@ -72,6 +72,8 @@ enum class SettingKind : uint8_t {
   kLeadChoice,
   // No setting: a button that opens the briefing's card.
   kBriefing,
+  // A switch with a button beside it that opens the page beside the game.
+  kBridge,
 };
 
 // Where a setting stands: the tab (general or notifications) and the column.
@@ -160,6 +162,8 @@ const SettingItem kSettingItems[] = {
     {SettingSpot::kGeneralRight, "Ladebildschirm", "Anteil der Spiel-Tipps", "loader_tips_game_share",
      SettingKind::kNumber, 0.1, 0, 1, 1, true,
      [](const Config& c) { return static_cast<double>(c.graphics.loader_tips_game_share); }},
+    {SettingSpot::kGeneralRight, "Die Brücke (Seite im Browser)", "Aktuell halten", "bridge", SettingKind::kBridge, 0,
+     0, 0, 0, false, [](const Config& c) { return c.ui.bridge ? 1.0 : 0.0; }},
     // Notifications, left: the ones sent when something happens.
     {SettingSpot::kNotifyLeft, "Allgemein", "Nur wenn das Spiel im Hintergrund ist", "notify_only_in_background",
      SettingKind::kBool, 0, 0, 0, 0, false, [](const Config& c) { return c.ui.notify_only_in_background ? 1.0 : 0.0; }},
@@ -246,6 +250,7 @@ enum class SettingsAction : uint8_t {
   kRaidRemove,
   kRaidClear,
   kBriefing,
+  kBridge,
   kErrorReport,
 };
 
@@ -593,6 +598,7 @@ void ChangeSetting(int32_t index, SettingsAction action, int32_t direction)
   const auto  what   = std::string(item.group) + " " + item.label;
   switch (item.kind) {
   case SettingKind::kBool:
+  case SettingKind::kBridge:
     WriteSetting(item.key, SettingValue(item, config) != 0 ? "false" : "true", what);
     break;
   case SettingKind::kBriefing:
@@ -818,6 +824,14 @@ void RunSettingsAction(const SettingsControl& control)
     settings_open = false;
     OpenBriefing();
     break;
+  case SettingsAction::kBridge:
+    if (!OpenBridge())
+      SetSettingsStatus("Die Brücke ließ sich nicht öffnen", std::chrono::seconds(15));
+    else if (Config::Get().ui.bridge)
+      SetSettingsStatus("Die Brücke ist im Browser geöffnet");
+    else
+      SetSettingsStatus("Die Brücke ist offen, wird aber nicht aktualisiert (Schalter aus)", std::chrono::seconds(15));
+    break;
   case SettingsAction::kErrorReport:
 #ifdef NGO_ALPHA
     // Its window comes in the panel's place.
@@ -1015,6 +1029,9 @@ float BuildSettingItems(SettingsBuilder& b, const Config& config, bool notify)
         b.Button(end - 28, top, 28, 26, ">", kSettingsButton, kSettingsWhite, SettingsAction::kStep, index, 1, on);
         break;
       }
+      case SettingKind::kBridge:
+        b.Button(end - 70 - 8 - 90, top, 90, 26, "Öffnen", kSettingsButton, kSettingsWhite, SettingsAction::kBridge);
+        [[fallthrough]];
       case SettingKind::kBool:
       case SettingKind::kNotification:
       case SettingKind::kShieldSwitch:

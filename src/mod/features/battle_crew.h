@@ -231,6 +231,8 @@ struct Improvement {
   double      loss   = 0;
   int32_t     rounds = 0;
   double      fights = 0;
+  // It does better even without what is only possible.
+  bool        sure   = false;
 };
 
 // What a battle that was won cost, and what would have done better.
@@ -736,6 +738,9 @@ namespace detail
     double protection = 1;
     // What it withstands with all of that.
     double withstands = 1;
+    // How many times less of the same hits arrives, and how many times the shield, for who knows the hits one by one.
+    double defended = 1;
+    double shield   = 1;
   };
 
   inline Lift LiftOf(const Summary& summary, const Upgrade& upgrade, int32_t hull)
@@ -745,7 +750,7 @@ namespace detail
     const auto&      enemy  = summary.sides[1];
     const auto&      dealt  = summary.table_dealt;
     const auto&      taken  = summary.table_taken;
-    Lift             lift{.damage = upgrade.damage, .hull = upgrade.hull};
+    Lift             lift{.damage = upgrade.damage, .hull = upgrade.hull, .shield = upgrade.shield};
 
     // Piercing and defenses are about standard damage only.
     const auto  mitigated = [](double amount, double raw) { return raw > 0 ? amount / raw : 0; };
@@ -776,6 +781,7 @@ namespace detail
     const auto shield = own.shield_left > 0
                             ? 0
                             : std::min(own.shield * (upgrade.shield - 1), taken.standard.hull + taken.isolytic.hull);
+    lift.defended     = defended;
     lift.protection   = std::min(kMost, defended * hull_in / std::max(hull_in - shield, hull_in / kMost));
     // A destroyed ship had this shield besides its hull. The hits go on once both are gone.
     lift.withstands = own.hull_left <= 0 ? defended * (lift.hull + shield / hull_in) : lift.hull * lift.protection;

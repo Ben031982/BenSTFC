@@ -7,6 +7,7 @@
 // the game in the read tests of 03.12. and 04.12.; game fields are read through their metadata.
 
 #include "config.h"
+#include "features/bridge.h"
 #include "features/briefing.h"
 #include "features/daily_reminders.h"
 #include "features/features.h"
@@ -364,6 +365,15 @@ briefing::Chests BriefingChests(std::time_t now)
   // As for the reminder: 0 by the remembered thresholds means they are stale.
   const auto waiting = daily_reminders::Unclaimed(daily_reminders_thresholds, row->points, row->last_claimed);
   return {.waiting = waiting > 0 ? waiting : -1, .reset = row->reset};
+}
+
+void BridgePointsToday(bridge::Today& today, std::time_t now)
+{
+  const auto row = DailyRemindersChestRow(now);
+  if (!row)
+    return;
+  today.points = row->points;
+  today.most   = daily_reminders_thresholds.empty() ? 0 : daily_reminders_thresholds.back();
 }
 
 std::vector<daily_reminders::Buff> BriefingBuffs(std::time_t now)

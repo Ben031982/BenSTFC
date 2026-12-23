@@ -209,8 +209,11 @@ fn embedImages(ctx: *const Ctx, module: *std.Build.Module) void {
         .{ "embedded_alpha_advisor_image.h", "g_embeddedAlphaAdvisorImage", b.path("assets/alpha/advisor.png") },
         .{ "embedded_alpha_crew_image.h", "g_embeddedAlphaCrewImage", b.path("assets/alpha/crew.png") },
         .{ "embedded_alpha_holodeck_image.h", "g_embeddedAlphaHolodeckImage", b.path("assets/alpha/holodeck.png") },
+        .{ "embedded_alpha_bridge_image.h", "g_embeddedAlphaBridgeImage", b.path("assets/alpha/bridge.png") },
         .{ "embedded_alpha_briefing_image.h", "g_embeddedAlphaBriefingImage", b.path("assets/alpha/briefing.png") },
         .{ "embedded_alpha_logbook_image.h", "g_embeddedAlphaLogbookImage", b.path("assets/alpha/logbook.png") },
+        // Not an image: the page of features/bridge.cc, with its font and logo inside.
+        .{ "embedded_bridge_page.h", "g_embeddedBridgePage", b.path("assets/bridge.html") },
         // Not an image: the settings file a new NGO player starts from, written when there is none yet.
         .{
             "embedded_ngo_settings.h",

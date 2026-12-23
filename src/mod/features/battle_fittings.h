@@ -229,10 +229,10 @@ namespace detail
         const auto [was, is] = amounts;
         Gain gain;
         if (std::abs(is - was) > 1e-9) {
-          double repair = 0;
+          Restored restored;
           gain          = sum.ability.modifier == kPolaronShield && sum.ability.operation == kAdd
                               ? PolaronGain(battle, {}, {.capacitors = is - was})
-                              : WorthOf(battle, sum.ability, was, is, repair);
+                              : WorthOf(battle, sum.ability, was, is, restored);
           // Above 100 % a hit is no more critical than at 100 %, so less of the chance may cost less.
           at_most |= gain.at_most || (sum.ability.modifier == 9 && is < was && battle.crits >= 0.995);
           worth.open |= gain.more_damage || gain.more_protection;

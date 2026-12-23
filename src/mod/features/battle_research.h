@@ -105,10 +105,10 @@ namespace detail
                                  ability.chances.empty() ? 1 : At(ability.chances, research.level - 1)) * share;
       const auto after  = Amount(ability, At(ability.values, level - 1),
                                  ability.chances.empty() ? 1 : At(ability.chances, level - 1)) * share;
-      double     repair = 0;
+      Restored   restored;
       const auto gain   = ability.modifier == kPolaronShield && ability.operation == kAdd
                               ? PolaronGain(battle, {}, {.capacitors = after - before})
-                              : WorthOf(battle, ability, before, after, repair);
+                              : WorthOf(battle, ability, before, after, restored);
       worth.open |= gain.more_damage || gain.more_protection;
       worth.damage *= gain.damage;
       worth.protection *= gain.protection;

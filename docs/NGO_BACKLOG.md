@@ -237,21 +237,24 @@ und, wo etwas zu sehen ist, ein Mockup. Einzelheiten stehen in den beiden Abschn
 | 1 – Kleine Helfer | 1. Sicherung der Einstellungsdatei, 2. Weitere Auftragsmeldungen, 3. Gratis-Truhen bereit | Wenig Aufwand; die Sicherung zuerst, weil danach viele neue Einstellungen dazukommen |
 | 2 – Besser kämpfen | 4. Kampfwertung für PvP, 5. Kampfberater mit Crew-Vergleich (früher 6. Crew-Labor) | Beide werten Kämpfe aus; die Lesetests für den Kampfberater sind bestanden |
 | 3 – Bordcomputer | 8. Lagebericht, 9. Logbuch des Captains, 10. NGO-Orden (7. Computerstimme verworfen) | Der Lagebericht nutzt die Meldungen aus Etappe 1, Logbuch und Orden die Statistik |
-| 4 – Alles im Blick | 11. Galaxie-Finder, 12. Minen-Übersicht, 13. Die Brücke | Finder und Minen brauchen erst den gemeinsamen Lesetest; die Brücke zeigt alles andere an |
+| 4 – Alles im Blick | 13. Die Brücke (11. Galaxie-Finder und 12. Minen-Übersicht am 23.12. geparkt) | Die Systemkarte des Spiels zeigt schon, was es in einem System gibt; die Brücke zeigt, was das Spiel so nicht kann |
 
 - Ausnahme: Das dauerhafte Zählen für die NGO-Orden schon in Etappe 1 starten, weil das Tagesbuch nur 14 Tage reicht.
-  *Gebaut 22.12., wartet auf Test*: Jeder Tag, der aus dem Tagesbuch fällt, bleibt als kurze Zeile in
+  *Gebaut 22.12., Tageswechsel am 23.12. im Spiel bestätigt*: Jeder Tag, der aus dem Tagesbuch fällt, bleibt als kurze Zeile in
   `community_patch_lifetime.toml` (Kämpfe je Gruppe, Verluste, Kisten, Spielzeit, Ruf), Rohstoffe als Gesamtsumme. Beim
   ersten Start kommen Tage aus der alten Kampfstatistik dazu. Ist die Datei nicht lesbar, bleibt sie unberührt und das
   Tagesbuch behält seine Tage. Ein unlesbares Tagesbuch benennt die Mod um (`…_unlesbar_<Datum>_<Uhrzeit>.toml`) und
-  beginnt ein neues, statt es zu überschreiben (freigegeben 22.12.). Gesamtstand = diese Datei plus die Tage im Tagesbuch. Im Test prüfen: Datei nach dem
-  Start, am nächsten Spieltag ein weiterer Tag (Log `[SessionStats] lifetime`).
+  beginnt ein neues, statt es zu überschreiben (freigegeben 22.12.). Gesamtstand = diese Datei plus die Tage im Tagesbuch.
+  Test 23.12.: Der erste Tag ist aus dem Tagesbuch vollständig übernommen, kein Tag zählt doppelt.
 - Nicht eingeplant: Missionssuche (geparkt) und War Edition (Giftschrank).
 
 ## Release 3 – Alpha für zwei Tester (freigegeben 22.12.2026)
 
 *Gebaut und im Spiel getestet am 22.12., auf GitHub als Branch `alpha-release-3`. Offen: Rückmeldungen der Tester.*
 
+- [x] **Update 1** (freigegeben 23.12.) – *hochgeladen 23.12.*: bringt den Testern die Brücke und die
+  Verbesserungen an Holodeck und „Crew & Ausbau“. Neue Seiten „Neu in diesem Update“ und „Die Brücke“ im Rundgang, der
+  dafür noch einmal kommt; Guide und Discord-Text angepasst.
 - [x] **Branch `alpha-release-3`**: GitHub baut daraus nur die Windows-DLL mit `-Dalpha`, ohne Lesetests und ohne War
   Edition. Kein Release, andere Spieler bekommen keinen Hinweis. Lokal: `bauen.ps1 -Alpha`.
 - [x] **Rundgang beim allerersten Start**: neun Seiten mit Begrüßung (Ingame-Name), Überblick, neuen Funktionen und
@@ -291,7 +294,9 @@ für alle Punkte: nur Daten, die der Client ohnehin bekommt, keine eigenen Serve
     Jetzt bleibt sie unverändert und es erscheint „Speichern hat nicht geklappt“.
   - Offen: dieselbe Schwachstelle beim Anheften im Dock (`SavePinnedShips` in `dock.cc`, aus dem Original-Mod).
   - Später: Knopf zum Zurückholen im Panel, vorher Mockup.
-- [ ] **Lesetest Galaxie und Minen** (S–M, nur Spielwiese), Grundlage für zwei größere Ideen:
+- **Geparkt (Admiral, 23.12.): Lesetest Galaxie und Minen** (S–M, nur Spielwiese), Grundlage für zwei größere Ideen.
+  Grund: Ein Klick auf ein System zeigt Fraktion, Stufe, Gegner und Rohstoffe schon. Neu wäre nur die umgekehrte Suche
+  („Wo gibt es diesen Rohstoff?“), falls Spieler danach fragen, dann als kleine Suche.
   - Galaxie-Finder: Systemliste beim Start (`OptimisedGalaxy`: Stufe, Minen, Gegner, Verbindungen je System).
   - Minen-Übersicht im System: freie und belegte Minen, Restmenge, Zeit bis leer (`MiningSlotData`), dazu der
     Mining-Abkommen-Hinweis. Prüfen, dass das Lesen keine Anfrage des Spiels auslöst.
@@ -301,9 +306,25 @@ für alle Punkte: nur Daten, die der Client ohnehin bekommt, keine eigenen Serve
 Vom Admiral am 22.12. ausgewählt, noch nicht ausgearbeitet: kein Konzept, kein Mockup, keine Freigabe zum Bau. Auch hier
 gilt: nur Daten, die der Client ohnehin bekommt, keine eigenen Serveranfragen. Reihenfolge siehe oben.
 
-- [ ] **Die Brücke (Zweitbildschirm)** (L, Favorit): Flotte, Timer, Events und Statistik als Webseite auf dem zweiten
-  Monitor oder Tablet; der Mod stellt sie selbst bereit. Standard: nur auf dem eigenen PC erreichbar, Zugriff aus dem
-  Heimnetz nur nach ausdrücklicher Freigabe. Zu klären: Zugriffsschutz, Windows-Firewall. Nie Sync-Tokens ausgeben.
+- [x] **Die Brücke (Zweitbildschirm)** (L, Favorit) – *gebaut und geprüft 23.12.* (`bridge.h`, `bridge.cc`,
+  `assets/bridge.html`; Entwurf A „Bordcomputer“ mit der Zeitachse aus Entwurf B vom Admiral freigegeben): Seite im
+  Browser außerhalb des Spiels mit Flotte, Feld „Als Nächstes“, Zeitachse (lässt leere Strecken weg, wächst nach Bedarf
+  in die Höhe; zweite Fassung vom 23.12. nach dem ersten Test am breiten Bildschirm), allen laufenden Aufträgen (auch mehrere
+  Forschungen und Bauten), Fristen, Events, Truhen und Meldungen. Schalter `[ngo] bridge` und Knopf „Öffnen“ unter
+  ALT-E → Allgemein. Log: `[Bridge]`.
+  - Umsetzung ohne Webserver, Firewall und Port: Die Mod legt `NGO-Bruecke.html` in den Spielordner und schreibt alle
+    fünf Sekunden `NGO-Bruecke-Daten.js` daneben, aber erst, nachdem die Seite einmal geöffnet wurde. Nur auf dem eigenen
+    PC, keine Sync-Tokens, kein Chat, keine Namen anderer Spieler.
+  - Ergänzt am 23.12. (Entwurf `NGO/bilder/bruecke_a4_breit.png` freigegeben): „Zuletzt passiert“ (Auftrag fertig,
+    Schiff repariert, zerstört, voll oder mit dem Abbau fertig, Truhen, Friedensschild; nur, während das Spiel läuft,
+    einen Tag lang gemerkt in `community_patch_bridge.toml`), „Heute“ in der unteren Leiste (Kämpfe, Siege,
+    Niederlagen, Rufpunkte, Tagesziele) und die nächste Restzeit im Browser-Tab. Die Punkte der letzten Tagestruhe
+    kennt die Mod erst, wenn die Tagesziele im Spiel einmal offen waren.
+  - Am 23.12. im Spiel geprüft: Seite am breiten Bildschirm und in halber Breite, fünf Aufträge gleichzeitig mit Name
+    und Restzeit, eine beschleunigte Reparatur steht nach wenigen Sekunden unter „Zuletzt passiert“, „Heute“ füllt sich.
+  - Noch nicht gesehen: die übrigen Meldungen (Auftrag fertig, Schiff voll oder zerstört, Truhe, Friedensschild).
+    Restzeiten, Stufen und „Heute“ sind noch nicht mit dem Spiel verglichen. Außeneinsätze haben noch keinen Namen.
+  - Später: Statistik, Logbuch und Orden als zweite Seite; Zugriff vom Tablet nur nach ausdrücklicher Freigabe.
 - [ ] **Lagebericht** (M) – *gebaut 22.12., wartet auf Test* (`briefing.h`, `briefing.cc`; Mockup
   `NGO/bilder/mockup_lagebericht.png` freigegeben, Vorgabe vom Admiral: in den Einstellungen ausschaltbar): Karte nach
   mindestens 30 Minuten Abwesenheit mit „Während du weg warst“, „Das kannst du jetzt tun“ und „Läuft bald ab“, höchstens
@@ -399,6 +420,13 @@ gilt: nur Daten, die der Client ohnehin bekommt, keine eigenen Serveranfragen. R
       Hülle und Dauer, was jeder Offizier dazu beiträgt und welche einzelne Änderung mehr brächte. Das Holodeck öffnet
       auch nach Siegen, mit drittem Balken „Hüllenverlust“ und dem Urteil „Besser“, „Gleich gut“ oder „Schlechter“. Die
       volle Hülle kommt aus den Flottendaten, die das Spiel ohnehin bekommt.
+      - **Schild und kritischer Schaden berichtigt am 23.12.** (Fund und Freigabe vom Admiral, am 23.12. im Spiel bestätigt):
+        Das Holodeck empfahl, Seska gegen Picard zu tauschen, und ließ den Schild außer Acht, den nur Seska oben hielt.
+        Jetzt spielt es die Treffer des Gegners einzeln nach und nennt die Runde, in der der Schild bricht. Der Schild im
+        Bericht enthält alles, was im Kampf wiederhergestellt wurde, das wird herausgerechnet. Zusätzlicher kritischer
+        Schaden wird zum vorhandenen addiert. „Besser“ in Grün steht nur, wenn es sicher ist, sonst „Könnte besser
+        sein“. Geprüft an 18 gewonnenen Kämpfen, der Tausch in beide Richtungen trifft auf rund 5 %. Ohne einzelne
+        Treffer, bei Zerfall oder wenn der Bericht nicht aufgeht, bleibt die alte Rechnung mit einem Hinweis.
       - An elf Berichten geprüft: Jede Runde wird ein fester Anteil des Hüllenschadens der Vorrunde repariert, die
         letzte Runde nie. Damit zählen Schutz, Reparatur und kürzere Kämpfe.
       - Probe mit getauschtem Captain gegen denselben Gegner: Runden und Kämpfe je Hülle in der einen Richtung genau

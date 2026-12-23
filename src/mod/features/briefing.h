@@ -51,10 +51,18 @@ struct Ship {
 };
 
 struct Event {
+  // Whose place `rank` is.
+  enum class Side : uint8_t {
+    kPlayer,
+    kAlliance,
+    kServer,
+  };
+
   std::string title;
   int64_t     rank = 0;
   // Seconds.
   int64_t     left = 0;
+  Side        side = Side::kPlayer;
 };
 
 // The daily chests: how many wait, -1 when the game only says that some do; and the daily reset.

@@ -479,6 +479,8 @@ public:
     bool free_chests = true;
     // A card after half an hour or more away: what happened, what can be done, what ends soon.
     bool briefing = true;
+    // The page "Die Brücke" beside the game is kept up to date once it was opened from the NGO settings.
+    bool bridge = true;
     // A card for a few seconds when one of the medals from the statistics is new.
     bool medal_notice = true;
     // The ships 1 to 8 with status and remaining time at the side of the system and galaxy views.

@@ -1,7 +1,8 @@
-// [ngo] alpha intro (-Dalpha only): the tour that comes over the station, system or galaxy view at the alpha's first
-// start. It greets the player by name, lists the features and where they are, shows the new ones page by page and says
-// how to report an error (alpha_intro.h). community_patch_alpha_intro.toml keeps it from coming again; the file is
-// written as soon as the tour is up. The pictures are assets/alpha/*.png, with made-up names and numbers.
+// [ngo] alpha intro (-Dalpha only): the tour that comes over the station, system or galaxy view at an alpha's first
+// start. It greets the player by name, says what changed since the last alpha, lists the features and where they are,
+// shows the new ones page by page and says how to report an error (alpha_intro.h). community_patch_alpha_intro.toml
+// keeps it from coming again; the file is written as soon as the tour is up. The pictures are assets/alpha/*.png, with
+// made-up names and numbers.
 
 #include "features/alpha_intro.h"
 
@@ -17,6 +18,7 @@
 
 // Generated into the Zig build cache from assets/alpha.
 #include "embedded_alpha_advisor_image.h"
+#include "embedded_alpha_bridge_image.h"
 #include "embedded_alpha_briefing_image.h"
 #include "embedded_alpha_crew_image.h"
 #include "embedded_alpha_holodeck_image.h"
@@ -127,7 +129,7 @@ struct AlphaBuilder : AlphaPainter {
 unity::Sprite* AlphaPicture(alpha_intro::Picture picture)
 {
   // Never destroyed, as above; each is decoded when its page first shows.
-  static auto& images = *new std::array<unity::ImageAsset, 6>;
+  static auto& images = *new std::array<unity::ImageAsset, 7>;
   const auto   load   = [](unity::ImageAsset& image, const unsigned char* data, size_t size) {
     return image.Load(data, size, true) ? image.Sprite() : nullptr;
   };
@@ -144,6 +146,8 @@ unity::Sprite* AlphaPicture(alpha_intro::Picture picture)
     return load(images[4], g_embeddedAlphaLogbookImage, g_embeddedAlphaLogbookImage_SIZE);
   case alpha_intro::Picture::kCrew:
     return load(images[5], g_embeddedAlphaCrewImage, g_embeddedAlphaCrewImage_SIZE);
+  case alpha_intro::Picture::kBridge:
+    return load(images[6], g_embeddedAlphaBridgeImage, g_embeddedAlphaBridgeImage_SIZE);
   case alpha_intro::Picture::kNone:
     break;
   }
@@ -173,6 +177,23 @@ void AlphaTitle(AlphaBuilder& b, std::string_view title, std::string_view text)
 {
   b.Text(kAlphaEdge, 24, kAlphaInner - 60, 46, "<b>" + std::string(title) + "</b>", 34, kAlphaWhite);
   b.Text(kAlphaEdge, 72, kAlphaInner, 28, text, kAlphaText, kAlphaGrey);
+}
+
+void AlphaChanges(AlphaBuilder& b)
+{
+  AlphaTitle(b, "Neu in diesem Update", "Das hat sich seit der ersten Alpha geändert");
+  constexpr float kHigh = 136;
+  float           y     = 126;
+  for (const auto& change : alpha_intro::kChanges) {
+    b.Box(kAlphaEdge, y, kAlphaInner, kHigh, kAlphaField);
+    b.Box(kAlphaEdge, y, 5, kHigh, change.fresh ? kAlphaGreen : kAlphaAmber);
+    b.Text(kAlphaEdge + 26, y, 300, kHigh, "<b>" + std::string(change.what) + "</b>", 24, kAlphaWhite);
+    b.Text(kAlphaEdge + 330, y, 150, kHigh, change.fresh ? "Neu" : "Verbessert", 21,
+           change.fresh ? kAlphaGreen : kAlphaAmber);
+    b.Text(kAlphaEdge + 490, y, kAlphaInner - 490 - 26, kHigh, change.text, 20, kAlphaWhite, AlphaAlign::Left, true);
+    y += kHigh + 16;
+  }
+  b.Text(kAlphaEdge, y + 8, kAlphaInner, 30, alpha_intro::kChangesTest, 20, kAlphaGrey);
 }
 
 void AlphaOverview(AlphaBuilder& b)
@@ -248,7 +269,9 @@ bool AlphaIntroBuild(const overlay_host::Host& host)
   const bool last  = alpha_intro_page == alpha_intro::kCount - 1;
   if (first)
     AlphaWelcome(b);
-  else if (alpha_intro_page == 1)
+  else if (alpha_intro_page == alpha_intro::kChangesPage)
+    AlphaChanges(b);
+  else if (alpha_intro_page == alpha_intro::kOverviewPage)
     AlphaOverview(b);
   else if (const auto* page = alpha_intro::FeatureOn(alpha_intro_page))
     AlphaFeature(b, *page);
