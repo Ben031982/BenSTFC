@@ -21,7 +21,9 @@ Features depend on the game client. A client update can break a hook until the m
 | Camera movement | Pan with configurable keys and set momentum falloff. Keyboard panning can be disabled. The camera can also stop following a selected target, so you can pan away from it. |
 | Station interior | Zoom further out inside the station. `graphics.interior_zoom_scale` multiplies the native distance; `1.0` keeps it. |
 | Haven | Extend camera range while keeping road surfaces above the ground. `graphics.haven_zoom = 0.0` uses the native range. |
-| Fleet labels | Choose native, expanded, compact, or zoom-threshold detail separately for player and non-player fleets. |
+| Haven winter theme | Cover the Haven in snow, with frozen water, Christmas trees, falling snowflakes and a snowstorm over locked ground. Set `graphics.use_haven_winter_theme = true`; only you see it. The mod paints the snow on buildings and roads itself while the Haven loads, which can keep the loading screen a few seconds longer. |
+| Fleet labels | Choose native, expanded, compact, or zoom-threshold detail separately for player and non-player fleets. Show the shortcut for selecting each of your ships in place of its dock letter in System View. |
+| Orbit menus | Replace the buttons in a bottom corner with one that opens a ring. The mod logo on the left opens shortcuts, including Alliance, Inbox and instant warp auto-confirm. The button on the right opens the System, Galaxy, Exterior, Interior and Haven views. Click anywhere else to close it. On by default; turn off **Left orbit menu** or **Right orbit menu** in **Settings → Mod Settings** to get the game's buttons back. |
 | Window and cursor | Resize the game window freely on Windows and control whether the game replaces the system cursor. |
 | Mod version | In **Settings → General**, copy the version with **Copy**. The mod logo beside it opens a popup about the mod, with links to Discord and GitHub, the Discord helpers and the contributors. |
 | Transition time | Cut the blur fade when you change between system, galaxy and station to `transition_time` seconds, from 0.02 to 1.0; 0 keeps the game's fade. Installed with `transitionscreenhooks`. |
@@ -64,6 +66,7 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 | Ship assignment | Select adjacent ships with arrow keys, double-click to assign, and pin named ships while preserving sort order. Shift+click a ship tile to pin or unpin it; only the `pinned_ships` line of the settings file changes. |
 | Officer sorting | Restore **Below Deck Ability** in roster and assignment screens. |
 | Ship power | Show out-of-dock power while a ship is docked. |
+| Swap Ship | See each ship's equipped Forbidden Tech on the left and Chaos Tech on the right. Turn on **Technology indicator backgrounds** for more contrast. |
 | Forbidden Tech | The selected item shows the ship it is equipped on, including ships without a dock. |
 | Confirmations | Skip the confirmation for Forbidden Tech upgrades, the Alliance contribution max-level warning, and the U.S.S. Excelsior's Decloaking Deflector. Each is off by default. |
 
@@ -213,6 +216,9 @@ The [shortcut reference](KEYMAPPING.md) lists the defaults.
 - Hide Galaxy or Veil Chat, and player titles under chat names. Set supported HUD buttons to automatic, always shown, or always hidden.
 - Open alliance side chat once per login, once the station and chat have finished loading, and set side chat's
   starting width. Both are off by default.
+- Turn on streamer mode to hide the system name, most of your player ID and the names of bookmarks shared in chat, and
+  to keep side chat closed on login. Each has its own `ui.streamer_` setting, on by default. Streamer mode itself is off
+  until you turn it on or start the game with `-streamer`.
 - Hide **Exchange All** in the artifact-shards popup while retaining single exchanges.
 - List avatars, frames, and player titles marked new first on the avatar selection screen. This is off by default.
 - Restore the native **Research** actions on Alliance Games Store items, and refresh the store's currencies and
@@ -273,6 +279,9 @@ Other options show the newest Haven help-history entries first, limit ads to the
   `docs/ngo/NGO-Mod-Alpha-Release-3-Guide.pdf` holds the same texts as the tour.
 - Send Windows notifications when a ship of the fleet bar finishes a repair, arrives, fills its cargo hold, nears or goes beyond its protected cargo while mining, stops mining or is destroyed, and when a station building, a research, a ship construction, a ship's tier-up or an away team's assignment finishes, as chosen in `[ngo] fleet_notifications`. The finished jobs use the game's own job banners to tell when; their text is general, without the job's name. Away teams that come back within ten seconds of each other send one notification.
 - With `[ngo] notify_only_in_background`, on by default, banner and fleet notifications only arrive while the game window is not in front.
+- Choose which banners to send to your desktop under **Mod Settings → Notifications → Windows Notifications** or
+  **Mac Notifications**. On Mac, allow notifications for the game when prompted and check for banners while the game
+  is in the background.
 - Play optional victory, defeat, and Armada sounds on Windows and macOS.
 - Play an optional sound for new private messages from unmuted senders. Set `[audio].alert_private_message` to a cue such as `ping`.
 - Suppress named audio events, or use `All` to block named events that start or resume audio.

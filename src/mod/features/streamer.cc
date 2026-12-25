@@ -1,12 +1,15 @@
-// [ui] streamer_mode hides what would tell viewers where the player is or who they are: the system name and level in
-// the HUD, shown as "Hidden", the player id, which keeps its first and last characters, and the names of bookmarks
-// shared in chat, which keep their first letter. The game's Copy button still copies the whole id. Labels change the
-// next time the game draws them; chat bookmarks when their message is built.
+// [ui] streamer_mode hides what would tell viewers where the player is or who they are, as far as its options are on:
+// streamer_hide_system shows the system name and level in the HUD as "Hidden", streamer_hide_player_id keeps the first
+// and last characters of the player id, and streamer_hide_bookmarks keeps the first letter of the names of bookmarks
+// shared in chat. The game's Copy button still copies the whole id. Existing chat bookmarks refresh when the settings
+// change. The fourth option, streamer_keep_chat_closed, is in chat.cc.
 
 #include "config.h"
 #include "features/features.h"
 #include "features/streamer_text.h"
+#include "translations.h"
 
+#include "game/chat.h"
 #include "game/hud.h"
 #include "game/navigation.h"
 #include "game/server.h"
@@ -17,16 +20,58 @@
 #include <il2cpp/il2cpp.h>
 #include <spdlog/spdlog.h>
 #include <unity/core.h>
+#include <unity/tracker.h>
 
+#include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace
 {
-bool StreamerModeOn()
-{ return Config::Get().ui.streamer_mode; }
+// Whether streamer mode is on, and with it one of its options.
+bool StreamerHides(bool Config::Ui::* option)
+{
+  const auto& ui = Config::Get().ui;
+  return ui.streamer_mode && ui.*option;
+}
+
+struct TrackedBookmarkMessage {
+  il2cpp::GcHandle message;
+  std::string     original_text;
+};
+std::vector<TrackedBookmarkMessage>& bookmark_messages = *new std::vector<TrackedBookmarkMessage>;
+
+bool ApplyBookmarkPrivacy(BookmarkMessage* message, std::string_view original_text, bool enabled)
+{
+  auto text = std::string(original_text);
+  if (enabled) {
+    const auto name = il2cpp::ToUtf8(message->Name());
+    text            = ReplaceAll(original_text, name, FirstLetter(name));
+  }
+  if (text == il2cpp::ToUtf8(message->BeautifiedText()))
+    return false;
+  message->SetBeautifiedText(il2cpp::NewString(text));
+  return text != original_text;
+}
+
+void RememberBookmarkMessage(BookmarkMessage* message, std::string original_text)
+{
+  const auto found = std::ranges::find_if(bookmark_messages, [message](const auto& entry) {
+    return entry.message.Get() == reinterpret_cast<Il2CppObject*>(message);
+  });
+  if (found != bookmark_messages.end()) {
+    found->original_text = std::move(original_text);
+    return;
+  }
+  if (bookmark_messages.size() % 64 == 63)
+    std::erase_if(bookmark_messages, [](const auto& entry) { return !entry.message.Get(); });
+  bookmark_messages.push_back(
+      {il2cpp::GcHandle::Weak(reinterpret_cast<Il2CppObject*>(message)), std::move(original_text)});
+}
 
 // --- Labels ---
 
@@ -58,7 +103,7 @@ std::string LocalPlayerId()
 // Masks the local player's id wherever the label shows it.
 void MaskPlayerId(TextLocalizer* label)
 {
-  if (!unity::Alive(label) || !StreamerModeOn())
+  if (!unity::Alive(label) || !StreamerHides(&Config::Ui::streamer_hide_player_id))
     return;
   const auto id = LocalPlayerId();
   if (id.empty())
@@ -93,12 +138,12 @@ void FactionInformation_SetSystemNameContext_Hook(auto original, FactionInformat
   for (auto* name : il2cpp::Items(names))
     ReleaseStreamerLabel(name ? name->As<TextLocalizer>() : nullptr);
   original(_this, context, parameters);
-  if (!StreamerModeOn())
+  if (!StreamerHides(&Config::Ui::streamer_hide_system))
     return;
   static bool logged = false;
   for (auto* name : il2cpp::Items(names))
     if (auto* label = name ? name->As<TextLocalizer>() : nullptr) {
-      ShowStreamerText(label, std::string(kHiddenSystem));
+      ShowStreamerText(label, std::string(Translate(kHiddenSystem)));
       if (!std::exchange(logged, true))
         spdlog::info("[StreamerMode] hiding the system name");
     }
@@ -109,21 +154,42 @@ void FactionInformation_SetSystemNameContext_Hook(auto original, FactionInformat
 void BookmarkUtils_BeautifyBookmarkMessage_Hook(auto original, BookmarkMessage* message, Il2CppString* raw)
 {
   original(message, raw);
-  if (!message || !StreamerModeOn())
+  if (!message)
     return;
-  const auto name   = il2cpp::ToUtf8(message->Name());
-  const auto text   = il2cpp::ToUtf8(message->BeautifiedText());
-  const auto hidden = ReplaceAll(text, name, FirstLetter(name));
-  if (hidden == text)
+  const auto full_text = il2cpp::ToUtf8(message->BeautifiedText());
+  RememberBookmarkMessage(message, full_text);
+  if (ApplyBookmarkPrivacy(message, full_text, StreamerHides(&Config::Ui::streamer_hide_bookmarks))) {
+    static bool logged = false;
+    if (!std::exchange(logged, true))
+      spdlog::info("[StreamerMode] shortening the names of bookmarks in chat");
+  }
+}
+
+void StreamerModeFrame()
+{
+  static std::optional<bool> previously_hidden;
+  const bool                 hide = StreamerHides(&Config::Ui::streamer_hide_bookmarks);
+  if (!previously_hidden) {
+    previously_hidden = hide;
     return;
-  message->SetBeautifiedText(il2cpp::NewString(hidden));
-  static bool logged = false;
-  if (!std::exchange(logged, true))
-    spdlog::info("[StreamerMode] shortening the names of bookmarks in chat");
+  }
+  if (*previously_hidden == hide)
+    return;
+  previously_hidden = hide;
+
+  std::erase_if(bookmark_messages, [](const auto& entry) { return !entry.message.Get(); });
+  for (const auto& entry : bookmark_messages)
+    if (auto* message = entry.message.Get<BookmarkMessage>())
+      ApplyBookmarkPrivacy(message, entry.original_text, hide);
+
+  for (auto* widget : unity::Instances<ChatMessageWidget>())
+    if (unity::Alive(widget))
+      widget->SetWidgetData();
 }
 
 bool InstallStreamerMode()
 {
+  unity::Track<ChatMessageWidget>("OnDidBindContext", "OnAboutToReleaseContext");
   il2cpp::HookSet hooks("StreamerMode");
   IL2CPP_STAGE(hooks, PlayerIdViewController::Class::Method<void(bool)>("SetPlayerIdToText"),
                PlayerIdViewController_SetPlayerIdToText_Hook);
@@ -141,4 +207,5 @@ void StreamerReleaseSettingsValue(ButtonAndTextOptionWidget* widget)
 void StreamerMaskSettingsValue(ButtonAndTextOptionWidget* widget)
 { MaskPlayerId(widget->valueLabel()); }
 
-const Feature kStreamerMode{"StreamerMode", &Config::Patches::streamermodehooks, InstallStreamerMode};
+const Feature kStreamerMode{"StreamerMode", &Config::Patches::streamermodehooks, InstallStreamerMode,
+                            StreamerModeFrame};

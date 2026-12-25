@@ -71,6 +71,12 @@ struct HudAllianceAndNewsViewController : unity::Behaviour {
   { return Field<"_chestPromotion", unity::Component*>(); }
 };
 
+// The large and small button in a bottom corner of the HUD: Alliance and Inbox on the left, the view buttons on the
+// right. One instance for each corner.
+struct ThumbMenuViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.HUD", "ThumbMenuViewController">;
+};
+
 struct GalacticAnomaliesManager : MonoSingleton<GalacticAnomaliesManager> {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.GalacticAnomalies", "GalacticAnomaliesManager">;
 

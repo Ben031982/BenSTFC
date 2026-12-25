@@ -1,9 +1,10 @@
 #pragma once
 
-// Battle reports: the battle a report shows, each side's fleet, and the battle's log; the manager that fetches and
-// keeps reports, and the game's own export of one as tab-separated text.
+// Battle reports: the Inbox that lists them, the battle a report shows, each side's fleet, and the battle's log; the
+// manager that fetches and keeps reports, and the game's own export of one as tab-separated text.
 
 #include "server.h"
+#include "ui.h"
 
 #include <il2cpp/il2cpp.h>
 #include <unity/core.h>
@@ -112,4 +113,22 @@ struct BattleResultsManager : il2cpp::Object {
     auto* utility = Field<"_exportUtility", il2cpp::Object*>();
     return utility ? utility->Call<"ExportToCSV", Il2CppString*>(target_data) : nullptr;
   }
+};
+
+// The Inbox's Battle Reports tab: the report list, and the buttons and capacity under it.
+struct InboxCombatReportsViewController : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Inbox", "InboxCombatReportsViewController">;
+
+  MultiSelectableList* selectableList()
+  { return Field<"_selectableList", MultiSelectableList*>(); }
+  unity::Component* capacityWidget()
+  { return Field<"_capacityWidget", unity::Component*>(); }
+  GenericButtonWidget* markAsReadButton()
+  { return Field<"_markAsReadButton", GenericButtonWidget*>(); }
+  GenericButtonWidget* exportButton()
+  { return Field<"_exportButton", GenericButtonWidget*>(); }
+
+  // Fills the list from the Inbox's battle report headers.
+  void PopulateBattleReportList()
+  { Call<"PopulateBattleReportList">(); }
 };
