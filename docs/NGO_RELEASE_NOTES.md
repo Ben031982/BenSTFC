@@ -1,11 +1,26 @@
-# NGO Community Mod – Release 2.0
+# NGO Community Mod – Release 2.0 mit Community Mod 2.0.0
 
 Der NGO Community Mod für die Allianz **New Galaxy Order** (Server 139). Er baut auf dem
-[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; Release 2.0 übernimmt dessen Stand vom 16.12.2026.
+[STFC Community Mod](https://github.com/STFC-Mod/mod) auf; dieses Release übernimmt
+dessen Version 2.0.0 vom 25.12.2026.
 
 **Kein Bot – nur Komfort.** Der Mod zeigt mehr an und erinnert an Termine. Er spielt nicht selbst, klickt nichts von
 allein und schreibt nie von selbst in den Chat. Er liest nur, was das Spiel ohnehin vom Server bekommt, und stellt
 keine eigenen Anfragen.
+
+## Neu vom Community Mod 2.0.0
+
+Diese Funktionen sind **ab Werk eingeschaltet**. Ausschalten kannst du sie in den Spieleinstellungen unter
+**Mod Settings**.
+
+- **Orbit-Menüs:** In den unteren Ecken sitzt je ein Knopf, der einen Ring mit den bisherigen Schaltflächen öffnet.
+  Zurück zur alten Anzeige: „Left orbit menu“ und „Right orbit menu“ ausschalten.
+- **Winterlandschaft im Haven:** Schnee, Eis und Weihnachtsbäume, nur für dich sichtbar. Das Laden des Haven kann ein
+  paar Sekunden länger dauern.
+- **Mehr Suchfelder und Filter:** für Offizier-Voreinstellungen, Kampflog und Einstellungen, dazu „Hide max“ bei den
+  Offizieren.
+- **Mehr Hinweise in der Ansicht:** Dock-Buchstaben an der Station und Schiffstasten an den Flotten im System.
+- **Texte des Mods in der Sprache des Spiels**, soweit übersetzt.
 
 ## Neu in 2.0
 
