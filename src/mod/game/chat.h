@@ -170,6 +170,9 @@ struct ChatMessageWidget : unity::Component {
   // The message it shows.
   ChatMessage* Context()
   { return Get<"Context", ChatMessage*>(); }
+
+  void SetWidgetData()
+  { Call<"SetWidgetData">(); }
 };
 
 // One line of the chat preview above the HUD.

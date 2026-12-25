@@ -6,6 +6,7 @@
 #include "config_save.h"
 #include "features/chat_highlight.h"
 #include "features/defense_schedule.h"
+#include "features/desktop_notifications_mac.h"
 #include "file.h"
 #include "shortcuts.h"
 #include "text.h"
@@ -827,6 +828,10 @@ void Config::Activate(std::unique_ptr<Config> next)
     next->ui.streamer_mode = true;
   Shortcut::Set(std::move(next->shortcuts_));
   std::atomic_store_explicit(&sync_config, next->sync_, std::memory_order_release);
+#if __APPLE__
+  if (current_config && current_config->ui.notify_banner_types != next->ui.notify_banner_types)
+    mac_banners::Invalidate();
+#endif
   current_config = std::move(next);
 }
 
@@ -915,17 +920,27 @@ bool Config::SetValue(std::string_view section, std::string_view key, const toml
     NoteSavedValue(section, key, value);
     ForgetSessionEdit(section, key);
   } else {
-    ForgetSessionEdit(section, key);
-    toml::table one;
-    one.insert(key, value);
-    session_edits.push_back(
-        {std::string(section), std::string(key), std::move(one), FileValue(applied_file, section, key)});
+    KeepForSession(section, key, value);
   }
   // Reading the file again applies the value with its checks and derived settings, such as shortcut bindings. An
   // unreadable file keeps the current settings, so the value is applied to them directly.
-  if (!Reload())
+  if (!Reload()) {
+#if __APPLE__
+    if (section == "ui" && key == "notify_banner_types")
+      mac_banners::Invalidate();
+#endif
     apply(Get());
+  }
   return true;
+}
+
+void Config::KeepForSession(std::string_view section, std::string_view key, const toml::node& value)
+{
+  ForgetSessionEdit(section, key);
+  toml::table one;
+  one.insert(key, value);
+  session_edits.push_back(
+      {std::string(section), std::string(key), std::move(one), FileValue(applied_file, section, key)});
 }
 
 std::string Config::SettingText(std::string_view section, std::string_view key)
@@ -996,6 +1011,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
       {"artifactexchangehooks", &Patches::artifactexchangehooks},
       {"artifactsearchhooks", &Patches::artifactsearchhooks},
       {"audioeventhooks", &Patches::audioeventhooks},
+      {"battlelogsearchhooks", &Patches::battlelogsearchhooks},
       {"bufffixhooks", &Patches::bufffixhooks},
       {"cargoformathooks", &Patches::cargoformathooks},
       {"opcindicatorhooks", &Patches::opcindicatorhooks},
@@ -1015,7 +1031,9 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
       {"galacticanomalytimerhooks", &Patches::galacticanomalytimerhooks},
       {"game_version", &Patches::game_version},
       {"giftsbulkclaimhooks", &Patches::giftsbulkclaimhooks},
+      {"havenbuildingnamehooks", &Patches::havenbuildingnamehooks},
       {"havenhistoryhooks", &Patches::havenhistoryhooks},
+      {"haventhemeloadinghooks", &Patches::haventhemeloadinghooks},
       {"havenzoomhooks", &Patches::havenzoomhooks},
       {"hotkeyhooks", &Patches::hotkeyhooks},
       {"instantcargocounterhooks", &Patches::instantcargocounterhooks},
@@ -1027,13 +1045,18 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
       {"missionhudtweakshooks", &Patches::missionhudtweakshooks},
       {"nativesettingshooks", &Patches::nativesettingshooks},
       {"objecttracker", &Patches::objecttracker},
+      {"officerhidemaxhooks", &Patches::officerhidemaxhooks},
+      {"officerpresetsearchhooks", &Patches::officerpresetsearchhooks},
+      {"officerresethooks", &Patches::officerresethooks},
       {"officersorthooks", &Patches::officersorthooks},
+      {"officerunavailablehooks", &Patches::officerunavailablehooks},
       {"panhooks", &Patches::panhooks},
       {"pinnedshipclicktoggle", &Patches::pinnedshipclicktoggle},
       {"pinnedshiphooks", &Patches::pinnedshiphooks},
       {"protoschemahooks", &Patches::protoschemahooks},
       {"queueaddressguardhooks", &Patches::queueaddressguardhooks},
       {"revealconfirmhooks", &Patches::revealconfirmhooks},
+      {"shiptechindicatorhooks", &Patches::shiptechindicatorhooks},
       {"syncpatches", &Patches::syncpatches},
       {"tempcrashfixes", &Patches::tempcrashfixes},
       {"testpatches", &Patches::testpatches},
@@ -1054,6 +1077,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
                             "control.queue_address_guard", "advanced.queue.thin_queue_protection"})
       r.Retired(path, "control.kirshara_fixes switches all the queue fixes");
   r.Read("control", "primary_requires_visible_target", control.primary_requires_visible_target);
+  r.Read("control", "primary_protects_queue", control.primary_protects_queue);
   r.Read("control", "queue_enabled", control.queue_enabled);
   r.Read("control", "save_settings", control.save_settings);
   r.Read("control", "hotkeys_enabled", control.hotkeys_enabled);
@@ -1076,6 +1100,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
               [](float v) { return std::isfinite(v) && v >= 1.0f && v <= 10.0f; });
   r.ReadValid("graphics", "galaxy_zoom_speed", g.galaxy_zoom_speed,
               [](float v) { return std::isfinite(v) && v >= 0.25f && v <= 10.0f; });
+  r.Read("graphics", "use_haven_winter_theme", g.use_haven_winter_theme);
   r.ReadValid("graphics", "haven_zoom", g.haven_zoom, [](float v) { return std::isfinite(v) && v >= 0.0f; });
   r.ReadValid("graphics", "interior_zoom_scale", g.interior_zoom_scale,
               [](float v) { return std::isfinite(v) && v >= 1.0f; });
@@ -1087,6 +1112,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   };
   read_label("zoom_label_player", g.zoom_label_player);
   read_label("zoom_label_non_player", g.zoom_label_non_player);
+  r.Read("graphics", "ship_hotkey_badges", g.ship_hotkey_badges);
   r.Read("graphics", "free_resize", g.free_resize);
   r.Read("graphics", "remember_window", g.remember_window);
   r.Read("graphics", "allow_cursor", g.allow_cursor);
@@ -1180,6 +1206,7 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "disable_preview_recall", u.disable_preview_recall);
   r.Read("ui", "only_show_first_popup", u.only_show_first_popup);
   r.Read("ui", "reverse_haven_history", u.reverse_haven_history);
+  r.Read("ui", "show_haven_building_name", u.show_haven_building_name);
   r.Read("ui", "disable_move_keys", u.disable_move_keys);
   r.Read("ui", "disable_toast_banners", u.disable_toast_banners);
   r.ReadValid("ui", "default_chat_width", u.default_chat_width, [](float v) { return std::isfinite(v) && v >= 0.0f; });
@@ -1188,6 +1215,10 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   r.Read("ui", "disable_veil_chat", u.disable_veil_chat);
   r.Read("ui", "show_player_title", u.show_player_title);
   r.Read("ui", "streamer_mode", u.streamer_mode);
+  r.Read("ui", "streamer_hide_system", u.streamer_hide_system);
+  r.Read("ui", "streamer_hide_player_id", u.streamer_hide_player_id);
+  r.Read("ui", "streamer_hide_bookmarks", u.streamer_hide_bookmarks);
+  r.Read("ui", "streamer_keep_chat_closed", u.streamer_keep_chat_closed);
   r.Read("ui", "auto_open_bulk_claim_flyout", u.auto_open_bulk_claim_flyout);
   u.daily_bulk_claim_factions = ReadFactions(r);
   r.Read("ui", "daily_bulk_claim_toggle_default_on", u.daily_bulk_claim_toggle_default_on);
@@ -1198,17 +1229,27 @@ void Config::Read(const toml::table& file, toml::table& effective, bool log_valu
   u.instant_warp_always_ask = ReadShipFilter(r, "instant_warp_always_ask");
   // "*" pins nothing.
   u.pinned_ships = ReadShipFilter(r, "pinned_ships").names;
+  r.Read("ui", "show_ship_tech_indicators", u.show_ship_tech_indicators);
+  r.Read("ui", "show_ship_tech_indicator_backgrounds", u.show_ship_tech_indicator_backgrounds);
   r.Read("ui", "double_click_to_assign_ship", u.double_click_to_assign_ship);
   r.Read("ui", "dock_syncmanagement", u.dock_syncmanagement);
+  r.Read("ui", "show_dock_letters", u.show_dock_letters);
   r.Read("ui", "focus_search", u.focus_search);
   r.Read("ui", "artifact_search", u.artifact_search);
+  r.Read("ui", "battlelog_search", u.battlelog_search);
+  r.Read("ui", "officer_preset_search", u.officer_preset_search);
   r.Read("ui", "exocomp_search", u.exocomp_search);
   r.Read("ui", "store_search", u.store_search);
   r.Read("ui", "ship_can_build", u.ship_can_build);
+  r.Read("ui", "officer_hide_max", u.officer_hide_max);
   r.Read("ui", "tech_search", u.tech_search);
+  r.Read("ui", "orbit_menu_left", u.orbit_menu_left);
+  r.Read("ui", "orbit_menu_right", u.orbit_menu_right);
   r.ReadRenamed("ui", "format_cargo_values", "cargo_format", u.format_cargo_values);
   r.Read("ui", "new_cosmetics_first", u.new_cosmetics_first);
   r.Read("ui", "officer_sort", u.officer_sort);
+  r.Read("ui", "officer_reset_buttons", u.officer_reset_buttons);
+  r.Read("ui", "officer_grey_unavailable", u.officer_grey_unavailable);
   r.Read("ui", "lower_decks", u.lower_decks);
   r.Read("ui", "arrow_keys_to_select_ship", u.arrow_keys_to_select_ship);
   r.Read("ui", "auto_confirm_ft_upgrade", u.auto_confirm_ft_upgrade);

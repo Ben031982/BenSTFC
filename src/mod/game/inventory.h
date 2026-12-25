@@ -80,8 +80,23 @@ struct InventoryListViewController : unity::Behaviour {
 
   InputFieldWidget* inputField()
   { return Field<"_inputField", InputFieldWidget*>(); }
+  // Controls that can sit left of the search box: the Officers screen's total officer level, and the store button.
+  unity::Behaviour* totalOfficerLevelWidget()
+  { return Field<"_totalOfficerLevelWidget", unity::Behaviour*>(); }
+  unity::Behaviour* storeButton()
+  { return Field<"_storeButon", unity::Behaviour*>(); }
   InventorySectionContext* CanvasContext()
   { return Get<"CanvasContext", InventorySectionContext*>(); }
+};
+
+// The Officers screen's items. Its Sort applies the funnel filter, then sorts as the base does.
+struct OfficerInventorySectionContext : InventorySectionContext {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Officers", "OfficerInventorySectionContext">;
+};
+
+// The Officers screen's list of officers.
+struct OfficerRosterViewController : InventoryListViewController {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Prime.Inventories", "OfficerRosterViewController">;
 };
 
 // The ship construction screen's list of hulls.
@@ -293,6 +308,12 @@ struct SmartScrollerBase : il2cpp::Object {
   // The ScrollRect the cards scroll in.
   unity::Component* scrollView()
   { return Field<"_scrollView", unity::Component*>(); }
+  int32_t Count()
+  { return Get<"Count", int32_t>(); }
+  float ScrollPosition()
+  { return Get<"ScrollPosition", float>(); }
+  void RestoreScrollPosition(float position)
+  { Call<"RestoreScrollPosition">(position); }
   // Shows `list` from the top, cards bound through `provider`.
   void ClearAndGenerateContents(il2cpp::Object* provider, il2cpp::Object* list)
   { Call<"ClearAndGenerateContents", void(il2cpp::Object*, il2cpp::Object*)>(provider, list); }

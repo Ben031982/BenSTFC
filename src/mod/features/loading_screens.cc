@@ -5,6 +5,7 @@
 #include "config.h"
 #include "features/features.h"
 #include "features/defense_schedule.h"
+#include "features/game_language.h"
 #include "file.h"
 #include "version.h"
 
@@ -236,10 +237,6 @@ constexpr int32_t kDefenseTipWeight      = 30;
 constexpr int32_t kAnnouncementTipWeight = 40;
 constexpr int32_t kUpdateTipWeight       = 40;
 
-constexpr std::string_view kWelcomeTip =
-    "Welcome to Star Trek Fleet Command, Supported by the Community Mod "
-    "v" VER_FILE_VERSION_STR VERSION_PATCH_STR "! Please check our discord for the latest information!";
-
 // The first loading screen of a session gets the leadership's announcement ([ui] announcements), else a newer NGO
 // release ([ngo] update_check), else the next territory defense from [graphics] loader_defenses, else the welcome
 // line. After that, loader_tips_game_share of the
@@ -268,7 +265,11 @@ struct TipPicker {
         return std::move(*announcement);
       if (update)
         return std::move(*update);
-      return defense ? std::move(*defense) : std::string(kWelcomeTip);
+      if (defense)
+        return std::move(*defense);
+      return Translate("Welcome to Star Trek Fleet Command, Supported by the Community Mod v{{version}}! Please check "
+                       "our discord for the latest information!",
+                       {{"version", VER_FILE_VERSION_STR VERSION_PATCH_STR}});
     }
     if (std::bernoulli_distribution(graphics.loader_tips_game_share)(random))
       return std::nullopt;
@@ -276,7 +277,7 @@ struct TipPicker {
     std::vector<Candidate> candidates;
     if (!graphics.loader_tips_replace)
       for (size_t i = 0; i < std::size(kTipTexts); ++i)
-        candidates.push_back({"mod" + std::to_string(i), kTipTexts[i].text, kTipTexts[i].weight});
+        candidates.push_back({"mod" + std::to_string(i), std::string(Translate(kTipTexts[i].text)), kTipTexts[i].weight});
     for (size_t i = 0; i < graphics.loader_tips.size(); ++i)
       candidates.push_back({"own" + std::to_string(i), graphics.loader_tips[i], kOwnTipWeight});
     if (defense)
@@ -308,6 +309,7 @@ void LoadingTipViewController_SetRandomTipLocalisedText_Hook(auto original, Load
   original(_this);
   if (!Config::Get().graphics.loader_tip_enabled)
     return;
+  FollowGameLanguage();
   auto* label = _this->textMeshPro();
   if (!label)
     return;

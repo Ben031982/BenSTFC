@@ -240,7 +240,7 @@ il2cpp::Object* OfficerTabsList(SmartScrollerBase* scroller, il2cpp::Object* pro
   auto* view = provider->As<OfficerPresetsViewController>();
   if (!view)
     return list;
-  auto* context = view->Context();
+  auto* context = view->context();
   auto* full    = context ? context->PresetsItemsContext() : nullptr;
   if (!full || static_cast<il2cpp::Object*>(full) != list)
     return list;

@@ -1,6 +1,7 @@
 // Real reloads against an isolated filesystem boundary, including readers that outlive a settings replacement.
 #include "config.h"
 #include "config_save.h"
+#include "features/desktop_notifications_mac.h"
 #include "file.h"
 #include "settings/catalog.h"
 #include "settings/shortcut_editing.h"
@@ -8,6 +9,7 @@
 #include <spdlog/spdlog.h>
 #include <toml++/toml.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <filesystem>
@@ -192,6 +194,26 @@ int main()
     Check(Config::Reload() && !Config::Get().graphics.mirror_space_timer,
           "a newly added explicit false takes precedence over a temporary true");
 
+    const auto* protection = mod_settings::FindRow("mod.control.primary_protects_queue");
+    Check(protection != nullptr, "queue protection is available in Mod Settings");
+    const std::string queue_original = "# keep queue comment\n[control]\nsave_settings = false\n";
+    write_bytes(queue_original);
+    Check(Config::Reload() && !Config::Get().control.primary_protects_queue, "queue protection defaults off");
+    Check(mod_settings::SetToggle(*protection, true) && Config::Get().control.primary_protects_queue
+              && ReadConfigText(path) == queue_original,
+          "queue protection applies live without writing the inactive saving option");
+    write_bytes(queue_original + "select_timer = 250\n");
+    Check(Config::Reload() && Config::Get().control.select_timer == 250 && Config::Get().control.primary_protects_queue,
+          "an unrelated file reload keeps the queue protection edit");
+    write_bytes(queue_original + "primary_protects_queue = false\n");
+    Check(Config::Reload() && !Config::Get().control.primary_protects_queue,
+          "an explicit file queue setting takes precedence over the session edit");
+    Check(Config::SetSaveSettings(true) && mod_settings::SetToggle(*protection, true) && Config::Reload()
+              && Config::Get().control.primary_protects_queue
+              && ReadConfigText(path).contains("primary_protects_queue = true")
+              && ReadConfigText(path).starts_with("# keep queue comment\n"),
+          "saving persists the queue setting without disturbing comments");
+
     const std::string comments = "# keep me\r\n[control]\r\nsave_settings = true\r\n[graphics] # map\r\n  "
                                  "'mirror_space_timer' = false  # timer\r\n";
     write_bytes(comments);
@@ -244,6 +266,24 @@ int main()
           "the original TOML is restored byte for byte after a partial Windows replacement");
 #endif
 
+#if __APPLE__
+    write_bytes("[control]\nsave_settings = false\n");
+    Check(Config::Reload(), "start with desktop notifications off");
+    const auto rows   = mod_settings::Rows();
+    const auto banner = std::ranges::find(rows, "notify_banner_types", &mod_settings::Row::key);
+    Check(banner != rows.end() && mod_settings::SetToggle(*banner, true), "enable one Mac banner");
+    const auto pending = mac_banners::generation.load();
+    Check(Config::Reload() && mac_banners::generation.load() == pending, "unrelated reload keeps pending banners");
+    Check(mod_settings::SetToggle(*banner, false) && pending != mac_banners::generation.load(),
+          "a disabled banner is stale before the next game frame");
+    Check(mod_settings::SetToggle(*banner, true), "enable one Mac banner again");
+    const auto fallback = mac_banners::generation.load();
+    fail_vars           = true;
+    Check(mod_settings::SetToggle(*banner, false) && fallback != mac_banners::generation.load(),
+          "a session edit still retires old banners when a reload fails");
+    fail_vars = false;
+#endif
+
     // Numbers and named choices save as TOML literals and apply through the reader, like the switches.
     const auto set_scale = [](double value) {
       return Config::SetValue("graphics", "ui_scale", toml::value<double>(value),
@@ -260,6 +300,13 @@ int main()
     Check(Config::SetSaveSettings(true) && set_scale(0.6) && ReadConfigText(path).contains("ui_scale = 0.6 # scale")
               && Config::Get().graphics.ui_scale == 0.6f,
           "a saved number replaces only its literal");
+    // A scale stepped with a shortcut survives saving another setting, and gives way to an edit of its own key.
+    Config::Get().graphics.ui_scale = 1.25f;
+    Config::KeepForSession("graphics", "ui_scale", toml::value<double>(1.25));
+    Check(set_hud("always") && Config::Get().graphics.ui_scale == 1.25f
+              && ReadConfigText(path).contains("ui_scale = 0.6 # scale"),
+          "a value set by a shortcut survives a change to another setting, unsaved");
+    Check(set_scale(0.6) && Config::Get().graphics.ui_scale == 0.6f, "saving the same setting replaces it");
     Check(set_hud("never") && ReadConfigText(path).contains("hud_missions = \"never\"")
               && Config::Get().ui.hud_missions == MissionHudVisibility::kNever,
           "a choice saves its name");

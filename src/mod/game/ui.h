@@ -84,6 +84,25 @@ struct CanvasController : unity::Behaviour {
   { return unity::ActiveAndEnabled(view) && Shows(view); }
 };
 
+struct ImageSelector : unity::Component {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "ImageSelector">;
+
+  unity::Image* Target()
+  {
+    auto* target = Get<"Target", il2cpp::Object*>();
+    return target ? target->As<unity::Image>() : nullptr;
+  }
+  bool SetArt(int64_t id)
+  {
+    // GraphicLocalizer also accepts Object[]. Pass one boxed art id to the scalar overload.
+    static const auto* setter = Class::Method("SetIdentifierParams", {"System.Object"}).Info();
+    if (!setter || (setter->flags & METHOD_ATTRIBUTE_STATIC) || setter->return_type->type != IL2CPP_TYPE_VOID)
+      return false;
+    auto* value = il2cpp::Box(id);
+    return value && il2cpp::detail::TryInvoke<void>(setter, this, value);
+  }
+};
+
 // Digit.Client.UI.TextLocalizer: the label component that renders localized, parameterized text.
 struct TextLocalizer : il2cpp::Object {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "TextLocalizer">;
@@ -173,13 +192,28 @@ struct LocaleUtilities {
 struct Localizer {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.Localization", "Localizer">;
 
-  // textCase is TextLocalizer.TextCase; 0 leaves the text as translated.
+  // textCase is TextLocalizer.TextCase; 0 leaves the text as translated, 1 puts it in capitals.
   static Il2CppString* Localise(LocaleTextContext* context, bool forceCommas = false, int32_t textCase = 0)
   { return Class::Call<"Localise", Il2CppString*>(context, forceCommas, textCase); }
 };
 
 struct LanguageManager : MonoSingleton<LanguageManager> {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.Localization", "LanguageManager">;
+
+  // Digit.Client.Localization.Languages.
+  enum class Language : int32_t {
+    English    = 0,
+    French     = 1,
+    Italian    = 2,
+    German     = 3,
+    Spanish    = 4,
+    Russian    = 5,
+    Portuguese = 6,
+    Japanese   = 7,
+    Korean     = 8,
+  };
+  Language SelectedLanguage()
+  { return Get<"SelectedLanguage", Language>(); }
 
   bool Localize(Il2CppString*& translation, LocaleTextContext* context)
   { return Call<"Localize", bool(Il2CppString*&, LocaleTextContext*)>(translation, context); }
@@ -343,6 +377,17 @@ struct SelectableList : BaseListContainer {
   { ClearAndGenerateContents(provider, data); }
 };
 
+// A list whose rows can be ticked, such as the Inbox's battle reports.
+struct MultiSelectableList : BaseListContainer {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "MultiSelectableList">;
+
+  // Declared on SelectableListBase: the rows' data, and what they bind to.
+  il2cpp::List<il2cpp::Object*>* Data()
+  { return Get<"Data", il2cpp::List<il2cpp::Object*>*>(); }
+  il2cpp::Object* provider()
+  { return Field<"_provider", il2cpp::Object*>(); }
+};
+
 struct TabBar : SelectableList {
   using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "TabBar">;
 };
@@ -352,6 +397,12 @@ struct TabBarViewController : il2cpp::Object {
 
   TabBar* tabBar()
   { return Field<"_tabBar", TabBar*>(); }
+};
+
+// One of the areas the screen is split into, on the object that fills it: the main one, which holds the game and its
+// HUD, and the side one, which holds docked chat. A canvas is a child of the frame it shows in.
+struct UIFrameComponent : unity::Behaviour {
+  using Class = il2cpp::Class<"Assembly-CSharp", "Digit.Client.UI", "UIFrameComponent">;
 };
 
 struct UIFrameManager : il2cpp::Object {
