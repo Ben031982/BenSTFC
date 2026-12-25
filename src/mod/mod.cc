@@ -7,6 +7,7 @@
 #include "config_save.h"
 #include "features/alpha_intro.h"
 #include "features/features.h"
+#include "features/game_language.h"
 #include "file.h"
 #include "ngo_settings_file.h"
 #include "reload.h"
@@ -181,6 +182,10 @@ constexpr const Feature* kFeatures[] = {
     // haven.cc
     &kHavenZoom,
     &kHavenHistory,
+    &kHavenBuildingName,
+    // haven_theme.cc
+    &kHavenTheme,
+    &kHavenThemeLoading,
     // hotkeys.cc
     &kHotkeys,
     &kKeyboardConfirm,
@@ -197,22 +202,33 @@ constexpr const Feature* kFeatures[] = {
     // officers.cc
     &kOfficerSort,
     &kLowerDecks,
+    &kOfficerReset,
+    &kOfficerUnavailable,
+    // orbit_menus.cc
+    &kOrbitMenus,
     // proto_schemas.cc
     &kProtoSchemas,
     // search_boxes.cc
     &kArtifactSearch,
+    &kBattleLogSearch,
+    &kOfficerPresetSearch,
     &kExocompSearch,
     &kStoreSearch,
     &kCanBuildFilter,
+    &kOfficerHideMax,
     &kTechSearch,
     // settings.cc
     &kModSettings,
     &kShortcutsEntry,
+    // ship_tech_indicators.cc
+    &kShipTechIndicators,
     // shop.cc
     &kGiftsAutoOpen,
     &kShopLimits,
     &kSkipRevealSequence,
     &kArtifactExchange,
+    // station.cc
+    &kDockLetters,
     // streamer.cc
     &kStreamerMode,
     // toasts.cc
@@ -380,9 +396,9 @@ bool ResumeAfterReload(ScreenManager* screen)
   return false;
 }
 
-// ScreenManager.Update is the mod's frame tick and runs in every hotkey mode: input, the settings file watch and
-// each installed feature's frame work, then the shortcut dispatch. Skipping the game's Update swallows a key a
-// shortcut used, so the game does not handle it as well.
+// ScreenManager.Update is the mod's frame tick and runs in every hotkey mode: input, the settings file watch, the
+// game's language and each installed feature's frame work, then the shortcut dispatch. Skipping the game's Update
+// swallows a key a shortcut used, so the game does not handle it as well.
 void ScreenManager_Update_Hook(auto original, ScreenManager* _this)
 {
   unity::Key::Poll();
@@ -401,6 +417,7 @@ void ScreenManager_Update_Hook(auto original, ScreenManager* _this)
     }
   }
   RunGuarded("Settings", Config::ReloadIfChanged);
+  RunGuarded("Language", FollowGameLanguage);
   for (const auto* feature : frame_features) {
 #ifdef NGO_ALPHA
     const auto started = std::chrono::steady_clock::now();

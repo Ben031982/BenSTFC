@@ -8,6 +8,8 @@
 #include <il2cpp/il2cpp.h>
 
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -34,6 +36,28 @@ struct LayoutElement : Behaviour {
   { return Get<"ignoreLayout", bool>(); }
   void SetIgnoreLayout(bool value)
   { Set<"ignoreLayout">(value); }
+  // Sizes a layout group gives the object; -1 leaves the choice to its other layout components.
+  void SetMinWidth(float value)
+  { Set<"minWidth">(value); }
+  void SetPreferredWidth(float value)
+  { Set<"preferredWidth">(value); }
+  void SetMinHeight(float value)
+  { Set<"minHeight">(value); }
+  void SetPreferredHeight(float value)
+  { Set<"preferredHeight">(value); }
+};
+
+// Lays its active children out in a row.
+struct HorizontalLayoutGroup : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "HorizontalLayoutGroup">;
+
+  float spacing()
+  { return Get<"spacing", float>(); }
+  // Whether the group sets its children's widths and heights, rather than only placing them.
+  bool childControlWidth()
+  { return Get<"childControlWidth", bool>(); }
+  bool childControlHeight()
+  { return Get<"childControlHeight", bool>(); }
 };
 
 struct LayoutRebuilder {
@@ -81,6 +105,8 @@ struct Image : Behaviour {
   { return Get<"overrideSprite", Sprite*>(); }
   void SetOverrideSprite(Sprite* value)
   { Set<"overrideSprite">(value); }
+  Type type()
+  { return Get<"type", Type>(); }
   void SetType(Type value)
   { Set<"type">(value); }
   void SetPreserveAspect(bool value)
@@ -133,6 +159,11 @@ struct Button : Behaviour {
 // Any UI control a player can press: Button, Toggle and the game's own.
 struct Selectable : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "Selectable">;
+};
+
+// Lets the graphics of its canvas take clicks. A nested canvas needs its own.
+struct GraphicRaycaster : Behaviour {
+  using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "GraphicRaycaster">;
 };
 
 struct EventSystem : Behaviour {
@@ -197,6 +228,7 @@ struct TMP_Text : Behaviour {
   };
   // TMPro.TextOverflowModes, the ones in use.
   enum class Overflow : int32_t {
+    Overflow = 0,
     Ellipsis = 1,
   };
 
@@ -205,6 +237,11 @@ struct TMP_Text : Behaviour {
   { return Get<"font", il2cpp::Object*>(); }
   void SetFont(il2cpp::Object* value)
   { Set<"font">(value); }
+  // The Material the text draws with, which carries its outline and shadow. Shared by other text in it.
+  il2cpp::Object* fontSharedMaterial()
+  { return Get<"fontSharedMaterial", il2cpp::Object*>(); }
+  void SetFontSharedMaterial(il2cpp::Object* value)
+  { Set<"fontSharedMaterial">(value); }
   float fontSize()
   { return Get<"fontSize", float>(); }
   // The width the text needs on one line, in its own units.
@@ -244,6 +281,12 @@ struct TMP_Text : Behaviour {
   { Set<"enableAutoSizing">(value); }
   std::string text()
   { return il2cpp::ToUtf8(Get<"text", Il2CppString*>()); }
+  // The sizes auto-sizing picks between.
+  void SetFontSizeRange(float min, float max)
+  {
+    Set<"fontSizeMin">(min);
+    Set<"fontSizeMax">(max);
+  }
   void SetText(std::string_view value)
   { Set<"text">(il2cpp::NewString(value)); }
 };
@@ -294,6 +337,37 @@ struct TMP_InputField : Behaviour {
 struct RectMask2D : Behaviour {
   using Class = il2cpp::Class<"UnityEngine.UI", "UnityEngine.UI", "RectMask2D">;
 };
+
+// Converts between a canvas's world points, the screen, and a RectTransform's local points.
+struct RectTransformUtility {
+  using Class = il2cpp::Class<"UnityEngine.UIModule", "UnityEngine", "RectTransformUtility">;
+
+  // `camera` is the one drawing the canvas, null for a screen-space overlay canvas.
+  static Vector2 WorldToScreenPoint(Camera* camera, Vector3 point)
+  { return Class::Call<"WorldToScreenPoint", Vector2(Camera*, Vector3)>(camera, point); }
+  // The screen point in `rect`'s local space, from its pivot; nothing when it misses the rectangle's plane.
+  static std::optional<Vector2> ScreenPointToLocalPointInRectangle(RectTransform* rect, Vector2 point, Camera* camera)
+  {
+    Vector2 local{};
+    if (!Class::Call<"ScreenPointToLocalPointInRectangle",
+                     bool(RectTransform*, Vector2, Camera*, std::reference_wrapper<Vector2>)>(rect, point, camera,
+                                                                                              std::ref(local)))
+      return std::nullopt;
+    return local;
+  }
+};
+
+// The root canvas `transform` is drawn on, or null.
+inline Canvas* RootCanvasOf(Transform* transform)
+{
+  auto* canvas = transform ? transform->FindInParents<Canvas>() : nullptr;
+  auto* root   = canvas ? canvas->rootCanvas() : nullptr;
+  return root ? root : canvas;
+}
+
+// The camera that draws `canvas`, null for a screen-space overlay one, as RectTransformUtility expects.
+inline Camera* CanvasCamera(Canvas* canvas)
+{ return canvas && canvas->renderMode() != Canvas::RenderMode::ScreenSpaceOverlay ? canvas->worldCamera() : nullptr; }
 
 // The nearest ancestor of `transform` (or itself) with a Canvas, so an overlay attached there covers the screen.
 // `transform` when there is none.

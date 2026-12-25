@@ -182,6 +182,9 @@ bool SelectShipShortcuts();
 // Selects fleet bar slot `index` (0 to 7) as its number key does; the same slot again within [control] select_timer
 // flies the camera to the ship. False without a fleet bar.
 bool SelectFleetBarShip(int32_t index);
+
+// Drop expired retry state even when another shortcut consumes this frame.
+void RetireFleetReplay();
 // Discards deferred fleet actions and selection double taps at the reload boundary.
 void ResetFleetShortcuts();
 // Select current and the queue switch. True when the key was used.
@@ -208,6 +211,18 @@ extern const Feature kGameConfigOverrides;
 // haven.cc
 extern const Feature kHavenZoom;
 extern const Feature kHavenHistory;
+extern const Feature kHavenBuildingName;
+namespace unity
+{
+struct GameObject;
+} // namespace unity
+// Keeps the roads under `root`, which holds the Haven's visuals, drawn above the ground from the first frame on. The
+// zoom's own check comes too late for that.
+void PrepareHavenRoads(unity::GameObject* root);
+
+// haven_theme.cc
+extern const Feature kHavenTheme;
+extern const Feature kHavenThemeLoading;
 
 // hotkeys.cc
 extern const Feature kHotkeys;
@@ -220,7 +235,7 @@ bool HandleShortcuts();
 
 // instant_warp.cc
 extern const Feature kInstantWarp;
-// Steps auto_confirm_instant_warp through none, warp and jump, until the next settings reload.
+// Steps auto_confirm_instant_warp through none, warp and jump, for this session.
 void CycleInstantWarpConfirmation();
 
 // keybind_badges.cc, installed with the hotkeys.
@@ -242,6 +257,11 @@ extern const Feature kDailyClaimFilter;
 // officers.cc
 extern const Feature kOfficerSort;
 extern const Feature kLowerDecks;
+extern const Feature kOfficerReset;
+extern const Feature kOfficerUnavailable;
+
+// orbit_menus.cc
+extern const Feature kOrbitMenus;
 
 // proto_schemas.cc
 extern const Feature kProtoSchemas;
@@ -252,12 +272,18 @@ bool PressAwaitedButton();
 // The shortcuts that open, step through, or search game screens. True when the key must not reach the game.
 bool ScreenShortcuts();
 void ResetScreenShortcuts();
+// Opens the screen that a show_* shortcut opens, whether or not hotkeys are on.
+enum class Action : uint8_t;
+void OpenScreen(Action shortcut);
 
 // search_boxes.cc
 extern const Feature kArtifactSearch;
+extern const Feature kBattleLogSearch;
+extern const Feature kOfficerPresetSearch;
 extern const Feature kExocompSearch;
 extern const Feature kStoreSearch;
 extern const Feature kCanBuildFilter;
+extern const Feature kOfficerHideMax;
 extern const Feature kTechSearch;
 // Filters a store's cards by the store search once it has regenerated them.
 struct ShopListScrollerViewController;
@@ -271,6 +297,9 @@ bool FocusModSearchBox();
 bool                 FocusModSettingsSearch();
 extern const Feature kModSettings;
 extern const Feature kShortcutsEntry;
+
+// ship_tech_indicators.cc
+extern const Feature kShipTechIndicators;
 
 // shop.cc
 extern const Feature kGiftsAutoOpen;
@@ -488,6 +517,15 @@ extern const Feature kToasts;
 void ShowDesktopNotification(const char* title, const std::string& body);
 #endif
 
+// A battle's names as its toast shows them: an NPC or marauder's name from its localization id, and a hull's name.
+// Empty for an id of 0.
+struct BattleResultHeader;
+std::string BattleEnemyName(int64_t loca_id);
+std::string BattleHullName(BattleResultHeader* header, int64_t hull_id);
+
+// station.cc
+extern const Feature kDockLetters;
+
 // streamer.cc
 extern const Feature kStreamerMode;
 // Called around settings.cc's drawing of a General page row: before, to give back a label it masked; after, to mask
@@ -500,8 +538,8 @@ extern const Feature kObjectTracker;
 
 // ui_scale.cc
 extern const Feature kUiScale;
-// Steps the interface, ship or viewer scale by ui_scale_step (the viewer by a quarter of it), until the next
-// settings reload.
+// Steps the interface, ship or viewer scale by ui_scale_step (the viewer by a quarter of it), for this
+// session.
 void AdjustUiScale(bool up);
 void AdjustUiShipScale(bool up);
 void AdjustUiViewerScale(bool up);
